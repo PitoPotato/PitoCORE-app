@@ -1,0 +1,50 @@
+name: pitocore
+description: "Điều khiển homeserver từ Android và Windows."
+publish_to: 'none'
+version: 0.4.2+7
+
+environment:
+  sdk: ^3.14.4
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  crypto: ^3.0.6
+  # Only lib/ui/term_view.dart may import this.
+  xterm_plus: 4.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/logo.png
+    - assets/legal/LICENSE.txt
+    - assets/legal/NOTICE.txt
+    - assets/fonts/BeVietnamPro-OFL.txt
+    - assets/fonts/JetBrainsMono-OFL.txt
+    - assets/fonts/NotoSansSymbols2-OFL.txt
+  fonts:
+    - family: BeVietnamPro
+      fonts:
+        - asset: assets/fonts/BeVietnamPro-Regular.ttf
+        - asset: assets/fonts/BeVietnamPro-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/BeVietnamPro-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/BeVietnamPro-Bold.ttf
+          weight: 700
+    - family: JetBrainsMono
+      fonts:
+        - asset: assets/fonts/JetBrainsMonoNL-Regular.ttf
+        - asset: assets/fonts/JetBrainsMonoNL-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/JetBrainsMonoNL-Italic.ttf
+          style: italic
+    - family: Symbols
+      fonts:
+        - asset: assets/fonts/NotoSansSymbols2-Regular.ttf

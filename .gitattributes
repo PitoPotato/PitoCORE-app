@@ -1,0 +1,10 @@
+* text=auto eol=lf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# Working notes stay out of the public copy, which is made with git archive.
+/AGENTS.md export-ignore
+/docs/*-brief.md export-ignore
+/docs/core-review-*.md export-ignore
+/docs/*-contract.md export-ignore
+/docs/terminal-spike.md export-ignore

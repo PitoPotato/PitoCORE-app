@@ -1,0 +1,11 @@
+[Unit]
+Description=PitoCORE private host API
+
+[Service]
+Type=simple
+ExecStart=%h/.local/share/pitocore-venv/bin/pitocore serve
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

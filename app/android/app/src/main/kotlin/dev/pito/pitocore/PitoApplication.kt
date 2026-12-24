@@ -1,0 +1,374 @@
+package dev.pito.pitocore
+
+import android.app.Application
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInstaller
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.provider.Settings
+import android.widget.Toast
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.embedding.engine.FlutterEngineCache
+import io.flutter.embedding.engine.dart.DartExecutor
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.security.KeyFactory
+import java.security.KeyStore
+import java.security.PrivateKey
+import java.security.Signature
+import java.security.spec.X509EncodedKeySpec
+import org.json.JSONObject
+import kotlin.concurrent.thread
+
+private const val ENGINE = "pito"
+private const val CONNECTION = "connection"
+private const val ALERTS = "alerts"
+private const val APPROVALS = "approvals"
+internal const val REVIEW = "dev.pito.pitocore.REVIEW"
+internal const val OPEN_ALERTS = "dev.pito.pitocore.ALERTS"
+private const val DENY = "dev.pito.pitocore.DENY"
+private const val STOP = "dev.pito.pitocore.STOP"
+private const val INSTALL = "dev.pito.pitocore.INSTALL"
+private const val CONNECTION_ID = 1
+private const val ITEM_ID = 2
+
+internal class MissingKey : Exception()
+
+internal fun signer(name: String): Signature {
+    val key = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey(name, null) as? PrivateKey
+        ?: throw MissingKey()
+    return Signature.getInstance("SHA256withECDSA").apply { initSign(key) }
+}
+
+class PitoApplication : Application() {
+    private val main = Handler(Looper.getMainLooper())
+    private val manager get() = getSystemService(NotificationManager::class.java)
+    private val prefs get() = getSharedPreferences("runtime", MODE_PRIVATE)
+    private val posted get() = getSharedPreferences("notifications", MODE_PRIVATE)
+    private var ready = false
+    private val pending = mutableListOf<Pair<Map<String, Any?>, MethodChannel.Result?>>()
+    private lateinit var channel: MethodChannel
+    internal var activity: MainActivity? = null
+    internal var initialLink: String? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        manager.createNotificationChannels(listOf(
+            NotificationChannel(APPROVALS, "Cần duyệt", NotificationManager.IMPORTANCE_HIGH),
+            NotificationChannel(ALERTS, "Cảnh báo", NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(CONNECTION, "Đang kết nối", NotificationManager.IMPORTANCE_MIN).apply {
+                setShowBadge(false)
+                setSound(null, null)
+            },
+        ))
+        getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    main.post { if (::channel.isInitialized && ready) event(mapOf("type" to "network")) }
+                }
+            },
+        )
+    }
+
+    internal fun engine(): FlutterEngine {
+        val cache = FlutterEngineCache.getInstance()
+        cache.get(ENGINE)?.let { return it }
+        val engine = FlutterEngine(this)
+        cache.put(ENGINE, engine)
+        channel = MethodChannel(engine.dartExecutor.binaryMessenger, "pitocore/device")
+        channel.setMethodCallHandler { call, result ->
+            try {
+                handle(call, result)
+            } catch (error: MissingKey) {
+                result.error("key_missing", "The key is gone", null)
+            } catch (error: Exception) {
+                result.error("failed", error.javaClass.simpleName, null)
+            }
+        }
+        engine.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
+        return engine
+    }
+
+    internal fun link(value: String) {
+        if (ready) channel.invokeMethod("link", value) else initialLink = value
+    }
+
+    internal fun event(event: Map<String, Any?>, reply: MethodChannel.Result? = null) {
+        engine()
+        if (ready) channel.invokeMethod("runtime", event, reply) else pending.add(event to reply)
+    }
+
+    private fun handle(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "info" -> result.success(mapOf("dir" to filesDir.path, "cache" to cacheDir.path,
+                "name" to (Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL)))
+            "link" -> result.success(initialLink).also { initialLink = null }
+            "notificationReady" -> {
+                ready = true
+                for ((event, reply) in pending) channel.invokeMethod("runtime", event, reply)
+                pending.clear()
+                result.success(null)
+            }
+            "backgroundEnabled" -> result.success(enabled())
+            "setBackground" -> {
+                if (call.argument<Boolean>("on") != true) {
+                    disable()
+                    result.success(null)
+                } else if (canNotify()) {
+                    enable()
+                    result.success(null)
+                } else {
+                    (activity ?: return result.error("notification_permission", null, null)).askNotifications(result)
+                }
+            }
+            "sign" -> if (call.argument<String>("reason") == null) {
+                val signature = signer(call.argument<String>("name")!!)
+                signature.update(call.argument<ByteArray>("data")!!)
+                result.success(signature.sign())
+            } else {
+                (activity ?: return result.error("cancelled", null, null)).handle(call, result)
+            }
+            "notify" -> {
+                notice(call.argument<String>("title")!!, call.argument<String>("text")!!)
+                result.success(null)
+            }
+            "syncNotifications" -> {
+                sync(call.argument<String>("machine")!!, call.argument<List<Map<String, Any?>>>("items")!!)
+                result.success(null)
+            }
+            "verifyRelease" -> {
+                val data = call.argument<ByteArray>("data")!!
+                val key = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(call.argument<ByteArray>("key")!!))
+                val signature = Signature.getInstance("SHA256withECDSA").apply { initVerify(key) }
+                signature.update(data)
+                result.success(signature.verify(call.argument<ByteArray>("signature")!!))
+            }
+            "installAndroid" -> {
+                val host = activity ?: return result.error("cancelled", null, null)
+                if (!packageManager.canRequestPackageInstalls()) {
+                    host.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                    result.error("install_permission", null, null)
+                } else {
+                    val path = call.argument<String>("path")!!
+                    thread {
+                        try {
+                            install(File(path))
+                            main.post { result.success(null) }
+                        } catch (_: Exception) {
+                            main.post { result.error("install_failed", null, null) }
+                        }
+                    }
+                }
+            }
+            "batterySettings" -> {
+                val host = activity ?: return result.error("cancelled", null, null)
+                host.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                result.success(null)
+            }
+            else -> (activity ?: return result.error("cancelled", null, null)).handle(call, result)
+        }
+    }
+
+    internal fun canNotify() = manager.areNotificationsEnabled()
+
+    internal fun enabled() = prefs.getBoolean("background", false)
+
+    internal fun enable() {
+        startForegroundService(Intent(this, ConnectionService::class.java))
+        prefs.edit().putBoolean("background", true).commit()
+    }
+
+    internal fun disable() {
+        prefs.edit().putBoolean("background", false).commit()
+        stopService(Intent(this, ConnectionService::class.java))
+        if (::channel.isInitialized) event(mapOf("type" to "background", "on" to false))
+    }
+
+    private fun activityIntent(action: String? = null, machine: String? = null, request: String? = null): PendingIntent {
+        val intent = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        if (action != null) intent.action = action
+        if (machine != null && request != null) intent.data = Uri.Builder().scheme("pito-notice").appendPath(machine).appendPath(request).build()
+        return PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    private fun receiverIntent(action: String, machine: String? = null, request: String? = null): PendingIntent {
+        val intent = Intent(this, RuntimeReceiver::class.java).setAction(action)
+        if (machine != null && request != null) intent.data = Uri.Builder().scheme("pito-notice").appendPath(machine).appendPath(request).build()
+        return PendingIntent.getBroadcast(this, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    internal fun connectionNotification(): Notification = Notification.Builder(this, CONNECTION)
+        .setSmallIcon(R.drawable.ic_status).setContentTitle("PitoCORE đang kết nối").setOngoing(true)
+        .setOnlyAlertOnce(true).setContentIntent(activityIntent())
+        .addAction(Notification.Action.Builder(null, "Tắt", receiverIntent(STOP)).build()).build()
+
+    /** Something the app itself noticed. While it is on screen, its own alert list says it. */
+    private fun notice(title: String, text: String) {
+        if (!canNotify() || activity?.visible == true) return
+        manager.notify("app/$title/$text", ITEM_ID, Notification.Builder(this, ALERTS)
+            .setSmallIcon(R.drawable.ic_status).setContentTitle(title).setContentText(text)
+            .setContentIntent(activityIntent(OPEN_ALERTS)).setAutoCancel(true).build())
+    }
+
+    private fun sync(machine: String, items: List<Map<String, Any?>>) {
+        if (!canNotify()) return
+        val prefix = "$machine/"
+        val previous = posted.all.filterKeys { it.startsWith(prefix) }
+        val edit = posted.edit()
+        val remaining = previous.keys.toMutableSet()
+        for (item in items) {
+            val id = item["id"] as? String ?: continue
+            val tag = prefix + id
+            val data = JSONObject(item).toString()
+            remaining.remove(tag)
+            if (previous[tag] == data) continue
+            val request = item["request"] as? String
+            val builder = Notification.Builder(this, if (request == null) ALERTS else APPROVALS)
+                .setSmallIcon(R.drawable.ic_status).setContentTitle(item["title"] as? String)
+                .setContentText(item["text"] as? String).setOnlyAlertOnce(true)
+            if (request == null) {
+                builder.setContentIntent(activityIntent(OPEN_ALERTS)).setAutoCancel(true)
+            } else {
+                val review = activityIntent(REVIEW, machine, request)
+                val public = Notification.Builder(this, APPROVALS).setSmallIcon(R.drawable.ic_status)
+                    .setContentTitle(item["public"] as? String).setContentIntent(review)
+                if (item["deny"] == true) {
+                    val deny = Notification.Action.Builder(null, "Từ chối", receiverIntent(DENY, machine, request)).build()
+                    builder.addAction(deny)
+                    public.addAction(deny)
+                }
+                val allow = Notification.Action.Builder(null, "Cho phép", review).build()
+                builder.setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(public.addAction(allow).build())
+                    .setContentIntent(review).addAction(allow)
+            }
+            manager.notify(tag, ITEM_ID, builder.build())
+            edit.putString(tag, data)
+        }
+        for (tag in remaining) {
+            manager.cancel(tag, ITEM_ID)
+            edit.remove(tag)
+        }
+        edit.apply()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun install(file: File) {
+        require(file.canonicalFile.toPath().startsWith(cacheDir.canonicalFile.toPath()) && file.isFile)
+        val candidate = packageManager.getPackageArchiveInfo(file.path, 0) ?: error("Invalid APK")
+        require(candidate.packageName == packageName &&
+            candidate.longVersionCode > packageManager.getPackageInfo(packageName, 0).longVersionCode)
+        val installer = packageManager.packageInstaller
+        val id = installer.createSession(PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            setAppPackageName(packageName)
+            if (Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+        })
+        try {
+            installer.openSession(id).use { session ->
+                session.openWrite("base.apk", 0, file.length()).use { out ->
+                    file.inputStream().use { it.copyTo(out) }
+                    session.fsync(out)
+                }
+                val callback = PendingIntent.getBroadcast(this, id,
+                    Intent(this, RuntimeReceiver::class.java).setAction(INSTALL),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
+                session.commit(callback.intentSender)
+            }
+        } catch (error: Exception) {
+            installer.abandonSession(id)
+            throw error
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    internal fun installStatus(intent: Intent) {
+        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                val prompt = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
+                if (activity?.visible == true) activity?.startActivity(prompt) else {
+                    val open = PendingIntent.getActivity(this, 3, prompt, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                    manager.notify(3, Notification.Builder(this, ALERTS).setSmallIcon(R.drawable.ic_status)
+                        .setContentTitle("Xác nhận cài đặt PitoCORE").setContentIntent(open).setAutoCancel(true).build())
+                }
+            }
+            PackageInstaller.STATUS_SUCCESS, PackageInstaller.STATUS_FAILURE_ABORTED -> {
+                manager.cancel(3)
+                // Android reports a refusal by Play Protect the same way as a press on Cancel.
+                if (intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)?.contains("VERIFICATION") == true) {
+                    Toast.makeText(this, "Play Protect chưa cho cài. Bấm cập nhật lại và cho phép khi được hỏi.", Toast.LENGTH_LONG).show()
+                }
+            }
+            else -> Toast.makeText(this, "Android không cài được bản cập nhật PitoCORE.", Toast.LENGTH_LONG).show()
+        }
+    }
+}
+
+class ConnectionService : Service() {
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val app = application as PitoApplication
+        if (!app.enabled() || !app.canNotify()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        startForeground(CONNECTION_ID, app.connectionNotification())
+        app.engine()
+        app.event(mapOf("type" to "background", "on" to true))
+        return START_STICKY
+    }
+}
+
+class RuntimeReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val app = context.applicationContext as PitoApplication
+        when (intent.action) {
+            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                if (app.enabled() && app.canNotify()) {
+                    try {
+                        app.enable()
+                    } catch (_: IllegalStateException) {
+                        // The OS can defer auto-start until the person next opens the app.
+                    }
+                }
+            }
+            STOP -> app.disable()
+            DENY -> {
+                val target = intent.data?.pathSegments ?: return
+                if (target.size != 2) return
+                val pending = goAsync()
+                val main = Handler(Looper.getMainLooper())
+                val finish = Runnable { pending.finish() }
+                main.postDelayed(finish, 8000)
+                app.event(mapOf("type" to "deny", "machine" to target[0], "request" to target[1]),
+                    object : MethodChannel.Result {
+                        var replied = false
+                        override fun success(result: Any?) = done()
+                        override fun error(code: String, message: String?, details: Any?) = done()
+                        override fun notImplemented() = done()
+                        private fun done() {
+                            if (replied) return
+                            replied = true
+                            if (main.hasCallbacks(finish)) {
+                                main.removeCallbacks(finish)
+                                finish.run()
+                            }
+                        }
+                    })
+            }
+            INSTALL -> app.installStatus(intent)
+        }
+    }
+}

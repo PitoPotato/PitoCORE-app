@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pitocore"
+dynamic = ["version"]
+description = "The core of PitoCORE: a private API for one machine"
+license = "PolyForm-Noncommercial-1.0.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.11"
+dependencies = ["psutil>=7.2.2,<8"]
+
+[project.optional-dependencies]
+core = [
+    "aiohttp>=3.10,<4", "cryptography>=42", "segno>=1.6,<2",
+    "pywinpty>=2,<4; sys_platform == 'win32'",
+]
+
+[project.scripts]
+pitocore = "pitocore.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["pitocore*"]
+
+[tool.setuptools.dynamic]
+version = {attr = "pitocore.VERSION"}

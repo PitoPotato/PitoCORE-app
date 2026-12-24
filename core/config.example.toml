@@ -1,0 +1,62 @@
+# HTTP port on 127.0.0.1. Tailscale Serve forwards to this port.
+port = 8765
+
+# HTTPS origin required for pairing. Set it to the URL printed by Tailscale Serve.
+# public_url = "https://host.example.invalid:8445"
+
+# Optional exact Tailscale login to require on every request.
+# tailscale_user = ""
+
+# HTTPS release source for core updates. Use "" to turn off public checks.
+# update_source = "https://github.com/PitoPotato/PitoCORE-app/releases"
+
+# Dedicated private directory for the device database and audit log. Mode 0700.
+# On Windows, omit data_dir to keep the default under %LOCALAPPDATA%\PitoCORE\core.
+data_dir = "~/.local/share/pitocore"
+
+# Time between shared machine samples, in seconds. Minimum 5.
+sample_seconds = 30
+
+# Days of hourly machine history to retain, between 1 and 3650.
+history_days = 365
+
+# Absolute paths to the agent executables. Defaults use ~/.local/bin.
+# claude = "/home/example/.local/bin/claude"
+# codex = "/home/example/.local/bin/codex"
+
+# Absolute file roots or paths beginning with ~. An empty list disables file access.
+roots = ["~"]
+
+# Existing local restic repository folders allowed outside roots. List each exact folder.
+backup_folders = []
+
+# Optional dedicated restic store, on a separate path from Core and service data.
+# backup_store = "D:/PitoCORE-Backups"
+# backup_store_min_free_gb = 20
+
+# Maximum size of one upload, in MiB. Minimum 1.
+max_upload_mb = 2048
+
+# Canonical names of systemd user services to show. System services are excluded.
+units = []
+
+# Service IDs whose start, stop and restart actions are allowed. All others are read-only.
+# Docker IDs are docker:<source>:<container-name>. User unit IDs are systemd:user:<unit>.
+control = []
+
+# Service IDs that require typing their name before stop or restart.
+protected = []
+
+# Optional Docker sources. A source name identifies its containers in the API.
+# host is a local Unix socket URL. Environment variables such as $XDG_RUNTIME_DIR are expanded.
+# Set manage = true to enable Docker management and allow control of every container on the source.
+# Creating containers and bringing up Compose projects also require the terminal permission.
+# [[docker]]
+# name = "system"
+# host = "unix:///var/run/docker.sock"
+# manage = false
+
+# [[docker]]
+# name = "rootless"
+# host = "unix://${XDG_RUNTIME_DIR}/docker.sock"
+# manage = false

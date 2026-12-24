@@ -1,0 +1,482 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+import 'api.dart';
+import 'updates.dart';
+
+enum AlertKind { agent, error, limit, offline }
+
+class Alert {
+  Alert(this.kind, this.title, this.detail, this.at, {this.seen = false, this.machine, this.id});
+
+  factory Alert.fromJson(Json json) => Alert(AlertKind.values.byName(json['kind'] as String), json['title'] as String,
+      json['detail'] as String, DateTime.fromMillisecondsSinceEpoch(json['at'] as int),
+      seen: json['seen'] as bool, machine: json['machine'] as String?, id: json['id'] as String?);
+
+  final AlertKind kind;
+  final String title;
+  final String detail;
+  final DateTime at;
+  bool seen;
+
+  /// The id of the machine it came from.
+  final String? machine;
+  final String? id;
+
+  Json toJson() =>
+      {'kind': kind.name, 'title': title, 'detail': detail, 'at': at.millisecondsSinceEpoch, 'seen': seen, 'machine': machine,
+        'id': ?id};
+}
+
+Alert serverAlert(Json row, Machine machine) {
+  final target = row['target'] as String? ?? '';
+  final (kind, title) = switch (row['kind']) {
+    'container_stopped' => (AlertKind.error, '${target.split(':').last} đã dừng hoặc liên tục khởi động lại'),
+    'container_unhealthy' => (AlertKind.error, '${target.split(':').last} báo lỗi sức khỏe'),
+    'disk' => (AlertKind.limit, 'Ổ đĩa vượt ngưỡng'),
+    'cpu' => (AlertKind.limit, 'CPU vượt ngưỡng'),
+    'ram' => (AlertKind.limit, 'RAM vượt ngưỡng'),
+    'temperature' => (AlertKind.limit, 'Nhiệt độ vượt ngưỡng'),
+    'core_update' => (AlertKind.limit, 'Có bản cập nhật lõi'),
+    'image_update' => (AlertKind.error, 'Có bản cập nhật image'),
+    'image_update_failed' => (AlertKind.error, 'Cập nhật image thất bại'),
+    'backup_failed' => (AlertKind.error, 'Sao lưu thất bại'),
+    'backup_overdue' => (AlertKind.error, 'Đã quá hạn sao lưu'),
+    _ => (AlertKind.error, 'Có cảnh báo mới'),
+  };
+  final detail = switch ((row['kind'], row['data'])) {
+    ('core_update', {'version': final String version}) => '${machine.name} · $version',
+    _ => machine.name,
+  };
+  return Alert(kind, title, detail,
+      DateTime.fromMillisecondsSinceEpoch(((row['since'] as num?) ?? 0) * 1000 ~/ 1),
+      machine: machine.id, id: 'alert:${row['id']}');
+}
+
+Map<String, Object?> requestNotification(Json notice, Machine machine, {required bool deny}) => {
+  'id': 'request:${notice['id']}',
+  'request': notice['id'],
+  'deny': deny,
+  'title': '${agentName(notice['agent'])} đang chờ bạn',
+  'text': notice['kind'] == 'question' ? 'Có câu hỏi cần trả lời' : 'Xin phép chạy một việc',
+  'public': '${machine.name} · ${agentName(notice['agent'])}',
+};
+
+String agentName(Object? agent) => agent == 'claude' ? 'Claude Code' : 'Codex';
+
+bool waiting(Object? state) => state == 'waiting_permission' || state == 'waiting_answer';
+
+/// The numbers the bars show. A missing reading stays null and is never drawn as zero.
+class Readings {
+  Readings(Json machine)
+      : cpu = _number(machine['cpu']),
+        ram = _number((machine['ram'] as Json?)?['percent']),
+        disk = _mainDisk(machine),
+        temperature = _hottest(machine['temperature'] as List?);
+
+  final double? cpu;
+  final double? ram;
+  final Json? disk;
+  final double? temperature;
+
+  double? get diskPercent => _number(disk?['percent']);
+
+  static double? _number(Object? value) => value is num ? value.toDouble() : null;
+
+  static Json? _mainDisk(Json machine) {
+    final disks = (machine['disks'] as List? ?? const []).cast<Json>();
+    if ((machine['core'] as Json?)?['platform'] == 'windows') {
+      return disks.where((d) => '${d['device']}'.toUpperCase() == 'C:').firstOrNull ?? disks.firstOrNull;
+    }
+    return disks.where((d) => d['mount'] == '/').firstOrNull ?? disks.firstOrNull;
+  }
+
+  static double? _hottest(List? readings) {
+    final values = (readings ?? const []).cast<Json>().map((r) => _number(r['celsius'])).nonNulls;
+    return values.isEmpty ? null : values.reduce((a, b) => a > b ? a : b);
+  }
+}
+
+class CoreInfo {
+  CoreInfo(Json data)
+      : version = data['version'] as String,
+        platform = data['platform'] as String,
+        features = List<String>.unmodifiable(data['features'] as List);
+
+  final String version;
+  final String platform;
+  final List<String> features;
+
+  bool has(String feature) => features.contains(feature);
+}
+
+/// Everything on screen about one server, kept fresh by polling and by its event stream.
+class Live extends ChangeNotifier {
+  Live(this.api, {required this.onAlert, this.onNotifications}) {
+    api.unlocked.addListener(_accessChanged);
+  }
+
+  final Api api;
+  final void Function(Alert alert) onAlert;
+  final void Function(Live live)? onNotifications;
+
+  Json? machine;
+  CoreInfo? core;
+  bool get windows => core?.platform == 'windows';
+  bool get terminalWindows => core?.has('terminal_windows') ?? true;
+  Json? updates;
+  List<Json>? coreAlerts;
+  List<Json> recentAlerts = const [];
+  bool noticesKnown = false;
+  bool get hasCoreAlerts => coreAlerts != null || core?.has('alerts') == true;
+  List<Json> services = const [];
+  List<Json> get containers => [for (final s in services) if (s['kind'] == 'docker') s];
+  List<Json> get units => [for (final s in services) if (s['kind'] != 'docker') s];
+  List<Json> serviceErrors = const [];
+  List<Json> sessions = const [];
+  List<Json> agents = const [];
+
+  /// What the server says is waiting. Details arrive only while unlocked.
+  List<Json> notices = const [];
+  List<Json> requests = const [];
+
+  /// Null while the server answers.
+  ApiError? problem;
+
+  /// When the server last answered.
+  DateTime? seen;
+
+  Timer? _poll, _reconnect, _silence;
+  WebSocket? _events;
+  String? _stream;
+  int? _counter;
+  var _failures = 0, _run = 0, _polls = 0;
+  var _running = false, _disposed = false, _refreshing = false;
+  var _polling = false, _checkingUpdates = false;
+  int? _connectingRun;
+  final _over = <String>{};
+  Map<String, bool>? _healthy;
+
+  Readings? get readings => machine == null ? null : Readings(machine!);
+  int get waitingCount => notices.length > waitingAgents.length ? notices.length : waitingAgents.length;
+  List<Json> get waitingAgents => [for (final a in agents) if (waiting(a['state'])) a];
+
+  void start({bool polling = true}) {
+    if (_disposed) return;
+    setPolling(polling);
+    if (_running) return;
+    _running = true;
+    _run++;
+    _listen(_run);
+  }
+
+  void setPolling(bool on) {
+    if (_polling == on) return;
+    _polling = on;
+    _poll?.cancel();
+    if (on) {
+      _poll = Timer.periodic(const Duration(seconds: 15), (_) => refresh());
+      unawaited(refresh());
+    }
+  }
+
+  void stop() {
+    _running = false;
+    _run++;
+    setPolling(false);
+    _reconnect?.cancel();
+    _heard();
+    unawaited(_events?.close());
+    _events = null;
+  }
+
+  Future<void> refresh() async {
+    if (_refreshing) return;
+    _refreshing = true;
+    try {
+      final results = await Future.wait([api.get('/machine', ask: false), api.get('/services', ask: false)]);
+      if (_disposed) return;
+      final recovered = problem != null;
+      problem = null;
+      seen = DateTime.now();
+      machine = results[0];
+      final info = machine?['core'] as Json?;
+      core = info == null ? null : CoreInfo(info);
+      _setServices(results[1]);
+      if (!hasCoreAlerts) _checkLimits();
+      if (core?.has('updates') == true) unawaited(loadUpdates());
+      if (recovered && _events == null && _running) _listen(_run);
+      // An unlock ends after ten idle minutes. Where nobody is asked, a request in time keeps it open.
+      if (!api.device.asks && _polls++ % 20 == 0) unawaited(loadWork().catchError((_) {}));
+    } on ApiError catch (error) {
+      if (_disposed) return;
+      if (problem == null && machine != null && error.code == 'offline') {
+        _alert(AlertKind.offline, 'Mất kết nối', api.machine.name);
+      }
+      problem = error;
+    } finally {
+      _refreshing = false;
+    }
+    if (!_disposed) notifyListeners();
+  }
+
+  /// With [look], the core asks its public source right now. Older cores and cores asked a moment ago just answer.
+  Future<void> loadUpdates({bool look = false}) async {
+    if (_checkingUpdates || core?.has('updates') != true) return;
+    _checkingUpdates = true;
+    try {
+      if (look) {
+        try {
+          await api.call('POST', '/updates/check', ask: false);
+        } on ApiError {
+          // The list below still tells what the core knows.
+        }
+      }
+      final value = await api.get('/updates', query: {'platform': appPlatform}, ask: false);
+      if (_disposed) return;
+      updates = value;
+      notifyListeners();
+    } on ApiError {
+      // Keep the update status visible while the core restarts.
+    } finally {
+      _checkingUpdates = false;
+    }
+  }
+
+  Future<void> updateCore(String version) async {
+    await api.call('POST', '/updates/core', body: {'version': version});
+    if (_disposed || updates == null) return;
+    updates = {...updates!, 'core': {...updates!['core'] as Json, 'state': 'updating', 'error': null}};
+    notifyListeners();
+    await loadUpdates();
+  }
+
+  Future<void> refreshServices() async {
+    final data = await api.get('/services', ask: false);
+    if (_disposed) return;
+    _setServices(data);
+    notifyListeners();
+  }
+
+  void _setServices(Json data) {
+    services = (data['services'] as List).cast<Json>();
+    serviceErrors = (data['errors'] as List).cast<Json>();
+    final before = _healthy;
+    _healthy = {for (final s in services) s['id'] as String: s['ok'] as bool};
+    if (before == null || hasCoreAlerts) return;
+    for (final service in services) {
+      if (before[service['id']] == true && service['ok'] == false) {
+        _alert(AlertKind.error, '${service['name']} đã dừng hoặc bị lỗi', '${service['detail']}');
+      }
+    }
+  }
+
+  /// Warns once when a reading passes its limit, and again only after it has come well down.
+  void _checkLimits() {
+    final now = readings!;
+    for (final (name, value, limit, unit) in [
+      ('CPU', now.cpu, 90, '%'),
+      ('RAM', now.ram, 90, '%'),
+      ('Ổ đĩa', now.diskPercent, 90, '%'),
+      ('Nhiệt độ', now.temperature, 85, '°C'),
+    ]) {
+      if (value == null) continue;
+      if (value >= limit && _over.add(name)) {
+        _alert(AlertKind.limit, '$name lên ${value.round()}$unit', api.machine.name);
+      } else if (value < limit - 5) {
+        _over.remove(name);
+      }
+    }
+  }
+
+  void _alert(AlertKind kind, String title, String detail) => onAlert(Alert(kind, title, detail, DateTime.now(), machine: api.machine.id));
+
+  Future<void> _listen(int run) async {
+    _reconnect?.cancel();
+    if (!_running || run != _run || _events != null || _connectingRun == run) return;
+    _connectingRun = run;
+    try {
+      final socket = await api.socket('/events',
+          query: {'stream': ?_stream, if (_counter != null) 'after': '$_counter'}, ask: false);
+      if (!_running || run != _run || _events != null) {
+        unawaited(socket.close());
+        return;
+      }
+      _events = socket;
+      socket.pingInterval = const Duration(seconds: 30);
+      _failures = 0;
+      _heard();
+      socket.listen((data) => receive(jsonDecode(data as String) as Json), onError: (_) {}, onDone: () {
+        if (_events != socket) return;
+        _events = null;
+        _again(run);
+      });
+    } on ApiError {
+      _again(run);
+    } finally {
+      if (_connectingRun == run) _connectingRun = null;
+    }
+  }
+
+  void _heard() {
+    _silence?.cancel();
+    _silence = null;
+  }
+
+  void networkAvailable() {
+    if (!_running) return;
+    _run++;
+    unawaited(_events?.close());
+    _events = null;
+    _failures = 0;
+    unawaited(_listen(_run));
+  }
+
+  void _again(int run) {
+    if (!_running || run != _run) return;
+    final seconds = [1, 2, 5, 15, 30, 60, 120, 300][_failures.clamp(0, 7)];
+    _failures++;
+    // Nothing polls in the background, so a server that stays silent is noticed here.
+    _silence ??= Timer(const Duration(minutes: 2), () {
+      if (_running && !_polling) unawaited(refresh());
+    });
+    _reconnect = Timer(Duration(seconds: seconds), () => _listen(run));
+  }
+
+  @visibleForTesting
+  void receive(Json event) {
+    if (_disposed) return;
+    _counter = event['counter'] as int?;
+    final data = event['data'];
+    switch (event['type']) {
+      case 'hello':
+        _stream = event['stream'] as String;
+        if (_polling) unawaited(loadUpdates());
+        if (!_polling && problem != null) unawaited(refresh());
+        if (hasCoreAlerts) unawaited(_catchUpAlerts());
+      case 'reset':
+        _stream = event['stream'] as String;
+        final all = data as Json;
+        // A reset holds only what this device may see now, so what is missing must disappear.
+        _terminal(all['terminal']);
+        _agents(all['agents']);
+        _alerts(all['alerts']);
+        _notices(all['requests']);
+        if (hasCoreAlerts) unawaited(_catchUpAlerts());
+        if (_polling && updates?['core']?['state'] == 'updating') unawaited(loadUpdates());
+      case 'services':
+        if (_polling) unawaited(refreshServices().catchError((_) {}));
+      case 'alerts':
+        _alerts(data);
+        onNotifications?.call(this);
+      case 'terminal':
+        _terminal(data);
+      case 'agents':
+        _agents(data);
+      case 'requests':
+        _notices(data);
+    }
+    notifyListeners();
+  }
+
+  void _alerts(Object? data) {
+    coreAlerts = data is Json ? (data['active'] as List).cast<Json>() : null;
+  }
+
+  Future<void> _catchUpAlerts() async {
+    try {
+      final data = await api.get('/alerts', ask: false);
+      if (_disposed) return;
+      recentAlerts = (data['recent'] as List? ?? const []).cast<Json>();
+      onNotifications?.call(this);
+    } on ApiError {
+      // The stream independently delivers the active alerts.
+    }
+  }
+
+  List<Json> _rows(Object? data) => data is Json ? (data['sessions'] as List).cast<Json>() : const [];
+
+  void _terminal(Object? data) => sessions = _rows(data);
+
+  void _agents(Object? data) {
+    final before = {for (final a in agents) a['pane']: a['state']};
+    agents = _rows(data);
+    for (final agent in agents) {
+      if (before[agent['pane']] == 'working' && agent['state'] == 'idle') {
+        _alert(AlertKind.agent, '${agentName(agent['agent'])} đã xong', '${agent['folder'] ?? ''}');
+      }
+    }
+  }
+
+  void _notices(Object? data) {
+    final known = {for (final n in notices) n['id']};
+    notices = (data as List? ?? const []).cast<Json>();
+    noticesKnown = true;
+    for (final notice in notices) {
+      if (!known.contains(notice['id'])) {
+        final payload = requestNotification(notice, api.machine, deny: false);
+        onAlert(Alert(AlertKind.agent, payload['title'] as String, payload['text'] as String, DateTime.now(),
+            machine: api.machine.id, id: payload['id'] as String));
+      }
+    }
+    final ids = {for (final n in notices) n['id']};
+    requests = [for (final r in requests) if (ids.contains(r['id'])) r];
+    onNotifications?.call(this);
+    if (_polling && notices.isNotEmpty && api.unlocked.value) unawaited(loadRequests(ask: false).catchError((_) {}));
+  }
+
+  Future<void> loadRequests({bool ask = true}) async {
+    final data = await api.get('/agents/requests', ask: ask);
+    if (_disposed) return;
+    requests = (data['requests'] as List).cast<Json>();
+    notifyListeners();
+  }
+
+  Future<void> answer(String id, String decision, [Map<String, Object>? answers]) async {
+    try {
+      await api.call('POST', '/agents/requests/${segment(id)}', body: {'decision': decision, 'answers': ?answers},
+          ask: decision != 'deny');
+    } finally {
+      if (!_disposed) {
+        requests = [for (final r in requests) if (r['id'] != id) r];
+        notifyListeners();
+      }
+    }
+  }
+
+  void _accessChanged() {
+    if (_disposed) return;
+    if (!api.unlocked.value) requests = const [];
+    notifyListeners();
+    if (!api.unlocked.value || !_polling) return;
+    unawaited(loadWork().catchError((_) {}));
+    if (notices.isNotEmpty) unawaited(loadRequests(ask: false).catchError((_) {}));
+  }
+
+  /// Sessions and agents, for the moment before the event stream brings them.
+  Future<void> loadWork() async {
+    if (api.can('terminal')) {
+      _terminal(await api.get('/terminal/sessions', ask: false));
+      if (_disposed) return;
+      notifyListeners();
+    }
+    if (api.can('agents') && (core?.has('agents') ?? true)) {
+      final data = await api.get('/agents/sessions', ask: false);
+      if (_disposed) return;
+      _agents(data);
+      notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    stop();
+    _disposed = true;
+    api.unlocked.removeListener(_accessChanged);
+    api.close();
+    super.dispose();
+  }
+}

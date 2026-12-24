@@ -1,0 +1,417 @@
+# PitoCORE API v1
+
+Use the configured HTTPS origin and prefix every route below with `/api/v1`. WebSocket routes use `wss` through that origin. See [Core setup](core-setup.md) for the server and proxy configuration. Core rejects any `Origin` header, including on upgrades. If `tailscale_user` is configured, the trusted proxy must supply exactly one matching `Tailscale-User-Login` header. The login comparison ignores case.
+
+The service account can run `pitocore doctor` to check its configuration, connectivity and local dependencies. Use `--lang vi` for Vietnamese. This is a read-only CLI command and returns 1 when a check finds a problem.
+
+## Pairing, sign-in and unlock
+
+1. The operator runs `pitocore pair`. Decode the query fields `url`, `machine_id` and `secret` from the `pitocore://pair` link. `url` is the HTTPS origin. Check that `GET /hello` returns API version `1` and the matching `machine_id`. The pairing is open for five minutes from creation and can be claimed once. Devices receive `view` plus any permissions the operator selected with `--allow`. With `--app`, the command talks to the PitoCORE app on the same machine over its standard input and output, one JSON object per line: `link`, `seconds` and `qr` (rows of `0` and `1`), then `name` and `code` once a device claims the pairing, then `paired`. The app answers `yes` or `no` after the code. `problem` is `no_address`, `stopped` or `expired`. Closing the input closes the pairing.
+2. Generate two distinct ECDSA P-256 (`secp256r1`) key pairs on the device. Keep the private keys on the device and guard use of the unlock key with local user verification, such as a fingerprint or PIN. The Windows app does not ask, by the owner's choice, and the server cannot tell the difference. Send the public keys as standard Base64 of DER SubjectPublicKeyInfo. Send signatures as standard Base64 of DER ECDSA signatures (ASN.1 sequence of integers `r` and `s`). Use ECDSA with SHA-256 over the bytes below. Standard Base64 uses `+` and `/` with padding as required. Pairing secrets, challenge nonces and bearer tokens are opaque unpadded Base64url strings of 43 characters.
+3. For pairing, compute the lowercase hex SHA-256 of the UTF-8 bytes of the **secret string**. Call it `secret_hash`. Sign the pairing bytes with both keys and submit the resulting signatures in `signature` and `unlock_signature`, respectively. The server returns a six-digit string. Compute it locally from the first eight bytes of SHA-256 of the UTF-8 string `secret + "\n" + public_key + "\n" + unlock_key`, interpreted as an unsigned big-endian integer, modulo 1,000,000 and zero-padded to six digits. Use the public-key strings exactly as sent. Display the code for the operator to compare at the server, then poll `/pair/status` for `approved` and save its `device_id` with the machine and keys. `rejected` or `pairing_closed` ends the attempt.
+4. Request a fresh challenge and sign the session bytes with the session key. Submit `device_id`, `nonce` and `signature`. Store the returned token securely and send it in a single `Authorization: Bearer <token>` header on all authenticated requests and WebSocket upgrades. Sessions start locked. For unlock, obtain another fresh challenge and sign the unlock bytes with the unlock key, then submit the nonce and signature with the bearer header.
+
+The signing input is the UTF-8 encoding of the line for that operation after substituting the fields. Use literal `/` separators, with no whitespace, quotes, trailing newline or NUL. Use the machine ID and nonce strings verbatim. A challenge lasts 60 seconds and is consumed by a session or unlock proof attempt even if the proof fails.
+
+```text
+pair     pitocore/v1/pair/{machine_id}/{secret_hash}
+session  pitocore/v1/session/{machine_id}/{nonce}
+unlock   pitocore/v1/unlock/{machine_id}/{nonce}
+```
+
+Sessions expire after 1,800 seconds idle or 43,200 seconds total. An unlock expires after 600 seconds idle. Authorized requests normally renew session idle time. Requests that require an unlock normally renew unlock idle time as well. The terminal, tunnels and event stream have the activity rules below. Locking affects the current session. Signing out invalidates its bearer token. Revocation invalidates the device's sessions, and a Core restart clears all sessions and challenges.
+
+| Route | Permission | Request | Success | Route errors |
+| --- | --- | --- | --- | --- |
+| `GET /hello` | Public | None | `200` with `api` (integer `1`) and `machine_id`, and the installed version in the `X-PitoCORE-Version` response header | Common errors |
+| `POST /pair` | Public | JSON `secret`, `name`, `public_key`, `unlock_key`, `signature`, `unlock_signature` | `200` with `status` (`claimed`) and `code` (six-digit string) | `400 bad_key` for a malformed, wrong-type or duplicate key. `403 bad_signature` for a failed proof, `403 pairing_closed` for an expired or used pairing. |
+| `POST /pair/status` | Public | JSON `secret` | `200` with `status` (`open`, `claimed`, `approved` or `rejected`) and `device_id` (string when approved, otherwise `null`) | `403 pairing_closed` for a missing or expired pairing. |
+| `POST /auth/challenge` | Public | Empty body | `200` with `nonce` and `expires_in` | `429 busy` also applies when 1,000 unexpired challenges are outstanding. |
+| `POST /auth/session` | Public | JSON `device_id`, `nonce`, `signature` | `200` with `token`, `permissions` (array), `idle_seconds`, `max_seconds`, `unlock_idle_seconds` | `401 sign_in_failed` for an invalid challenge, device or proof. `429 busy` also applies at the active session limit (4,096). |
+| `POST /auth/unlock` | Session | JSON `nonce`, `signature` | `200` with `unlock_idle_seconds` | `403 unlock_failed` for an invalid challenge or proof. |
+| `POST /auth/lock` | Session | Empty body | `204` | Common errors |
+| `DELETE /auth/session` | Session | Empty body | `204` | Common errors |
+
+## Request and error conventions
+
+`Session` means a valid bearer token. `view` also works while locked. The `control`, `files`, `terminal`, `agents` and `ports` permissions normally require an unlocked session. The terminal attach and agent answer exceptions are documented on those routes. A request marked “None” has no parameters or body unless the common headers apply. JSON requests use UTF-8 objects, up to 64 KiB. File uploads and raw text saves have separate limits. Send request bodies without compression. Success replies are JSON unless marked `204` (empty), download, or WebSocket. Timestamps are Unix seconds unless specified otherwise. URL-encode query and path values as components, including `%` in a tmux pane ID (for example, `%253` for `%3`).
+
+HTTP API errors have this shape. Branch on `code` and display `message` as appropriate.
+
+```json
+{"error":{"code":"locked","message":"Unlock with your fingerprint or PIN first"}}
+```
+
+- `400 bad_request` covers malformed parameters or JSON, unexpected bodies, invalid values and missing WebSocket upgrades. `413 too_large` covers body limits and `415 unsupported_encoding` covers non-identity request encodings.
+- `401 signed_out` covers a missing, invalid, expired or revoked session. `403 not_permitted` means the device lacks the required permission. `403 locked` means the route requires unlock.
+- `403 origin_forbidden` and `403 identity_required` are proxy-facing guards. Public routes share a budget of 30 requests with 10 requests per second replenished, up to 8 in flight, with `429 busy` when full and `408 request_timeout` after 10 seconds.
+- The router returns `404 not_found` for an unknown route or `405 method_not_allowed` with `Allow` for an unsupported method. An unexpected server failure can return plain-text `500 Internal Server Error`. Connection failures may have an empty `400` response or interrupt a stream already in progress.
+
+## Machine, history and audit
+
+| Route | Permission | Request | Success | Route errors |
+| --- | --- | --- | --- | --- |
+| `GET /machine` | `view` | None | `200` machine snapshot below | Common errors |
+| `GET /machine/history` | `view` | Query `from` and `to` as integer Unix seconds, optional `points` (10–1,000, default 300). `to` defaults to the current or latest recorded second plus one, whichever is later. `from` defaults to 24 hours before `to`, with a minimum of zero. | `200` history below | `400 bad_request` for invalid bounds or point count. |
+| `GET /machine/processes` | `view` | Optional query `by` (`cpu`, default, or `ram`) | `200` with `processes` (up to 12 objects with `name`, `cpu`, `ram` in bytes and `ram_percent`), sorted highest first, and `more` | `400 bad_request` for an invalid sort. |
+| `GET /audit` | `view` | Optional integer query `limit` (default 200, clamped to 1–200) | `200` with `entries` and `more`. Each entry has `ts`, `device_id` (nullable), `device`, `action`, `target` (nullable), and `result`. Newest entries come first. | Common errors |
+
+The machine snapshot contains `ts`, `name`, `os`, `uptime_seconds`, `cpu` (percent, or `null` without a baseline), `on_mains` (boolean or `null`), and `ram` (`total`, `used`, `percent`). Each `disks` entry has `device`, `mount`, `filesystem`, `total`, `used`, `percent`. Memory and disk sizes are bytes. Each `temperature` entry has `sensor`, `label`, `celsius`. `battery` is `null` or an object with `percent`, `charging`, and `seconds_left` (nullable).
+
+### Core information
+
+The snapshot also contains `core` with `version` (`x.y.z`), `platform` (`linux` or `windows`) and a sorted `features` array. Both platforms report `alerts` and `jobs`. Linux also reports `agents`, `docker` and `terminal_windows`. Apps use the feature names to choose available sections. If `core` is absent, apps keep the original sections and indicate that the core is old.
+
+The updates feature adds `updates` and `alert_settings` on both platforms. The ability to update the core in place is reported separately by `GET /updates`.
+
+Linux cores with this upgrade also advertise `image_updates` and `backups`.
+
+History uses `[from, to)` and returns equally spaced buckets except where the first timestamp is clipped to `from`. `oldest` is the first retained sample time, or `null`. `resolution_seconds` is the bucket width and `source_resolutions_seconds` lists contributing source resolutions. The raw samples are retained for about two days, five-minute summaries for about 30 days and hourly summaries for `history_days` (365 by default). A stored summary that overlaps a range edge can include readings outside the requested range. Samples carry `ts`, `cpu`, `ram`, `battery`, `on_mains`, `disks`, and `temperature`. Metrics are `null` when missing. Values have `avg` and `max`, with `min` added for `battery`. CPU, RAM, disks and battery use percentages, temperature uses Celsius, and `on_mains.avg` is the fraction of readings on mains with a boolean `max`. Disks are keyed by device and temperatures by `sensor/label`, with numbered suffixes for duplicates. Break chart lines across the half-open intervals in `gaps`.
+
+```json
+{"from":0,"to":60,"oldest":30,"resolution_seconds":30,"source_resolutions_seconds":[30],"samples":[{"ts":0,"cpu":null,"ram":null,"battery":null,"on_mains":null,"disks":{},"temperature":{}},{"ts":30,"cpu":{"avg":12.5,"max":12.5},"ram":{"avg":38.2,"max":38.2},"battery":null,"on_mains":null,"disks":{},"temperature":{}}],"gaps":[]}
+```
+
+## Services
+
+Service IDs are `docker:<source>:<name>` or `systemd:user:<unit>`. The process errors `503 unavailable`, `504 timeout`, and, for non-tail command output, `502 too_much_output` can also apply to service commands. The list reports individual source errors inside its `200` reply.
+
+| Route | Permission | Request | Success | Route errors |
+| --- | --- | --- | --- | --- |
+| `GET /services` | `view` | None | `200` with `services` (up to 1,000), `errors` (array of `source`, `message`) and `more` | Common errors and per-source errors in the reply |
+| `GET /services/{id}/logs` | `view` | Service `id`, optional integer query `lines` (default 200, clamped to 1–2,000) | `200` with `text` (tail, up to 1 MiB) | `404 not_found`, `502 logs_failed`, process errors above. |
+| `POST /services/{id}/{action}` | `control` | Service `id`, `action` of `start`, `stop`, or `restart`. JSON `instance` from the list for Docker and `confirm` with the exact service `name` for a protected stop or restart. An empty JSON object is valid when neither field is required. | `204` | `400 bad_request`, `403 read_only`, `404 not_found`, `409 confirm_name`, `409 busy`, `409 changed` on container replacement, `502 action_failed`, process errors above. |
+
+Each service contains `id`, `kind` (`docker` or `systemd`), `source`, `name`, `instance` (Docker container ID or systemd invocation ID, which may be empty for systemd), `project` (nullable Compose project), `state`, `detail`, `health` (`healthy`, `unhealthy` or `null`), `ok`, `can_control` and `protected`. Use `can_control` with the device permission to show action controls.
+
+## Docker
+
+Docker container IDs in these routes use the same `docker:<source>:<name>` format as Services. Send the full container ID from `instance` with each container change. A replacement returns `409 changed` and a missing container returns `404 not_found`. All Docker writes require the source's `manage` setting and return `403 read_only` without it. On a managed source, `/services` can also control every container. Use `GET /services/{id}/logs` for container logs.
+
+| Route | Permission | Request | Success | Additional errors |
+| --- | --- | --- | --- | --- |
+| `GET /docker` | `view` | None | `200` with `sources` and `projects` | Per-source failures appear in `sources`. |
+| `GET /docker/containers` | `view` | None | `200` with `containers` and per-source `errors` | Common errors |
+| `GET /docker/stats` | `view` | None | `200` with `stats` and per-source `errors`, shared for 3 seconds | Common errors |
+| `GET /docker/containers/{id}` | `view` | None | `200` container detail | `404 not_found` |
+| `POST /docker/containers/{id}/{action}` | `control` | `instance`, optional `confirm`. Actions are `start`, `stop`, `restart`, `pause`, `unpause` and `kill`. | `204` | `409 confirm_name` for protected changes other than start. |
+| `PATCH /docker/containers/{id}` | `control` | `instance`, either `restart` or `name`, and `confirm` for a protected container | `204` | `409 confirm_name` |
+| `DELETE /docker/containers/{id}` | `control` | `instance`, exact container name in `confirm`, optional boolean `compose` | `204` | `409 confirm_name`, `409 running` or `409 compose_member`. |
+| `POST /docker/{source}/containers` | `control` and `terminal` | Container creation fields below | `202` job | File errors for bind folders |
+| `POST /docker/{source}/projects/{name}/{action}` | `control`, plus `terminal` for `up` | JSON object, with `confirm` set to the exact project name when required below. Actions are `start`, `stop`, `restart`, `down`, `pull` and `up`. | `202` job | `409 confirm_name` for a missing or incorrect down confirmation. A protected member detected in a stop, restart or up job fails that job unless the project name was confirmed. |
+| `POST /docker/{source}/projects` | `control` and `terminal` | `file` inside a configured root, optional project `name` | `202` job | File errors |
+| `GET /docker/{source}/{resource}` | `view` | `resource` is `images`, `volumes` or `networks` | `200` object with an array under the resource name. Volumes also include `measuring`. | Docker errors for the resource list |
+| `DELETE /docker/{source}/{resource}/{id}` | `control` | `resource` is `images`, `volumes` or `networks`. Supply the full image or network ID or the volume name in the path and in `confirm`. | `204` | `404 not_found`, `409 confirm_name`, `409 in_use`, `409 changed` if image tags moved. |
+| `POST /docker/{source}/images` | `control` | `image` reference to pull | `202` job | Job errors |
+| `GET /docker/{source}/usage` | `view` | None | `200` with `images`, `containers`, `volumes` and `build_cache` objects containing nullable `size` and `reclaimable` in bytes | Common errors |
+| `POST /docker/{source}/prune` | `control` | `target` of `build_cache` or `dangling_images` | `202` job | Job errors |
+| `GET /docker/jobs/{id}` | `view` | None | `200` job. The `output` field requires `control`. | `404 not_found` for unknown or expired jobs. |
+
+Source summaries have `name`, `ok`, `message`, `version`, `manage`, `containers` and `running`. An unavailable source has a message, null version and zero counts. Available sources have a null message. Project summaries have `source`, `name`, `containers`, `running`, `folder`, the ordered `files` array, `protected` (true if any member is protected), `can_up` and `up_problem`. The problem is `files_differ` for inconsistent member labels, `files_missing` for missing or unusable input paths, `outside_roots` for disallowed paths, or null when the inputs pass these checks.
+
+Container rows add `image`, `created`, `ports`, `restart`, `service` (nullable Compose service) and `networks` (names) to the Services fields. Ports have `host_ip`, `host` (port), `container` (port) and `protocol`. Unpublished ports have null host fields. Detail adds `command` (array), `env_names` (names only), `mounts` (objects with `type`, `source`, `target`, `read_only` and nullable `name`), `exit_code`, `started`, `finished` and `health_log` (entries with `start`, `end`, `exit_code` and `output`). Core redacts environment values of at least six characters from the command and health output. Stats use the same ID as container rows and contain `cpu` (percent), `memory`, `memory_limit`, `net_in`, `net_out`, `disk_read`, `disk_write` (bytes) and `pids`. Missing metrics or timestamps are null.
+
+Creation requires `image` and `name`. Optional fields are `command` (array of strings), `env` (object of environment names to single-line strings), `ports`, `volumes`, `restart` and `network` (network name). Each port entry takes `host` and `container` ports, `protocol` (default `tcp`, also `udp` or `sctp`) and `public` (default false, which binds to `127.0.0.1`). Volume entries take `source` (a named volume or an absolute folder within the configured roots, including after symlink resolution), an absolute container `target`, and optional `read_only` (default false). Core rejects host networking, privileged mode, devices, extra capabilities and direct or parent-directory Docker socket mounts. Environment values use a private temporary file and stay out of command arguments and audit entries. Failed jobs show Docker's error text with supplied environment values redacted. If creation succeeds and starting fails, Core removes the container created by that job and keeps its volumes.
+
+Restart policies are `no`, `on-failure`, `unless-stopped` and `always`. Creation defaults to `unless-stopped`. A policy set through this API on a Compose member lasts until Compose recreates the container. Deleting a container requires it to be stopped, and deleting a Compose member requires `compose: true` because Compose may recreate it. Container deletion and project down keep all volumes, including anonymous volumes. Down always requires the exact project name in `confirm`. Stop, restart and up require the same confirmation when the project has a protected member.
+
+For start, stop, restart and down, Core runs Compose from a private empty directory with the project name. Compose reconstructs the project from its labels. Up and pull use the working directory and ordered Compose files recorded on all members. Core passes the recorded environment files in order when the label supplies them. Otherwise Compose loads its usual project `.env`, which must be within the configured roots if it exists. New projects apply the same check to the supplied file's sibling `.env`. Missing, out-of-root or inconsistent input paths set `can_up` to false and prevent up and pull. Both validate with `config --quiet` first. An unset-variable warning fails the job with the warning text. Up runs detached and leaves orphans in place. Pull skips services with locally buildable images.
+
+Resource rows contain `id`, `created`, nullable `size` in bytes and `used_by` (container names, including stopped containers). Image rows also have `tags`. Volume and network rows have `name` and `driver`. When removing an image with multiple tags, Core resolves the image ID and removes all its tags without forcing deletion. Prune covers build cache or dangling images and preserves volumes.
+
+The volume list returns the last known size or `null` as soon as the resource list is ready. `measuring: true` means a size scan is queued or running. Refresh the list while it is true to pick up new sizes. Older cores omit this field. A slow or failed sizing scan leaves the list and last known sizes available. Deleting a volume invalidates its cached size and discards volume scan results started before the deletion.
+
+Core starts disk usage scans only on demand. Callers share the cached scan for each report and only one `docker system df` runs per source at a time. Each scan has a 60-second command limit and a five-minute cache window, including a retry delay after failure. Docker's detailed report supplies per-volume sizes and can supply a volume subtotal if the summary is unavailable. Overall totals and reclaimable bytes use Docker's summary report. The usage route returns cached totals when available, and can wait up to 65 seconds for its first summary. Fields without a usable measurement are `null`.
+
+Jobs contain `id`, `source`, `kind`, `target`, `state` (`running`, `done` or `failed`), `output` (plain-text tail, up to 64 KiB, when authorized), `started` and nullable `finished`. Output keeps line breaks and normalizes carriage returns to line feeds. Jobs survive an HTTP disconnect. Core retains the latest 50 jobs in memory and stops running commands at shutdown. It accepts up to four concurrent jobs, with one per target. A conflicting job returns `409 busy` and a full job pool returns `429 busy`. Pull, up and new project jobs have a 30-minute timeout. Other jobs have five minutes. Finished writes are audited with source, target and result.
+
+## Shared jobs and alerts
+
+| Route | Access | Request | Reply | Other errors |
+| --- | --- | --- | --- | --- |
+| `GET /jobs/{id}` | `view` | None | `200` job. Output requires `control`. Docker output can include file paths and also requires `files`. | `404 not_found` for unknown or expired jobs. |
+| `GET /alerts` | `view` | None | `200` with `active` and `recent` arrays. `recent` includes up to 100 ended alerts, newest ended first. | Common errors |
+
+The shared job format also accepts `null` for `source`. Up to four regular jobs and one backup or restore job may run at once, with 50 jobs retained in all. Jobs are kept in memory for the life of the core. Output may include steps while a job runs. Reading backup and restore output requires both `control` and `files`. The `job` event carries state changes for every job. Docker jobs also use the existing Docker route and event. For Compose creation from a file, the shared event uses `Compose project` until the project name is known. The shared route uses that label for devices without `files`.
+
+Each alert has `id`, `kind`, `target`, `data` (an object), `message` (English), `level` (`info`, `warning` or `error`), `since` and `ended`. Active alerts have `ended: null`. Core retains all active alerts and up to 200 ended alerts, newest ended first, across restarts. Updating an active alert keeps its `id` and `since`. Repeating the same level, message and data leaves it unchanged. Core publishes the current active alerts as an `alerts` snapshot.
+
+## Update and alert settings
+
+| Route | Access | Request | Reply | Other errors |
+| --- | --- | --- | --- | --- |
+| `GET /updates` | `view` | Optional query `platform` of `android` or `windows` to select the signed app manifest | `200` with `core`, `app`, `release` and `signature` | `400 bad_request` for an unknown platform |
+| `POST /updates/check` | `view` | Empty body. Same optional `platform` query as `GET /updates`. | `200` with the same body as `GET /updates` | `400 bad_request` for an unknown platform, `429 busy` if a check was requested in the past minute |
+| `GET /updates/app/{platform}` | `view` | `platform` of `android` or `windows`, optional `version`. Supports a single byte `Range`. | `200` full download or `206` partial download | `404 not_found`, `416 bad_range` |
+| `POST /updates/core` | `control` and `terminal`, unlocked | JSON `version` | `202` with `state: updating` and the requested `version` | `409 jobs_running`, `409 release_changed`, `409 update_running`, `409 update_recovery_needed`, `409 update_unsupported`, `503 updater_unavailable` or `503 update_stage_failed` |
+| `GET /alerts/settings` | `view` | None | `200` alert settings | Common errors |
+| `PUT /alerts/settings` | `control`, unlocked | JSON with one or more alert settings | `200` saved settings | `400 bad_request` for invalid values |
+
+`core.version` is the installed version. `available` and `notes` describe the newest higher wheel, or are `null`. `core.source` is `local` or `public` for the offered wheel and `null` when no newer wheel is available. Local releases take precedence at equal versions. `can_update` describes support on this machine. `problem` is `null` when supported. The Linux checks report `venv_required`, `separate_data_required` or `systemd_required`. Windows can report `separate_data_required`, `windows_setup_required` for a missing setup or sign-in task, `windows_setup_mismatch` when settings or the task do not match the ledger, or `windows_task_required` when the recorded task has no running instance. Other platforms report `linux_required`. State is `null` before the first update, then `updating`, `done`, `rolled_back` or `failed`. The last operation keeps its short `error` (if any) and its completion time `finished`. Core update state persists across restarts outside the in-memory job list. Sign in again after a restart.
+
+`update_source` defaults to the public PitoCORE GitHub Releases URL. An empty value turns off public checks. The core checks signed public metadata within a few minutes of startup and about every six hours after that. `GET /updates` reads the cached answer. An explicit check uses a five-second source deadline. Transient failures retain the last answer. A 404 or invalid signature clears the public offer. The core downloads a public wheel only when an update starts. It checks the signed size and SHA-256 before staging the wheel.
+
+`jobs_running` means a core job must finish before the update can start. Jobs submitted during an update receive `409 update_running`. The worker holds the same job exclusion through restart and rollback. Reading update status or requesting an update also checks for an interrupted worker. Recovery in progress reports `updating` until it resolves. `update_recovery_needed` preserves a previous rollback or cleanup workspace for resolution.
+
+The core installs wheels offline and checks dependencies before restarting. On Windows the updater uses the existing sign-in task, with a launcher outside the virtual environment so the next task start can recover an interrupted update. A rollback restores the saved virtual environment and the Windows core and history databases.
+
+`app.android` and `app.windows` are independently the newest locally published `version`, `size` (bytes), `sha256` (lowercase hex) and `notes`, or `null`. `release` and `signature` are standard base64 of the exact `release.json` bytes and the raw 64-byte P-256 signature (`r || s`). They describe the latest local release with an app by default, or the latest for the requested platform. Verify the signature over the exact bytes with ECDSA and SHA-256. Use the signed platform entry to check file name, size and SHA-256, and require a version strictly newer than the installed app. Pin the download to the signed `version` to avoid fetching a replacement release.
+
+Thresholds `disk`, `cpu`, `ram` (percent, 0–100) and `temperature` (Celsius, 0–200) default to 90, 90, 90 and 85 respectively. `null` disables a threshold. CPU, RAM and temperature must remain strictly above the limit for `minutes` (0–1,440, default 5). Disk alerts use each sampled mount and start immediately. The alert clears at least five units below the limit. Mount targets are opaque identifiers. `ignore` is an array of up to 1,000 service IDs or full Docker container IDs. The settings are stored with the core state and audited under `alerts.settings`.
+
+Docker alerts cover stopped containers that previously ran, containers that repeatedly restart and unhealthy containers. A successful exit without a restart policy is treated as finished. Core waits 30 seconds before raising a stopped alert, including while Compose replaces a container. Core remembers successful stops made through its service, container and Compose controls. A stop outside PitoCORE can look like a failure. Removing the container clears its alerts. An unreadable source keeps existing alerts until its state can be checked again. `core_update` stays active while a higher core wheel is available.
+
+## Docker image updates
+
+| Route | Permission | Request | Success | Additional errors |
+| --- | --- | --- | --- | --- |
+| `GET /docker/updates` | `view` | None | `200` with `checked`, `mode`, `containers` and per-source `errors` | Common errors |
+| `POST /docker/updates/check` | `control` | Empty body | `202` job, kind `images.check` | `409 busy`, `429 busy` |
+| `PUT /docker/updates/settings` | `control` | JSON `mode` of `off` or `daily` | `204` | Common errors |
+| `POST /docker/containers/{id}/update` | `control` and `terminal` | JSON `instance`, `confirm` for a protected container and optional boolean `without_backup` | `202` Docker job, kind `container.image_update` | `403 read_only`, `409 changed`, `409 confirm_name`, `409 not_compose`, `409 replicas`, `409 backup_recommended`, `409 update_pending` |
+
+`checked` is the time the last check finished, or `null`. A row contains `id`, `image`, `state`, `reason`, `current` and `latest` digests (nullable), `can_update`, `problem`, `database` (kind or `null`) and `last_backup` (time or `null` for this container instance). States are `current`, `available`, `unknown`, `local` and `pinned`. Reasons are `not_checked`, `buildx_unavailable`, `registry_unavailable`, `image_unavailable`, `no_repo_digest` and `digest_pinned`, or `null`. `problem` explains a blocked update, including `not_compose`, `replicas` and `read_only`. Use `can_update` together with the device's permissions.
+
+Daily checks are enabled by default. Core checks distinct tags with Buildx using Docker's registry logins and limits concurrent registry calls to two. A check reads manifest information without pulling images. `off` disables the automatic check. The explicit check route remains available. Core emits one `image_update` alert per source with `data.containers`, the number of containers using tags with newer images.
+
+An update requires a managed Compose source and usable Compose files. Only the selected service is pulled and recreated, and an unchanged image ID skips recreation. An update to a detected database requires a finished backup of the exact container instance less than 24 hours old. The caller can explicitly override this check with `without_backup: true` after warning the user.
+
+Core saves the previous image under a rollback tag before replacing the service. It verifies the new container using its health check or 30 seconds of running without a restart. It retries unsuccessful health reads up to the verification deadline. If verification fails, the job says whether Docker reported a bad state or failed to answer at the deadline. Core tries to recreate the service with the old image and verifies that container the same way. The job remains failed after a successful rollback. The output and `image_update_failed` alert describe the result. Rollback restores the image only. A database may have already changed its files. Core retains the newest rollback tag per container for 14 days and allows three minutes for Docker containers to start before checking updates interrupted by a Core restart.
+
+## Restic backups
+
+| Route | Permission | Request | Success | Additional errors |
+| --- | --- | --- | --- | --- |
+| `GET /backups` | `files` | None | `200` with `available`, `version`, `repositories`, `plans`, `places` and `default_excludes` | Common errors |
+| `POST /backups/repositories` | `control` and `files` | JSON `name`, `kind` (`folder`, `sftp`, `rclone` or `pitocore`), `location` and optional existing `password`. PitoCORE fields are listed below. | `201` with `repository` and `password` (generated password or `null`) | `403 outside`, `409 exists`, `409 repository_overlap` |
+| `POST /backups/repositories/{id}/confirm` | `control` and `files` | JSON `last4` | `200` repository | `409 confirm_password`, `409 repository_not_empty`, `409 repository_unavailable`, `503 restic_unavailable` |
+| `POST /backups/repositories/{id}/password` | `control` and `files` | JSON `confirm` with the exact name | `200` with `password` | `409 confirm_name`, `409 password_unavailable` |
+| `DELETE /backups/repositories/{id}` | `control` and `files` | JSON `confirm` with the exact name | `204` | `409 confirm_name`, `409 in_use` |
+| `POST /backups/plans` | `control` and `files`, also `terminal` for containers | Plan JSON below | `201` plan | `409 exists`, `409 repository_overlap`, `409 repository_unconfirmed` |
+| `PUT /backups/plans/{id}` | Same as create, including previously selected containers | Full plan JSON | `200` plan | Create errors, `409 busy` |
+| `DELETE /backups/plans/{id}` | Same as create | Empty body | `204` | `409 busy` |
+| `POST /backups/plans/{id}/run` | Same as create | Empty body | `202` job, kind `backup.run` | `409 busy`, `429 busy` |
+| `POST /backups/plans/{id}/cancel` | Same as create | Empty body | `204` | `409 not_running` |
+| `GET /backups/repositories/{id}/snapshots` | `files` | None | `200` with `snapshots` | `409 repository_unconfirmed`, `502 restic_failed`, `503 restic_unavailable` |
+| `GET /backups/repositories/{id}/snapshots/{snapshot}/files` | `files` | Optional absolute snapshot `path` (default `/`) | `200` with `files` (one level) | Snapshot list errors |
+| `POST /backups/repositories/{id}/snapshots/{snapshot}/restore` | `control` and `files` | JSON `folder` inside `roots` | `202` job, kind `backup.restore` | `409 repository_overlap`, `409 repository_unconfirmed`, `429 busy` |
+
+Repository rows have `id`, `name`, `kind`, `location`, `ready`, `same_disk` and `machine_id` (null for other kinds). `places` contains the file roots available in the app. A local repository must be outside each selected backup folder. Core uses a private password file and sends the password in only the password response bodies described above, with `Cache-Control: no-store`. A repository becomes ready after confirmation opens or initializes it. Forgetting a repository removes its local registration and credential files. Snapshots stay at the repository location.
+
+Plan JSON has `name`, `repository` (repository ID), `folders` (absolute paths), `containers` (Docker service IDs), `schedule` with `frequency` (`daily` or `weekly`), `time` (`HH:MM` in the server's local time) and `weekday` (Monday `0` through Sunday `6` for weekly plans), and `retention` with `daily`, `weekly` and `monthly` counts (default `7`, `4` and `6`). Optional `excludes` replaces the default list of folder exclusion patterns. Optional `overdue_days` sets the freshness limit from 1 to 30 days and defaults to 3. If these fields are absent on edit, Core uses the plan's saved values. Plan replies add `id`, `next`, `last_good`, `size` (logical bytes in the last copy), `missed`, `job` (running job ID or `null`), `state` (`idle`, `running` or `waiting`) and `warning` (`live_database_copy`, `unknown_database` or `null`).
+
+Snapshot IDs are full 64-character lowercase hexadecimal IDs. Snapshot rows have `id`, `time` (RFC 3339), `paths`, `archive` (dump or archive filename, or `null`), `mount` (original mount destination or `null`), and `warning` (`live_database_copy`, `unknown_database`, `backup_unverified` or `null`). File rows contain `name`, `path`, `type`, and `size` (nullable bytes). A successful restore job ends its output with the path to the new folder. A failed free-space check reports `no_space` in the audit result. Restored database dumps and mount archives are files for manual import.
+
+Backup and restore jobs share a single slot and may run up to 12 hours. A partially readable backup (Restic code 3) fails with `partial_backup` and does not count toward freshness or retention. Core keeps unverified snapshots visible with a warning so an operator can inspect them. `backup_failed` reports a failed plan and clears after the next successful run. `backup_overdue` uses the age of the last good copy or the plan's start date if it has never succeeded. Its data carries `days` and `limit`. Core refreshes it daily and clears it after the next good copy. Alerts use opaque plan IDs.
+
+A backup cancelled by the user finishes with state `done` and output `The job was cancelled`. The audit result is `cancelled`, and Core adds no failure alert. A backup interrupted by a Core restart becomes eligible to run again five minutes after startup, even if it was started manually.
+
+## Backup store
+
+A configured receiver advertises `backup_store` on Windows and Linux. Linux senders advertise `backup_store_client`.
+For `kind: pitocore`, send the receiver's HTTPS `.ts.net` origin as `location`, its machine ID as `machine_id`
+and the issued `client_id` and `secret`. The sender probes `/hello` with a five-second timeout and verifies
+the identity before connecting. An unavailable receiver puts a plan into `waiting` without creating a failure
+alert. A run enters that state with a completed job whose final output line is `Waiting for the backup PC to come online`.
+`next` is the next probe time while waiting. Probes run about every 15 minutes with up to a minute of jitter.
+Missed runs coalesce. If a copy finished before maintenance was interrupted, the pending maintenance runs again.
+An identity mismatch, rejected credentials or insufficient storage fail the run immediately.
+
+| Route | Permission | Request | Success | Additional errors |
+| --- | --- | --- | --- | --- |
+| `GET /backup-store` | `view` | None | `200` with `free` and `size` in bytes and `clients` with `id`, `name`, `last_contact` (Unix seconds or null), `revoked` | `404` disabled, `503 backup_store_path` |
+| `POST /backup-store/clients` | `control` and `files` | JSON `name` | `201` with `id`, `name`, one-time `secret`, `Cache-Control: no-store` | `404` disabled |
+| `DELETE /backup-store/clients/{id}` | `control` and `files` | JSON `confirm` with exact name | `204`, keeps client data | `400 confirm_name`, `404` unknown or revoked client |
+| `POST /backup-store/{id}/` | Store Basic credentials | Query `create=true` | `200`, repository structure ready | `507 backup_store_full` |
+| `DELETE /backup-store/{id}/` | Store Basic credentials | None | Denied | `403 backup_store_delete` |
+| `HEAD /backup-store/{id}/config` | Store Basic credentials | None | `200`, with `Content-Length` | `404` missing config |
+| `GET /backup-store/{id}/config` | Store Basic credentials | Optional `Range` | `200` or `206` with config bytes | `404`, `416` |
+| `POST /backup-store/{id}/config` | Store Basic credentials | Config bytes | `200` | `409 exists`, `413 too_large`, `507 backup_store_full` |
+| `GET /backup-store/{id}/{kind}/` | Store Basic credentials | None | `200` REST v2 list of `name` and `size` | `404` missing repository |
+| `HEAD /backup-store/{id}/{kind}/{name}` | Store Basic credentials | None | `200`, with `Content-Length` | `404` missing blob |
+| `GET /backup-store/{id}/{kind}/{name}` | Store Basic credentials | Optional `Range` | `200` or `206` with blob bytes | `404`, `416` |
+| `POST /backup-store/{id}/{kind}/{name}` | Store Basic credentials | Blob bytes | `200`, including an identical retry | `400 backup_store_hash`, `409 exists`, `413 too_large`, `507 backup_store_full` |
+| `DELETE /backup-store/{id}/{kind}/{name}` | Store Basic credentials | None | `200`, holds deleted blobs for at least 30 days, removes locks immediately | `404` missing blob |
+
+Store Basic uses the client ID as username and its one-time secret as password. It applies only to
+that client's REST routes and has a 16-request concurrency limit. A session token applies to the three
+management routes. Both use the same Origin and Tailscale checks as the rest of the API. Invalid credentials
+receive a delayed `401` or a throttled `429`. Restic lists use `application/vnd.x.restic.rest.v2`.
+Valid blob types are `data`, `keys`, `locks`, `snapshots` and `index`. Names are lowercase 64-digit hexadecimal
+SHA-256 values. The upload limits are 128 MiB for a blob and 1 MiB for the config. Entries in the holding
+area count toward `size`. Last contact is recorded at most once per minute per client during steady traffic.
+[Restic 0.18.1 REST Backend reference](https://restic.readthedocs.io/en/v0.18.1/100_references.html#rest-backend)
+
+## Files and uploads
+
+Paths must be absolute after home expansion and must stay within configured roots, including when they resolve symlinks. A path with a `..` component is invalid. Private Core data, trash and staging files are outside the allowed area. Sensitive names require confirmation through `reveal=true` where offered. In query parameters use the literal `true` or `false`. In JSON use a boolean. The default is `false`.
+
+File routes can return `400 bad_request` for invalid paths, names or wrong target types, `403 outside` for a path outside the allowed area, `403 sensitive` when confirmation is required, `403 denied` when the file or folder cannot be handled safely, and `404 not_found` for missing paths. The table adds operation-specific errors.
+
+| Route | Permission | Request | Success | Additional errors |
+| --- | --- | --- | --- | --- |
+| `GET /files/places` | `files` | None | `200` with `places`, an array of available root paths | Common errors |
+| `GET /files/list` | `files` | Query `path` (folder), optional `reveal` | `200` with `path`, `parent` (nullable), `entries`, `more` (5,000-entry limit) | File errors |
+| `GET /files/search` | `files` | Query `path` (folder) and `q` (case-insensitive name substring, at least two characters after trimming, up to 256 before trimming) | `200` with `entries` and `more`. Search skips blocked or sensitive entries and common cache folders, and stops at its work or 200-result limit. | File errors |
+| `GET /files/text` | `files` | Query `path`, optional `reveal` | `200` text entry below | `415 not_text` for non-text bytes in the preview. |
+| `PUT /files/text` | `files` | JSON `path`, `version`, `text` and optional `reveal`, or a raw UTF-8 `text/plain` body with `path`, `version` and optional `reveal` in the query | `200` updated text entry | `409 version_changed` if the file disappeared, changed or cannot be saved in full. `413 too_large` for body limits or oversized saved text. `415 not_text` if the current file fails validation. |
+| `PATCH /files/item` | `files` | JSON `path`, optional `folder` (destination directory), `name` (new basename), `reveal`. Supply at least one of `folder` or `name`. | `200` moved entry | `409 exists` if the destination exists. |
+| `DELETE /files/item` | `files` | Query `path`, optional `reveal` | `204` after moving to desktop trash | `409 exists` if no trash name is free. `503 unavailable` off Linux. |
+| `GET /files/content` | `files` | Query `path`, optional `reveal`. Optional single `Range: bytes=…` header. | `200` full or `206` partial binary download | `416 bad_range` with `Content-Range: bytes */<size>` for an invalid or unavailable range. |
+| `PUT /files/content` | `files`, plus unlocked `terminal` for pane uploads | Query `name`, either `path` (existing folder) or `pane` (tmux pane ID), optional `reveal`. Body is the file bytes. | `201` saved entry, with paste result for pane uploads | `413 too_large`, `409 exists`, `503 unavailable` for pane uploads off Linux, and tmux process errors on pane validation. |
+| `POST /files/folder` | `files` | JSON `path` (parent folder), `name`, optional `reveal` | `201` new folder entry | `409 exists` if the destination exists. |
+
+An entry has `name`, `path`, `folder` (boolean), `kind` (`file`, `folder`, `other`), `link` (boolean), `size` (bytes, nullable), `modified` (nullable), `type` (inferred MIME type, nullable), `sensitive` (boolean) and `blocked` (an error code or `null`). A text entry adds `text`, `cut` and `version`. The preview is limited to 512 KiB. `cut: true` means `version: null` and the preview is unsuitable for saving. Otherwise `version` is the lowercase SHA-256 hex digest of the original full bytes. Send it back with the edit and refresh on `version_changed`. A successful save preserves file mode and existing line-ending style and final newline state.
+
+Downloads use `application/octet-stream`, `Content-Length`, `Accept-Ranges: bytes`, `X-Content-Type-Options: nosniff` and attachment `Content-Disposition` with a UTF-8 `filename*`. Partial responses include `Content-Range`. The server checks access during transfers. A download that loses access after headers can end early.
+
+Uploads accept a known length or chunked transfer up to `max_upload_mb` (2,048 MiB by default). A duplicate name gets a numeric suffix such as `notes (2).txt`. With `pane`, the server saves under `~/Downloads/PitoCORE` inside an allowed root, then pastes a shell-quoted path without Enter. It rechecks the pane identity and permissions before pasting. The `201` reply has `pasted: true` on success, or `pasted: false` and `paste_error` with the error code if the file was saved but the paste failed. Use the returned `path` in either case.
+
+## Local port tunnels
+
+| Route | Permission | Request | Success | Route errors |
+| --- | --- | --- | --- | --- |
+| `GET /ports` | `ports` | None | `200` with `ports`, an array of `{port, program}` sorted by port number | Common errors |
+| `GET /ports/{port}/tunnel` | `ports` | TCP `port` from 1–65,535 and a WebSocket upgrade | `101`, binary stream described below | `404 port_unavailable` if the port is absent from discovery or a TCP connection cannot be established within 3 seconds. `429 too_many_tunnels` at 64 concurrent tunnels for the device across sessions. |
+
+Discovery lists a port once. It considers `127.0.0.1`, `0.0.0.0`, `::1` and `::` in that order. The selected bind must have one readable process owner with the same real and effective UIDs as Core. The configured Core port and the HTTP socket's port are omitted in both families. The port list and tunnel use a shared discovery result for one second after the scan. The tunnel uses the owner and address family from that result to connect to `127.0.0.1` or `::1`.
+
+Each binary message carries up to 64 KiB of raw TCP bytes. Treat both directions as byte streams and concatenate incoming chunks. Empty client binary messages do not renew access. Nonempty bytes sent by the device renew both idle timers. Receiving bytes, opening the tunnel and heartbeat traffic do not renew them. Close codes are `1000` for EOF/normal close, `1001` for shutdown or transport error, `1003` for an unexpected message type, `4001` for expired or revoked session, and `4003` for lock or lost port access. A post-upgrade internal failure can use `1011`. Standard WebSocket protocol limits also apply.
+
+## Terminal
+
+Session, window and pane IDs have `$`, `@` and `%` prefixes respectively. The attach route also accepts an unprefixed numeric session ID. Session and window names use 1–64 ASCII letters, digits, `_` or `-`. A working directory `path` must resolve within an allowed file root. Tmux commands can return `404 not_found` for a missing target, `502 tmux_failed` for an unsuccessful command, `502 too_much_output`, `503 unavailable` or `504 timeout`. Working directory validation also uses the applicable file errors above.
+
+| Route | Permission | Request | Success | Additional errors |
+| --- | --- | --- | --- | --- |
+| `GET /terminal/sessions` | `terminal` | None | `200` with `sessions` and `more` | Tmux errors |
+| `POST /terminal/sessions` | `terminal` | JSON `name`, `path` | `201` session object | `409 exists` for a duplicate session name. |
+| `PATCH /terminal/sessions/{id}` | `terminal` | Session `id`, JSON `name` | `204` | `409 exists` for a duplicate session name. |
+| `DELETE /terminal/sessions/{id}` | `terminal` | Session `id`, optional JSON `confirm` with the exact session name | `204` | `409 confirm_name` if confirmation is needed for running programs. `409 changed` if the session identity or name changed during the check. |
+| `GET /terminal/sessions/{id}/attach` | `terminal` (locked reconnect described below) | Session `id`, optional query `cols` and `rows` (default 80×24), WebSocket upgrade | `101` terminal stream below | `403 locked`, `404 not_found`, `503 unavailable` off Linux, tmux errors. |
+| `GET /terminal/sessions/{id}/windows` | `terminal` | Session `id` | `200` with `windows` and `more` | Tmux errors |
+| `POST /terminal/sessions/{id}/windows` | `terminal` | Session `id`, JSON `name`, `path` | `201` with new window `id` | Tmux and working directory errors |
+| `PATCH /terminal/sessions/{id}/windows/{window}` | `terminal` | Session and window IDs, JSON `name` | `204` | Tmux errors |
+| `DELETE /terminal/sessions/{id}/windows/{window}` | `terminal` | Session and window IDs | `204` | `409 last_window` if any linked session would lose its last window. |
+| `POST /terminal/sessions/{id}/windows/{window}/select` | `terminal` | Session and window IDs, empty body | `204` | Tmux errors |
+| `GET /terminal/sessions/{id}/windows/{window}/panes` | `terminal` | Session and window IDs | `200` with `panes` and `more` | Tmux errors |
+| `POST /terminal/sessions/{id}/windows/{window}/panes/{pane}/{action}` | `terminal` | Session, window and pane IDs. `split` takes JSON `path` and `direction` (`horizontal` or `vertical`). `rename` takes JSON `title` (1–120 printable characters, without `#`). `select` and `zoom` take no body. | `201` with new pane `id` for `split`, `204` for other actions | `400 bad_request` for invalid action or arguments. Tmux and working directory errors. |
+| `DELETE /terminal/sessions/{id}/windows/{window}/panes/{pane}` | `terminal` | Session, window and pane IDs | `204` | `409 last_window` if closing the pane would remove a linked session's last window. |
+| `GET /terminal/sessions/{id}/windows/{window}/panes/{pane}/scrollback` | `terminal` | Session, window and pane IDs, optional query `lines` (1–5,000, default 5,000) | `200` with `text` and `more` (capture exceeded the requested line count) | `400 bad_request` for invalid `lines`, tmux errors. |
+
+The session, window and pane lists return up to 1,000 rows each. Session fields are `id`, `name`, `windows` (count), `attached` (client count), `created`, `activity` and `attention` (`null` or an object with `kind` of `bell`, `finished` or `waiting` and `since`). Window fields are `id`, `index`, `title`, `active`, `zoomed`, `folder` and `program`. Pane fields are `id`, `index`, `active`, `title`, `folder`, `program` and `dead`.
+
+### Terminal WebSocket
+
+Send keystrokes as binary PTY bytes and render server binary messages as PTY output. Send a JSON text frame `{"cols":120,"rows":40}` to resize. Dimensions must be integers and are clamped to 10–500 columns and 4–300 rows, including the initial query values. Malformed resize frames are ignored. Keep incoming messages below the configured 64 KiB receive limit. Reply to WebSocket pings with pongs. The server pings every 20 seconds and closes when the pong is overdue.
+
+Core enables true colour, clipboard support and synchronized redraws on the attached tmux client. It tries to enable `mouse` on each session it creates, including agent sessions. Sessions created outside Core use their own mouse setting. With tmux's default clipboard policy, tmux copy mode and Claude Code's `load-buffer -w` can copy to the app. A program's own OSC 52 reaches the app only when the owner sets `set-clipboard on`. The default tmux wheel bindings scroll five lines per wheel report.
+
+Output renews session idle time. Accepted device input, including resize messages, also renews unlock idle time. When unlock expires naturally, output can continue but input and resize are dropped. After blocked input the server sends `{"locked":true}`. Unlock the same session via HTTP and wait for `{"locked":false}` before sending more input. A normal or transport disconnect allows a 60-second locked reconnect to the same tmux session instance with the same bearer token. Explicit lock clears reconnect grace and closes existing attachments.
+
+| Close code | Meaning |
+| --- | --- |
+| `1000` | Normal close |
+| `1001` | Server shutdown or missing pong |
+| `1009` | WebSocket message too large |
+| `1011` | Terminal relay or WebSocket receive failure |
+| `4001` | Session expired or revoked, or signed out |
+| `4003` | Explicit lock or lost terminal permission |
+| `4004` | Terminal PTY ended |
+
+## Agents
+
+The supported agent IDs are `claude` and `codex`. Agent conversations use their own IDs, distinct from tmux IDs. Start and resume operations use the configured executable and an allowed working directory. The terminal and file errors above also apply when starting an agent.
+
+| Route | Permission | Request | Success | Route errors |
+| --- | --- | --- | --- | --- |
+| `GET /agents/installed` | `agents` | None | `200` with `claude` and `codex`, each with `installed` and `version` (nullable string) | Common errors |
+| `POST /agents/start` | `agents` | JSON `agent`, `folder`, optional `resume` (saved conversation ID, 1–128 ASCII letters, digits, `_` or `-`, starting with a letter or digit) | `201` with `agent` and `session` (new tmux session ID) | `400 bad_request`, `404 not_found` for missing conversation or transcript, `409 already_running`, `409 unknown_folder`, `409 different_folder`, `409 unknown_transcript`, `503 unavailable` for an unavailable executable, file and tmux errors. |
+| `GET /agents/sessions` | `agents` | None | `200` with `sessions`. Each has `agent`, `id` (nullable conversation ID), `folder` (nullable), `state`, `since` (nullable), `session` (tmux session ID), `window`, `pane` | Tmux errors |
+| `GET /agents/recent` | `agents` | None | `200` with `sessions` (up to 50 inactive conversations, newest updates first) and `more`. Rows have `agent`, `id`, `folder`, `state`, `since` and `updated`. | Tmux errors |
+| `GET /agents/requests` | `agents` | None | `200` with `requests` as described below | Common errors |
+| `POST /agents/requests/{id}` | `agents`, unlock required for `allow`. `deny` and `terminal` also work while locked. | Request `id`, JSON `decision` (`allow`, `deny`, `terminal`) and `answers` for allowing a question | `204` after accepting the one-shot decision | `400 bad_request`, `409 request_closed`, `409 listener_required`, `409 truncated`, `409 unknown_input`. |
+| `GET /agents/usage` | `agents` | None | `200` with `claude` and `codex`, each with `state` (`known` or `unknown`), `read_at` (nullable), and `windows` | Common errors |
+
+Agent session states are `unknown`, `working`, `idle`, `waiting_permission`, `waiting_answer`, and `finished`. Each usage window has `used_percent` and `resets_at` (which can be `null` for Codex). Names include `five_hour`, `seven_day`, and for Codex `monthly` or `<minutes>_minutes` when reported. Windows can be empty. Codex usage is refreshed at most every five minutes. Claude usage reflects the last local status hook report.
+
+Each pending request has `id`, `agent`, `session` (agent conversation ID), `folder` (nullable), `pane`, `tool`, `kind` (`permission` or `question`), `input` (rendered JSON **string**), `truncated` and `complete`. An active events listener with `view` and `agents` is required to offer or answer a request. Unlock is required to fetch request details, approve or submit answers. `allow` requires full, untruncated tool input. `deny` and `terminal` take no answers. `terminal` defers to the native prompt. A `204` accepts the decision for delivery. The server rechecks the deciding session, its device permission and the agent pane before delivery, including unlock for `allow`. Locked listeners continue to receive only the request notice.
+
+For a question, map the exact displayed question text to nonempty text or, for a multi-select question, an array of distinct displayed labels. Supply one answer for each question. For example:
+
+```json
+{"decision":"allow","answers":{"Which checks?":["Unit","Integration"],"Which profile?":"Development"}}
+```
+
+There can be up to 32 pending requests. They last at most 120 seconds. A queued request can survive the loss of the last qualifying listener for up to 15 seconds while an eligible device reconnects. Expiry, local completion, lost access, pane loss or Core shutdown can end a pending request without an app decision. Refresh the queue when notified or after a conflict.
+
+## Events WebSocket
+
+| Route | Permission | Request | Success | Route errors |
+| --- | --- | --- | --- | --- |
+| `GET /events` | `view` | WebSocket upgrade. Optional query `stream` and `after` (nonnegative integer) from the last applied frame. | `101`, JSON text frames below | `400 bad_request` for invalid `after` or missing upgrade. |
+
+The first frame is `reset` or `hello`. A `reset` contains `type`, `stream`, `counter`, and a `data` object with the latest available snapshots permitted by current access. Replace local event state on reset, including clearing data from snapshots that disappeared. Core resets if there is no cursor, the stream ID changed, the cursor is ahead or too old for the last 128 events, or the live connection's allowed snapshot kinds changed. Reconnect with both the `stream` ID and the last successfully processed `counter`. For a usable cursor Core sends `hello` with `type`, `stream` and the accepted `counter`, then replays newer authorized events. Live and replayed frames have `type`, `counter` and `data`. Counter gaps are normal because unauthorized events are skipped.
+
+```json
+{"type":"reset","stream":"example-stream","counter":41,"data":{"services":{"services":[],"errors":[]},"requests":[]}}
+```
+
+| Type | Data | Access on a `view` stream |
+| --- | --- | --- |
+| `services` | Snapshot with `services` (rows with `id`, `state`, `health`, `ok`) and `errors` (rows with `source`, `message`) | All viewers |
+| `docker_job` | Notice with `id`, `kind`, `target` and `state` | All viewers |
+| `job` | Notice with `id`, `kind`, `target` and `state` | All viewers |
+| `alerts` | Snapshot with an `active` array of alerts | All viewers |
+| `terminal` | Snapshot with `sessions` (terminal session rows, up to 1,000) | Unlocked `terminal` |
+| `agents` | Snapshot with `sessions` (live agent rows, up to 1,000) | Unlocked `agents` |
+| `agent` | Notice with `agent`, `state` and `since` | All viewers |
+| `requests` | Snapshot array of notices with `id`, `agent`, `kind`. Use `/agents/requests` for details when unlocked. | `agents`, including while locked |
+
+Client application frames are ignored. The WebSocket heartbeat interval is 60 seconds. Only the initial authorized upgrade renews session idle time. Stream traffic does not renew either idle timer. Close codes include `1000` for normal close, `1001` for server shutdown or timed-out/unavailable delivery, `1011` for an internal error and `4001` when the session or view access is lost. Reconnect using the last processed cursor after a transport failure. Sign in again after `4001` if the session is gone.
+
+Core opens one Docker event stream per configured source even when no device listens. It combines container events over about half a second, refreshes container alerts and updates Services snapshots for connected viewers. A disconnected source reports an error and retries with increasing delays. Core closes the streams at shutdown.
+
+## Windows, Wake-on-LAN and RustDesk
+
+Both platforms report the `wake` feature. Windows reports `remote_screen` and omits the Docker, agent and
+terminal window features. `GET /machine` adds `network`, an array of physical LAN adapters with `name`,
+`mac` (colon-separated), `wired` and `up`. Windows disk entries identify fixed volumes by drive letter
+(`device` such as `C:` and `mount` such as `C:\`). Windows temperature is `null`.
+
+The machine endpoint reuses its adapter snapshot for up to 60 seconds. Wake dispatch checks
+the interfaces again before sending packets.
+
+| Route | Permission | Request | Success | Route errors |
+| --- | --- | --- | --- | --- |
+| `POST /wake` | `control`, unlocked | JSON with only `mac`, a six-byte unicast MAC separated by colons or hyphens | `200` with `sent`, the number of eligible interface broadcasts accepted by the local OS | `400 bad_request` for invalid input, `429 wake_rate` within ten seconds of an accepted attempt, `503 wake_unavailable` if no packet could be sent. |
+| `GET /machine/screen` | `control`, unlocked | None | `200` with boolean `installed` and nullable string `id` | `409 unsupported` on Linux. |
+
+Wake broadcasts use UDP port 9 on directly attached private IPv4 LANs. The request cannot select an
+interface or destination IP address. The rate limit is shared across devices and MACs. Each request
+that reaches the handler is audited as `machine.wake`. `sent` is a dispatch result. The app checks
+whether the target core comes online.
+
+The Windows screen endpoint reads an ID from RustDesk's CLI with a four-second command timeout. A
+null ID means the executable was absent or the command returned no valid ID. The Android app can
+open `rustdesk://connect/<ID>`. [RustDesk connection URI reference](https://github.com/rustdesk/rustdesk/issues/616#issuecomment-1837468064)
+
+On Windows, `GET /services` returns empty arrays for older apps. Docker, systemd commands, agent
+routes and port tunnels return `409 unsupported` after their usual permission checks. Windows
+file mutations also require `control`. Paths use fixed local drives and may use backslashes.
+The core rejects namespace paths, drive-relative paths, alternate data streams, reserved names,
+short-name aliases, hard links and reparse points, including cloud placeholders. It blocks access
+to its own data and settings and requires `reveal` for browser profiles and credential data.
+Windows audit replies hide file targets from viewers who lack `files`.
+Verified recycling is unavailable on Windows, so `DELETE /files/item` returns
+`409 unsupported`. A move must stay on the same volume.
+
+On Windows, terminal create also requires `files` and `control` and accepts an optional
+`shell` of `powershell` (default) or `cmd`. Rename and end require `control`. End takes the
+exact name in `confirm`. Sessions have one window and pane, with up to 16 sessions
+(`409 terminal_limit` at the limit). Window and pane subroutes and pane uploads return
+`409 unsupported`. An attachment starts with up to 5,000 lines and 2 MiB of retained
+terminal output. A session allows one attachment at a time and survives an
+app disconnect, including the common 60-second reconnect grace. When another device attaches,
+the previous WebSocket closes with `4005` and the app waits for the person to reconnect manually.
+Sessions and their Windows process jobs end when the core exits.
