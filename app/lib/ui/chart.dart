@@ -3,13 +3,21 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/api.dart';
+import '../core/i18n.dart';
 import 'glass.dart';
 import 'words.dart';
 
 class Series {
-  Series(this.name, this.color, this.unit, this.points, this.peaks);
+  Series(this._name, this.color, this.unit, this.points, this.peaks);
 
-  final String name;
+  final String _name;
+  String get name => switch (_name) {
+      'CPU' => tr('CPU'),
+      'RAM' => tr('RAM'),
+      'Disk' => tr('Disk'),
+      'Temp' => tr('Temp'),
+      _ => _name,
+    };
   final Color color;
   final String unit;
 
@@ -44,13 +52,13 @@ class History {
     }
 
     series = [
-      Series('CPU', Tint.cpu, '%', [for (final s in samples) read(s['cpu'], 'avg')],
+      Series(tr('CPU'), Tint.cpu, '%', [for (final s in samples) read(s['cpu'], 'avg')],
           [for (final s in samples) read(s['cpu'], 'max')]),
-      Series('RAM', Tint.ram, '%', [for (final s in samples) read(s['ram'], 'avg')],
+      Series(tr('RAM'), Tint.ram, '%', [for (final s in samples) read(s['ram'], 'avg')],
           [for (final s in samples) read(s['ram'], 'max')]),
-      Series('Ổ đĩa', Tint.disk, '%', [for (final s in samples) read((s['disks'] as Json)[disk], 'avg')],
+      Series('Disk', Tint.disk, '%', [for (final s in samples) read((s['disks'] as Json)[disk], 'avg')],
           [for (final s in samples) read((s['disks'] as Json)[disk], 'max')]),
-      Series('Nhiệt', Tint.heat, '°', [for (final s in samples) hottest(s, 'avg')],
+      Series('Temp', Tint.heat, '°', [for (final s in samples) hottest(s, 'avg')],
           [for (final s in samples) hottest(s, 'max')]),
     ];
   }
@@ -105,21 +113,24 @@ class _HistoryChartState extends State<HistoryChart> {
   Widget build(BuildContext context) {
     final history = widget.history, index = _index;
     if (history.empty) {
-      return const Center(child: Text('Chưa có số đo trong khoảng này', style: small));
+      return Center(child: Text(tr('No readings in this time range'), style: small));
     }
     return Semantics(
-        label: 'Biểu đồ. ${[
+        label: tr('Chart. {readings}', {'readings': [
           for (final s in history.series)
-            if (s.last != null) '${s.name} lúc này ${s.last!.round()}${s.unit}, cao nhất ${s.peak?.round()}${s.unit}'
-        ].join('. ')}',
+            if (s.last != null)
+              tr('{name} now {value}{unit}, peak {peak}{unit}', {'name': s.name, 'value': s.last!.round(), 'peak': s.peak?.round() ?? '–', 'unit': s.unit})
+        ].join('. ')}),
         child: LayoutBuilder(builder: (context, box) {
+          final locale = Localizations.maybeLocaleOf(context);
+          final direction = Directionality.of(context);
           // The lines are drawn from left to right when the chart first shows.
           final chart = TweenAnimationBuilder(
               tween: Tween<double>(begin: 0, end: 1),
               duration: Look.time(context, 900),
               curve: Curves.easeOutCubic,
               builder: (context, shown, _) => CustomPaint(
-                  size: box.biggest, painter: _Painter(history, index, _left, _right, widget.small, shown)));
+                  size: box.biggest, painter: _Painter(history, index, _left, _right, widget.small, shown, locale, direction)));
           if (widget.small) return chart;
           return MouseRegion(
               onHover: (event) => _pick(event.localPosition.dx, box.maxWidth),
@@ -165,17 +176,19 @@ class _Reading extends StatelessWidget {
               const SizedBox(width: 12),
               Dot(s.color),
               const SizedBox(width: 4),
-              Text('${s.name} ${s.points[index] == null ? '–' : '${s.points[index]!.round()}${s.unit}'}',
+              Text(tr('{name} {reading}', {'name': s.name, 'reading': s.points[index] == null ? '–' : '${s.points[index]!.round()}${s.unit}'}),
                   style: const TextStyle(fontSize: 13)),
             ],
           ])));
 }
 
 class _Painter extends CustomPainter {
-  _Painter(this.history, this.index, this.left, this.right, this.compact, this.shown);
+  _Painter(this.history, this.index, this.left, this.right, this.compact, this.shown, this.locale, this.direction);
 
   /// The drawn part of the lines, from 0 to 1.
   final double shown;
+  final Locale? locale;
+  final TextDirection direction;
 
   final History history;
   final int? index;
@@ -191,7 +204,7 @@ class _Painter extends CustomPainter {
     TextPainter words(String text, {Color color = Tint.muted, FontWeight? weight}) => TextPainter(
         text: TextSpan(
             text: text, style: TextStyle(fontFamily: 'BeVietnamPro', fontSize: 12.5, color: color, fontWeight: weight)),
-        textDirection: TextDirection.ltr)
+        textDirection: direction)
       ..layout();
 
     final grid = Paint()..color = const Color(0x1fffffff);
@@ -264,7 +277,7 @@ class _Painter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_Painter old) => old.history != history || old.index != index || old.shown != shown;
+  bool shouldRepaint(_Painter old) => old.history != history || old.index != index || old.shown != shown || old.locale != locale || old.direction != direction;
 }
 
 class Legend extends StatelessWidget {
@@ -272,11 +285,11 @@ class Legend extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-        for (final (name, color) in const [
-          ('CPU', Tint.cpu),
-          ('RAM', Tint.ram),
-          ('Ổ đĩa', Tint.disk),
-          ('Nhiệt °C', Tint.heat)
+        for (final (name, color) in [
+          (tr('CPU'), Tint.cpu),
+          (tr('RAM'), Tint.ram),
+          (tr('Disk'), Tint.disk),
+          (tr('Temp °C'), Tint.heat)
         ])
           Row(children: [Dot(color), const SizedBox(width: 6), Text(name, style: const TextStyle(fontSize: 13))]),
       ]);

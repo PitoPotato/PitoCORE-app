@@ -7,7 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'api.dart';
 import 'device.dart';
 
-const appVersion = '0.4.3';
+const appVersion = '0.6.0';
 
 /// The public half of the key that signs releases. A test build brings its own.
 const releaseKey = String.fromEnvironment(
@@ -96,7 +96,7 @@ class AppRelease {
     try {
       final file = File('${folder.path}${Platform.pathSeparator}$filename');
       if (size <= 0 || size > 2 * 1024 * 1024 * 1024) {
-        throw const ApiError('update_size', 'Kích thước file không hợp lệ.');
+        throw const ApiError('update_size', 'The file size is invalid.');
       }
       await fetch(
         platform,
@@ -119,12 +119,12 @@ class AppRelease {
       } on Exception {
         throw const ApiError(
           'update_signature',
-          'Không xác minh được chữ ký của bản cập nhật.',
+          'Couldn\'t verify the update signature.',
         );
       } on TypeError {
         throw const ApiError(
           'update_signature',
-          'Thông tin bản cập nhật không hợp lệ.',
+          'The update information is invalid.',
         );
       }
       if (signed case {
@@ -134,7 +134,7 @@ class AppRelease {
         if (!newer(verified, installed) || verified != version) {
           throw const ApiError(
             'update_version',
-            'Phiên bản tải về phải mới hơn bản đang dùng.',
+            'The downloaded version must be newer than the installed one.',
           );
         }
         if (files[platform] case {
@@ -147,13 +147,13 @@ class AppRelease {
               await file.length() != length) {
             throw const ApiError(
               'update_size',
-              'Kích thước hoặc tên file không khớp.',
+              'The file size or name doesn\'t match.',
             );
           }
           if ((await sha256.bind(file.openRead()).first).toString() != digest) {
             throw const ApiError(
               'update_hash',
-              'File tải về không đúng bản đã ký.',
+              'The download doesn\'t match the signed release.',
             );
           }
           await install(file);
@@ -162,7 +162,7 @@ class AppRelease {
       }
       throw const ApiError(
         'update_signature',
-        'Thiếu thông tin bản cập nhật đã ký.',
+        'The signed update information is missing.',
       );
     } finally {
       await folder.delete(recursive: true);
@@ -305,7 +305,7 @@ Future<void> installWindows(File file, Future<bool> Function() mayLeave) async {
       FileSystemEntityType.notFound) {
     throw const ApiError(
       'update_previous',
-      'Hãy kiểm tra thư mục bản cũ trước khi cập nhật tiếp.',
+      'Check the previous version\'s folder before updating again.',
     );
   }
   final stage = await parent.createTemp('.pitocore-update-');
@@ -335,13 +335,13 @@ Future<void> installWindows(File file, Future<bool> Function() mayLeave) async {
         !await File('${incoming.path}\\data\\app.so').exists()) {
       throw const ApiError(
         'update_archive',
-        'Không mở được gói cập nhật Windows.',
+        'Couldn\'t open the Windows update package.',
       );
     }
     if (!await mayLeave()) {
       throw const ApiError(
         'update_unsaved',
-        'Hãy lưu việc đang làm trước khi cập nhật.',
+        'Save your work before updating.',
       );
     }
     // PowerShell never starts when Windows gives it no console, as a detached process has none.
@@ -368,7 +368,7 @@ Future<void> installWindows(File file, Future<bool> Function() mayLeave) async {
       if (deadline.elapsed.inSeconds >= 10) {
         throw const ApiError(
           'update_move',
-          'Không khởi động được trình cập nhật Windows.',
+          'Couldn\'t start the Windows updater.',
         );
       }
       await Future<void>.delayed(const Duration(milliseconds: 100));
@@ -377,12 +377,12 @@ Future<void> installWindows(File file, Future<bool> Function() mayLeave) async {
   } on FileSystemException {
     throw const ApiError(
       'update_move',
-      'Không ghi được vào thư mục cài PitoCORE.',
+      'Couldn\'t write to the PitoCORE installation folder.',
     );
   } on ProcessException {
     throw const ApiError(
       'update_move',
-      'Không khởi động được trình cập nhật Windows.',
+      'Couldn\'t start the Windows updater.',
     );
   } finally {
     if (!handedOff && await stage.exists()) await stage.delete(recursive: true);

@@ -1,10 +1,11 @@
 import asyncio
 import re
+import time
 from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from aiohttp import WSServerHandshakeError, web
 
@@ -22,12 +23,21 @@ EXPECTED = {
     ('POST', '/auth/unlock'): 'session',
     ('POST', '/auth/lock'): 'session',
     ('DELETE', '/auth/session'): 'session',
+    ('GET', '/group'): 'view',
+    ('POST', '/group'): 'view',
+    ('PUT', '/devices/me/keys'): 'session',
+    ('DELETE', '/devices/{id}'): 'terminal',
+    ('PUT', '/join/{id}'): 'terminal',
+    ('POST', '/join/{id}'): None,
+    ('GET', '/join/{id}'): None,
     ('GET', '/machine'): 'view',
     ('GET', '/machine/screen'): 'control',
     ('GET', '/machine/history'): 'view',
     ('GET', '/machine/processes'): 'view',
     ('POST', '/wake'): 'control',
+    ('GET', '/monitor'): 'view',
     ('GET', '/alerts'): 'view',
+    ('POST', '/alerts/test'): 'view',
     ('GET', '/alerts/settings'): 'view',
     ('PUT', '/alerts/settings'): 'control',
     ('GET', '/updates'): 'view',
@@ -221,7 +231,9 @@ class ProxyTests(CoreTest):
                 await response.read()
                 return response.status
 
-        statuses = await asyncio.gather(*(hello() for _ in range(60)))
+        # The budget refills with time, so a busy computer could let every request through.
+        with patch('pitocore.http.time', Mock(wraps=time, monotonic=Mock(return_value=time.monotonic()))):
+            statuses = await asyncio.gather(*(hello() for _ in range(60)))
         self.assertIn(200, statuses)
         self.assertIn(429, statuses)
 

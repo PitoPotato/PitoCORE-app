@@ -27,6 +27,8 @@ class FakeDevice implements Device {
   @override
   Future<String> createKey(String name, {required bool guarded}) async => 'key-$name';
   @override
+  Future<String?> publicKey(String name) async => null;
+  @override
   Future<String> sign(String name, String message, {String? reason}) async {
     if (refuse && reason != null) throw const ApiError('cancelled');
     signed.add((name, message, reason));
@@ -50,7 +52,7 @@ class FakeDevice implements Device {
   @override
   Future<void> setTray(bool on) async => tray = on;
   @override
-  Future<void> notify(String title, String text) async => notified.add(title);
+  Future<void> notify(String title, String text, {String? machine, String? place}) async => notified.add(title);
   @override
   Future<void> show() async {}
   @override
@@ -85,6 +87,10 @@ class FakeDevice implements Device {
   Future<void> setBackground(bool on) async => background = on;
   @override
   Future<void> batterySettings() async {}
+  @override
+  Future<Map<String, dynamic>> notificationStatus() async => {'permission': true};
+  @override
+  Future<void> notificationSettings(String setting) async {}
   @override
   Future<void> syncNotifications(String machine, List<Map<String, Object?>> items) async =>
       notifications.add((machine, items));
@@ -128,7 +134,7 @@ class FakeApi extends Api {
     if (!open) throw const ApiError('locked');
     return lastTerminal = FakeSocket(utf8.encode('\x1b[33m~/Webshop\$\x1b[0m docker compose ps\r\n'
         'NAME             STATUS\r\nwebshop-web    Up 12 days\r\nwebshop-api    Up 12 days\r\n'
-        '\x1b[33m~/Webshop\$\x1b[0m echo "Tiếng Việt có dấu"\r\nTiếng Việt có dấu\r\n\x1b[33m~/Webshop\$\x1b[0m '));
+        '\x1b[33m~/Webshop\$\x1b[0m echo "Hello from Webshop"\r\nHello from Webshop\r\n\x1b[33m~/Webshop\$\x1b[0m '));
   }
 
   Json get events => {
@@ -250,7 +256,7 @@ class FakeApi extends Api {
         'networks': ['webshop_default'],
         'env_names': ['DATABASE_URL', 'NODE_ENV'],
         'mounts': [
-          {'type': 'volume', 'name': 'thu-data', 'target': '/data', 'read_only': false},
+          {'type': 'volume', 'name': 'worker-data', 'target': '/data', 'read_only': false},
           {'type': 'bind', 'source': '/srv/data/web', 'target': '/srv', 'read_only': true},
         ],
         'exit_code': 0,
@@ -273,7 +279,7 @@ class FakeApi extends Api {
         _container('webshop-postgres', 'running', 'webshop', 'postgres:17'),
         _container('immich-server', 'restarting', 'immich', 'immich/server:2', port: 2283),
         _container('nextcloud-with-a-very-long-container-name', 'running', null, 'nextcloud:31'),
-        _container('thu-nghiem', 'exited', null, 'busybox'),
+        _container('sandbox-worker', 'exited', null, 'busybox'),
       ],
       'errors': [{'source': 'system', 'message': 'Docker "system" cannot be read'}],
     },
@@ -283,7 +289,7 @@ class FakeApi extends Api {
         {'id': 'docker:rootless:webshop-api', 'cpu': 11.0, 'memory': 340 << 20, 'memory_limit': 16 << 30, 'net_in': 0, 'net_out': 0, 'disk_read': 0, 'disk_write': 0, 'pids': 9},
       ],
     },
-    for (final name in ['webshop-web', 'thu-nghiem']) '/docker/containers/docker%3Arootless%3A$name': _full(name),
+    for (final name in ['webshop-web', 'sandbox-worker']) '/docker/containers/docker%3Arootless%3A$name': _full(name),
     '/docker/rootless/images': {
       'images': [
         {'id': 'sha256:1', 'tags': ['postgres:17'], 'size': 420 << 20, 'created': _ago(900000), 'used_by': ['webshop-postgres']},
@@ -293,7 +299,7 @@ class FakeApi extends Api {
     },
     '/docker/rootless/volumes': <String, dynamic>{
       'volumes': <Json>[
-        {'id': 'thu-data', 'name': 'thu-data', 'driver': 'local', 'size': 40 << 20, 'created': _ago(900000), 'used_by': []},
+        {'id': 'worker-data', 'name': 'worker-data', 'driver': 'local', 'size': 40 << 20, 'created': _ago(900000), 'used_by': []},
       ],
     },
     '/docker/rootless/networks': {
@@ -354,7 +360,7 @@ class FakeApi extends Api {
     },
     '/audit': {
       'entries': [
-        {'ts': _ago(60), 'device_id': 'd', 'device': 'Điện thoại', 'action': 'service.restart', 'target': 'webshop', 'result': 'ok'},
+        {'ts': _ago(60), 'device_id': 'd', 'device': 'Orchard Phone', 'action': 'service.restart', 'target': 'webshop', 'result': 'ok'},
       ],
       'more': false,
     },

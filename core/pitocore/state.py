@@ -9,6 +9,11 @@ import threading
 import time
 from contextlib import contextmanager, suppress
 
+from . import group
+from .auth import digest, key_id, load_key
+from .errors import ApiError
+from .windows_folder import windows_private_folder
+
 
 def private_file(path, create=False):
     if create:
@@ -24,131 +29,6 @@ def private_file(path, create=False):
         raise ValueError('The database files must be regular files owned by the current user')
     if stat.S_IMODE(info.st_mode) != 0o600:
         path.chmod(0o600)
-
-
-@contextmanager
-def windows_private_folder(folder, names=()):
-    import ctypes as ct
-    from ctypes import wintypes as wt
-
-    from .errors import ApiError
-    from .files import (KERNEL, WIN_LIST_DIRECTORY, WIN_READ_CONTROL, WIN_WRITE_DAC,
-                        close_handle, windows_directory, windows_entries, windows_function, windows_open)
-
-    dll = ct.WinDLL('advapi32', use_last_error=True)
-
-    def fn(name, result, *args):
-        return windows_function(dll, name, result, *args)
-
-    current = windows_function(KERNEL, 'GetCurrentProcess', wt.HANDLE)
-    free = windows_function(KERNEL, 'LocalFree', wt.HLOCAL, wt.HLOCAL)
-    ptr = ct.POINTER(ct.c_void_p)
-    error = 'Could not protect the Windows core folder and its files'
-    rights = WIN_READ_CONTROL | WIN_WRITE_DAC
-
-    def sid_text(sid):
-        value = wt.LPWSTR()
-        convert = fn('ConvertSidToStringSidW', wt.BOOL, ct.c_void_p, ct.POINTER(wt.LPWSTR))
-        if not convert(sid, ct.byref(value)):
-            raise ValueError(error)
-        try:
-            return value.value
-        finally:
-            free(ct.cast(value, ct.c_void_p))
-
-    def current_user():
-        token = wt.HANDLE()
-        open_token = fn('OpenProcessToken', wt.BOOL, wt.HANDLE, wt.DWORD, ct.POINTER(wt.HANDLE))
-        token_info = fn('GetTokenInformation', wt.BOOL, wt.HANDLE, wt.DWORD, wt.LPVOID, wt.DWORD,
-                        ct.POINTER(wt.DWORD))
-        if not open_token(current(), 8, ct.byref(token)):
-            raise ValueError(error)
-        try:
-            size = wt.DWORD()
-            token_info(token, 1, None, 0, ct.byref(size))
-            data = ct.create_string_buffer(size.value)
-            if not token_info(token, 1, data, len(data), ct.byref(size)):
-                raise ValueError(error)
-            return sid_text(ct.c_void_p.from_buffer(data).value)
-        finally:
-            close_handle(token)
-
-    user = current_user()
-    make_sd = fn('ConvertStringSecurityDescriptorToSecurityDescriptorW', wt.BOOL, wt.LPCWSTR, wt.DWORD, ptr,
-                 wt.LPVOID)
-    get_dacl = fn('GetSecurityDescriptorDacl', wt.BOOL, wt.LPVOID, ct.POINTER(wt.BOOL), ptr, ct.POINTER(wt.BOOL))
-    get_info = fn('GetSecurityInfo', wt.DWORD, wt.HANDLE, wt.DWORD, wt.DWORD, ptr, ptr, ptr, ptr, ptr)
-    get_control = fn('GetSecurityDescriptorControl', wt.BOOL, wt.LPVOID, ct.POINTER(wt.WORD), ct.POINTER(wt.DWORD))
-    set_info = fn('SetSecurityInfo', wt.DWORD, wt.HANDLE, wt.DWORD, wt.DWORD, wt.LPVOID, wt.LPVOID, wt.LPVOID, wt.LPVOID)
-
-    @contextmanager
-    def descriptor(inherit):
-        text = f'O:{user}D:P' + ''.join(f'(A;{inherit};FA;;;{sid})' for sid in (user, 'SY', 'BA'))
-        sd, acl = ct.c_void_p(), ct.c_void_p()
-        if not make_sd(text, 1, ct.byref(sd), None):
-            raise ValueError(error)
-        try:
-            present, defaulted = wt.BOOL(), wt.BOOL()
-            if not get_dacl(sd, ct.byref(present), ct.byref(acl), ct.byref(defaulted)) or not present or not acl:
-                raise ValueError(error)
-            yield sd, acl
-        finally:
-            free(sd)
-
-    get_ace = fn('GetAce', wt.BOOL, wt.LPVOID, wt.DWORD, ptr)
-
-    def entries(pointer):
-        count = ct.c_ushort.from_address(pointer.value + 4).value
-        rows = []
-        for index in range(count):
-            ace = ct.c_void_p()
-            if not get_ace(pointer, index, ct.byref(ace)):
-                raise ValueError(error)
-            data = bytearray(ct.string_at(ace, ct.c_ushort.from_address(ace.value + 2).value))
-            data[1] &= ~0x10  # INHERITED_ACE does not change the rights.
-            rows.append(bytes(data))
-        return sorted(rows)
-
-    def protected(handle, expected, allow_inherited=False):
-        owner, acl, sd = ct.c_void_p(), ct.c_void_p(), ct.c_void_p()
-        try:
-            if get_info(handle, 1, 5, ct.byref(owner), None, ct.byref(acl), None, ct.byref(sd)):
-                raise ValueError(error)
-            if not owner or sid_text(owner) != user:
-                raise ValueError('The Windows core folder and its files must belong to the signed-in user')
-            flags, revision = wt.WORD(), wt.DWORD()
-            if not get_control(sd, ct.byref(flags), ct.byref(revision)):
-                raise ValueError(error)
-            return bool(acl and (allow_inherited or flags.value & 0x1000) and entries(acl) == entries(expected))
-        finally:
-            if sd:
-                free(sd)
-
-    def protect(handle, acl):
-        if set_info(handle, 1, 0x80000004, None, None, acl, None):
-            raise ValueError(error)
-
-    if not folder.name:
-        raise ValueError('Use a dedicated Windows core folder')
-    try:
-        with descriptor('OICI') as (sd, directory_acl), descriptor('') as (_, file_acl):
-            with windows_directory(folder, rights | WIN_LIST_DIRECTORY, create=True, security=sd) as (path, handle):
-                repair_folder = not protected(handle, directory_acl)
-                if repair_folder and any(name.lower() not in names for name, _, _ in windows_entries(handle)):
-                    raise ValueError('Use a dedicated Windows core folder with only PitoCORE files')
-                for name in names:
-                    with suppress(FileNotFoundError):
-                        child, _ = windows_open(path / name, rights, share=7, folder=False, parent=handle)
-                        try:
-                            if not protected(child, file_acl, allow_inherited=True):
-                                protect(child, file_acl)
-                        finally:
-                            close_handle(child)
-                if repair_folder:
-                    protect(handle, directory_acl)
-                yield path
-    except (OSError, ApiError) as error:
-        raise ValueError('The Windows data folder or database cannot be opened safely') from error
 
 
 def windows_database(folder, name):
@@ -199,6 +79,11 @@ class State:
                 code TEXT, device_id TEXT);
             CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, ts REAL NOT NULL, device_id TEXT,
                 device TEXT, action TEXT NOT NULL, target TEXT, result TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS revoked_keys (key TEXT PRIMARY KEY, device_id TEXT, name TEXT);
+            CREATE TABLE IF NOT EXISTS group_statements (
+                id INTEGER PRIMARY KEY, fingerprint TEXT NOT NULL UNIQUE, body TEXT NOT NULL,
+                signer TEXT NOT NULL, signature TEXT NOT NULL, expires INTEGER
+            );
             CREATE TABLE IF NOT EXISTS agent_sessions (
                 agent TEXT NOT NULL, id TEXT NOT NULL, folder TEXT, transcript TEXT,
                 state TEXT NOT NULL, since REAL NOT NULL, updated REAL NOT NULL,
@@ -228,6 +113,12 @@ class State:
         with self.lock, self.db:
             return self.db.execute(sql, args).rowcount
 
+    @contextmanager
+    def write(self):
+        with self.lock, self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            yield
+
     # Pairing: open -> claimed -> approved | rejected. A code can be claimed once.
     def open_pairing(self, secret_hash, permissions, ttl):
         with self.lock, self.db:
@@ -240,7 +131,8 @@ class State:
         return self.one('SELECT * FROM pairings WHERE secret_hash=? AND expires>?', secret_hash, self.clock())
 
     def claim_pairing(self, secret_hash, name, public_key, unlock_key, code):
-        with self.lock, self.db:
+        with self.write():
+            self._require_unrevoked(key_id(load_key(key)) for key in (public_key, unlock_key))
             changed = self.db.execute("UPDATE pairings SET status='claimed',name=?,public_key=?,unlock_key=?,code=? "
                                       "WHERE secret_hash=? AND status='open' AND expires>?",
                                       (name, public_key, unlock_key, code, secret_hash, self.clock())).rowcount
@@ -249,11 +141,11 @@ class State:
             return bool(changed)
 
     def approve_pairing(self, secret_hash):
-        with self.lock, self.db:
-            self.db.execute('BEGIN IMMEDIATE')
+        with self.write():
             row = self.pairing(secret_hash)
             if not row or row['status'] != 'claimed':
                 raise ValueError('This pairing has expired or was not claimed')
+            self._require_unrevoked(key_id(load_key(row[field])) for field in ('public_key', 'unlock_key'))
             device_id = secrets.token_hex(12)
             self.db.execute('INSERT INTO devices VALUES (?,?,?,?,?,?,NULL)', (
                 device_id, row['name'], row['public_key'], row['unlock_key'], row['permissions'], self.clock()))
@@ -280,21 +172,141 @@ class State:
     def devices(self):
         return [dict(r, permissions=json.loads(r['permissions'])) for r in self.all('SELECT * FROM devices ORDER BY created')]
 
-    def revoke(self, device_id):
-        with self.lock, self.db:
-            self.db.execute('BEGIN IMMEDIATE')
+    def revoke(self, device_id, actor=None):
+        with self.write():
+            if actor is not None:
+                self._require_current(actor, 'terminal')
             device = self.device(device_id)
             if not device:
                 return False
-            self.db.execute('DELETE FROM devices WHERE id=?', (device_id,))
-            self._audit(device, 'device.revoke', device['name'], 'ok')
+            self._remove_keys(self._device_keys(device), self._keyed_devices())
+            self._audit(actor or device, 'device.revoke', device['name'], 'ok')
+        self.access_changed()
+        return True
+
+    def access_changed(self):
         notify = self.on_revoke
         if notify is not None:
             notify()
+
+    def seen(self, device):
+        return self.run('UPDATE devices SET seen=? WHERE id=? AND public_key=? AND unlock_key=?',
+                        self.clock(), device['id'], device['public_key'], device['unlock_key']) == 1
+
+    def _require_current(self, device, permission=None):
+        current = self.device(device['id'])
+        if not current or any(current[key] != device[key] for key in ('public_key', 'unlock_key')):
+            raise ApiError(401, 'signed_out', 'Sign in again')
+        if permission and permission not in current['permissions']:
+            raise ApiError(403, 'not_permitted', 'This device does not have that permission')
+
+    def rekey(self, device, public_key, unlock_key):
+        with self.write():
+            self._require_current(device)
+            self._require_unrevoked(key_id(load_key(key)) for key in (public_key, unlock_key))
+            if (public_key, unlock_key) == (device['public_key'], device['unlock_key']):
+                return False
+            self.db.execute('UPDATE devices SET public_key=?,unlock_key=? WHERE id=?',
+                            (public_key, unlock_key, device['id']))
+        self.access_changed()
         return True
 
-    def seen(self, device_id):
-        return self.run('UPDATE devices SET seen=? WHERE id=?', self.clock(), device_id) == 1
+    @staticmethod
+    def _device_keys(device):
+        return tuple(key_id(load_key(device[key])) for key in ('public_key', 'unlock_key'))
+
+    def _keyed_devices(self):
+        return [(device, self._device_keys(device)) for device in self.devices()]
+
+    def _has_revoked_key(self, keys):
+        return any(self.one('SELECT 1 FROM revoked_keys WHERE key=?', key) for key in keys)
+
+    def _require_unrevoked(self, keys):
+        if self._has_revoked_key(keys):
+            raise ApiError(403, 'revoked_key', 'A device key has been revoked')
+
+    def _remove_keys(self, keys, devices):
+        marked = dict.fromkeys(keys)
+        removed = set()
+        # Old pairings could share keys. Follow both keys of each removed device.
+        while True:
+            affected = [(device, pair) for device, pair in devices
+                        if device['id'] not in removed and any(key in marked for key in pair)]
+            if not affected:
+                break
+            for device, pair in affected:
+                removed.add(device['id'])
+                for key in pair:
+                    if marked.get(key) is None:
+                        marked[key] = device
+        self.db.executemany('INSERT OR IGNORE INTO revoked_keys VALUES (?,?,?)', (
+            (key, device and device['id'], device and device['name']) for key, device in marked.items()))
+        self.db.executemany('DELETE FROM devices WHERE id=?', ((id_,) for id_ in removed))
+        return bool(removed)
+
+    def _admit_devices(self, entries, devices, signer, now):
+        known = {key for _, pair in devices for key in pair}
+        ids = {device['id'] for device, _ in devices}
+        additions = []
+        for entry, keys in entries:
+            if known.intersection(keys):
+                continue
+            id_ = digest(entry['public_key'])[:24]
+            if id_ in ids:
+                raise ApiError(409, 'device_conflict', 'The device id is already in use')
+            ids.add(id_)
+            additions.append((id_, entry['name'], entry['public_key'], entry['unlock_key'],
+                              json.dumps(signer['permissions']), now))
+        self.db.executemany('INSERT INTO devices VALUES (?,?,?,?,?,?,NULL)', additions)
+
+    def group(self):
+        with self.lock, self.db:
+            self.db.execute('BEGIN')
+            statements = self.all('SELECT body,signer,signature FROM group_statements '
+                                  'WHERE expires IS NULL OR expires>? ORDER BY id', self.clock())
+            return {'statements': [dict(row) for row in statements], 'devices': self.devices()}
+
+    def apply_statement(self, envelope):
+        signer, kind, denied, removed = None, None, None, False
+        with self.write():
+            try:
+                public = group.key(envelope.get('signer'))
+                identity = key_id(public)
+                devices = self._keyed_devices()
+                matching = [device for device, (_, unlock) in devices if unlock == identity]
+                revoked = self.one('SELECT device_id AS id,name FROM revoked_keys WHERE key=?', identity)
+                signer = next((device for device in matching if 'terminal' in device['permissions']), None)
+                if revoked or signer is None:
+                    signer = (revoked if revoked and revoked['id'] else None) or (matching[0] if matching else None)
+                    raise ApiError(403, 'not_permitted', 'The signer must have terminal access on this core')
+                now = self.clock()
+                data = group.statement(envelope, public, now)
+                kind = data['type']
+                fingerprint = digest(identity + '\n' + envelope['body'])
+                if kind == 'admit':
+                    keyed = [(entry, self._device_keys(entry)) for entry in data['devices']]
+                    eligible = [(entry, keys) for entry, keys in keyed if not self._has_revoked_key(keys)]
+                    if not eligible:
+                        raise ApiError(403, 'revoked_key', 'Every listed device has a revoked key')
+                if not self.one('SELECT 1 FROM group_statements WHERE fingerprint=?', fingerprint):
+                    if kind == 'admit':
+                        self._admit_devices(eligible, devices, signer, now)
+                    elif kind == 'revoke':
+                        removed = self._remove_keys((key_id(load_key(key)) for key in data['public_keys']), devices)
+                    self.db.execute('INSERT INTO group_statements(fingerprint,body,signer,signature,expires) '
+                                    'VALUES (?,?,?,?,?)', (fingerprint, envelope['body'], envelope['signer'],
+                                                           envelope['signature'], data.get('expires')))
+                    self.db.execute('DELETE FROM group_statements WHERE id IN (SELECT id FROM group_statements '
+                                    'ORDER BY (expires IS NULL OR expires>?) DESC,id DESC LIMIT -1 OFFSET ?)',
+                                    (now, group.STATEMENT_LIMIT))
+            except ApiError as error:
+                # Validation and conflicts are checked before the first mutation.
+                denied = error
+            self._audit(signer, 'group.statement', kind, denied.code if denied else 'ok')
+        if denied:
+            raise denied
+        if removed:
+            self.access_changed()
 
     def audit(self, device, action, target, result):
         with self.lock, self.db:

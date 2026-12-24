@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'api.dart';
+import 'i18n.dart';
 
 /// A line from `pitocore pair --app`.
 sealed class PairStep {}
@@ -44,6 +45,25 @@ class ThisPc {
 
   /// Whether this copy of the app carries the files to install the core.
   bool get canInstall => File('$_setup\\install-core.ps1').existsSync();
+
+  Future<String?> machineId() async {
+    final client = newClient()..findProxy = (_) => 'DIRECT';
+    try {
+      final record = jsonDecode((await File('$_home\\setup.json').readAsString()).replaceFirst('\ufeff', ''));
+      if (record case {'corePort': final int port} when port > 0 && port <= 65535) {
+        final hello = await sendJson(client, 'GET', Uri.http('127.0.0.1:$port', '/api/v1/hello'))
+            .timeout(const Duration(seconds: 2));
+        if (hello case {'api': 1, 'machine_id': final String id} when RegExp(r'^[0-9a-f]{32}$').hasMatch(id)) {
+          return id;
+        }
+      }
+    } on Exception {
+      // The local core may be missing, stopped or configured to require a Serve identity.
+    } finally {
+      client.close(force: true);
+    }
+    return null;
+  }
 
   Stream<PairStep> pair(Set<String> permissions) async* {
     if (!File(_python).existsSync()) {
@@ -105,19 +125,19 @@ class ThisPc {
     try {
       record = jsonDecode((await File('$_home\\setup.json').readAsString()).replaceFirst('\ufeff', ''));
     } on Exception {
-      throw const ApiError('core_start', 'Không đọc được thông tin cài đặt của lõi trên PC này.');
+      throw const ApiError('core_start', 'Couldn\'t read the core installation details on this PC.');
     }
     final task = record is Map ? record['task'] : null;
     if (task is! String || !RegExp(r'^PitoCORE-[0-9a-f]{32}$').hasMatch(task)) {
-      throw const ApiError('core_start', 'Lõi trên PC này không có tác vụ để bật. Hãy cài lại lõi.');
+      throw const ApiError('core_start', 'The core on this PC has no startup task. Reinstall the core.');
     }
     final result = await Process.run('$_windows\\schtasks.exe', ['/run', '/tn', '\\$task']);
-    if (result.exitCode != 0) throw const ApiError('core_start', 'Windows không bật được lõi.');
+    if (result.exitCode != 0) throw const ApiError('core_start', 'Windows couldn\'t start the core.');
   }
 
   /// Installs the core in a window of its own, which asks before each change. Ends when that window closes.
   Future<void> install() => _script(
-      r'''Start-Process -Wait -FilePath $env:PITO_SHELL -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "{0}\install-core.ps1" -NoPair' -f $env:PITO_SETUP)''');
+      r'''Start-Process -Wait -FilePath $env:PITO_SHELL -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "{0}\install-core.ps1" -NoPair -Language {1}' -f $env:PITO_SETUP, $env:PITO_LANGUAGE)''');
 
   /// Puts the core that came with this app in place of the installed one. A failure puts the old one back.
   Future<void> update() => _script(r'''
@@ -126,7 +146,7 @@ $wheel = (Get-ChildItem -LiteralPath $env:PITO_SETUP -Filter '*.whl' | Select-Ob
 & $env:PITO_SHELL -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$env:PITO_SETUP\deploy\windows\setup.ps1" -ApproveInstall -ApproveSignIn -Package $wheel
 if ($LASTEXITCODE -eq 3) {
   # The sign-in task was changed by hand. The window says how and asks.
-  Start-Process -Wait -FilePath $env:PITO_SHELL -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "{0}\install-core.ps1" -NoPair' -f $env:PITO_SETUP)
+  Start-Process -Wait -FilePath $env:PITO_SHELL -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "{0}\install-core.ps1" -NoPair -Language {1}' -f $env:PITO_SETUP, $env:PITO_LANGUAGE)
   exit 0
 }
 exit $LASTEXITCODE''');
@@ -134,9 +154,9 @@ exit $LASTEXITCODE''');
   Future<void> _script(String text) async {
     final bytes = [for (final unit in text.codeUnits) ...[unit & 255, unit >> 8]];
     final result = await Process.run(_powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', base64.encode(bytes)],
-        environment: {'PITO_SETUP': _setup, 'PITO_SHELL': _powershell});
+        environment: {'PITO_SETUP': _setup, 'PITO_SHELL': _powershell, 'PITO_LANGUAGE': language == 'vi' ? '1066' : '1033'});
     if (result.exitCode != 0) {
-      throw const ApiError('core_setup', 'Chưa cài được lõi. Bản đang chạy, nếu có, vẫn được giữ.');
+      throw const ApiError('core_setup', 'Couldn\'t install the core. Any running version was kept.');
     }
   }
 }

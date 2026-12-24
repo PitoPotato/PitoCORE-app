@@ -190,6 +190,7 @@ class Docker:
         row = dict(id=service_id, kind='docker', source=source.name, name=name, instance=instance,
                    detail=state['Status'], **self.services._rights(service_id, source))
         return self.row(row, item) | dict(
+            restart_count=item.get('RestartCount', 0),
             command=[redact(value) for value in [item['Path'], *(item.get('Args') or [])]], env_names=sorted(env),
             mounts=[dict(type=mount['Type'], source=mount['Source'], target=mount['Destination'],
                          read_only=not mount['RW'], name=mount.get('Name')) for mount in item.get('Mounts') or []],

@@ -2,11 +2,13 @@
 import sys
 
 API_VERSION = 1
-VERSION = '0.4.3'
+VERSION = '0.6.0'
 PLATFORM = 'windows' if sys.platform == 'win32' else 'linux'
 FEATURES = (
     'alerts',
     'alert_settings',
+    'alert_events',
+    'group',
     'jobs',
     'updates',
     'wake',

@@ -7,7 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from pitocore.state import State, windows_private_folder
+from pitocore.state import State
+from pitocore.windows_folder import windows_private_folder
 
 
 @unittest.skipUnless(sys.platform == 'win32', 'Exercises Windows filesystem ACLs')

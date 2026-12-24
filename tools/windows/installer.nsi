@@ -58,8 +58,9 @@ Var HadApp
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 
-!insertmacro MUI_LANGUAGE Vietnamese
+; The first one is used when Windows has another language.
 !insertmacro MUI_LANGUAGE English
+!insertmacro MUI_LANGUAGE Vietnamese
 !insertmacro MUI_RESERVEFILE_LANGDLL
 
 !macro TEXT id vi en
@@ -75,7 +76,7 @@ Var HadApp
 !insertmacro TEXT D_DESKTOP "Thêm biểu tượng PitoCORE ra màn hình." "Adds a PitoCORE icon to the desktop."
 !insertmacro TEXT D_CORE "Cho phép điện thoại và máy khác điều khiển PC này. Thêm một tác vụ chạy khi bạn đăng nhập Windows và một địa chỉ Tailscale Serve riêng trong tailnet. Cần Python và Tailscale; bộ cài sẽ hỏi trước khi tải." "Lets your phone and other devices control this PC. Adds a task that runs when you sign in and a Tailscale Serve address inside your tailnet. Needs Python and Tailscale; you are asked before anything is downloaded."
 !insertmacro TEXT E_WINDOWS "PitoCORE cần Windows 10 bản 1809 trở lên, 64-bit." "PitoCORE needs 64-bit Windows 10 version 1809 or later."
-!insertmacro TEXT E_RUNNING "PitoCORE vẫn đang mở.$\r$\n$\r$\nHãy lưu việc đang làm, bấm chuột phải vào biểu tượng PitoCORE cạnh đồng hồ, chọn Thoát, rồi bấm Retry (Thử lại)." "PitoCORE is still open.$\r$\n$\r$\nSave your work, right-click the PitoCORE icon next to the clock, choose Thoát (Exit), then press Retry."
+!insertmacro TEXT E_RUNNING "PitoCORE vẫn đang mở.$\r$\n$\r$\nHãy lưu việc đang làm, bấm chuột phải vào biểu tượng PitoCORE cạnh đồng hồ, chọn Thoát, rồi bấm Retry (Thử lại)." "PitoCORE is still open.$\r$\n$\r$\nSave your work, right-click the PitoCORE icon next to the clock, choose Exit, then press Retry."
 !insertmacro TEXT E_NEWER "Máy đang có PitoCORE bản $0, mới hơn bản này (${VERSION}). Vẫn cài bản cũ hơn?" "PitoCORE $0 is installed, which is newer than this version (${VERSION}). Install the older one anyway?"
 !insertmacro TEXT E_FILES "Không ghi được vào thư mục cài. Hãy đóng PitoCORE rồi chạy lại bộ cài." "Could not write to the installation folder. Close PitoCORE and run Setup again."
 !insertmacro TEXT Q_CORE "Gỡ luôn lõi PitoCORE trên PC này?$\r$\n$\r$\nTác vụ khi đăng nhập và địa chỉ Tailscale Serve của lõi sẽ được gỡ. Dữ liệu của lõi và các bản sao lưu nhận từ máy khác được giữ lại." "Also remove the PitoCORE core from this PC?$\r$\n$\r$\nIts sign-in task and Tailscale Serve address are removed. The core's data and backups received from other machines are kept."

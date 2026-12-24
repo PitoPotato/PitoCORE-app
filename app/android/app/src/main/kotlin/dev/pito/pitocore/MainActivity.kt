@@ -97,7 +97,10 @@ class MainActivity : FlutterActivity() {
                 val target = intent.data?.pathSegments ?: return
                 if (target.size == 2) app.event(mapOf("type" to "review", "machine" to target[0], "request" to target[1]))
             }
-            OPEN_ALERTS -> app.event(mapOf("type" to "alerts"))
+            OPEN_ALERTS -> {
+                val target = intent.data?.pathSegments
+                app.event(mapOf("type" to "alerts", "machine" to target?.getOrNull(0), "place" to target?.getOrNull(1)))
+            }
         }
     }
 
@@ -222,8 +225,10 @@ class MainActivity : FlutterActivity() {
                 .setDigests(KeyProperties.DIGEST_SHA256)
                 .setIsStrongBoxBacked(strong)
             if (guarded) {
+                // One verification covers the identity proofs for several cores in the same approval.
                 spec.setUserAuthenticationRequired(true).setUserAuthenticationParameters(
-                    0, KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL)
+                    if (name.startsWith("identity-")) SHARED_KEY_SECONDS else 0,
+                    KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL)
             }
             val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, STORE)
             generator.initialize(spec.build())
@@ -238,27 +243,34 @@ class MainActivity : FlutterActivity() {
 
     /** With a reason, the key asks for the fingerprint or screen lock; the Keystore itself enforces it. */
     private fun sign(name: String, data: ByteArray, reason: String, result: MethodChannel.Result) {
-        val signature = signer(name)
-        BiometricPrompt.Builder(this).setTitle("PitoCORE").setSubtitle(reason)
+        val shared = name.startsWith("identity-")
+        val signature = if (shared) null else signer(name)
+        val prompt = BiometricPrompt.Builder(this).setTitle("PitoCORE").setSubtitle(reason)
             .setAllowedAuthenticators(Authenticators.BIOMETRIC_STRONG or Authenticators.DEVICE_CREDENTIAL)
             .build()
-            .authenticate(BiometricPrompt.CryptoObject(signature), CancellationSignal(), mainExecutor,
-                object : BiometricPrompt.AuthenticationCallback() {
-                    override fun onAuthenticationSucceeded(auth: BiometricPrompt.AuthenticationResult) {
-                        try {
-                            val signer = auth.cryptoObject!!.signature!!
-                            signer.update(data)
-                            result.success(signer.sign())
-                        } catch (error: Exception) {
-                            result.error("key_failed", error.javaClass.simpleName, null)
-                        }
-                    }
+        val callback = object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(auth: BiometricPrompt.AuthenticationResult) {
+                try {
+                    val proof = if (shared) signer(name) else auth.cryptoObject!!.signature!!
+                    proof.update(data)
+                    val signed = proof.sign()
+                    if (shared) app.authorizeSharedKey()
+                    result.success(signed)
+                } catch (error: Exception) {
+                    result.error("key_failed", error.javaClass.simpleName, null)
+                }
+            }
 
-                    override fun onAuthenticationError(code: Int, message: CharSequence) {
-                        val missing = code == BiometricPrompt.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL
-                        result.error(if (missing) "no_lock" else "cancelled", message.toString(), null)
-                    }
-                })
+            override fun onAuthenticationError(code: Int, message: CharSequence) {
+                val missing = code == BiometricPrompt.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL
+                result.error(if (missing) "no_lock" else "cancelled", message.toString(), null)
+            }
+        }
+        if (signature == null) {
+            prompt.authenticate(CancellationSignal(), mainExecutor, callback)
+        } else {
+            prompt.authenticate(BiometricPrompt.CryptoObject(signature), CancellationSignal(), mainExecutor, callback)
+        }
     }
 
     @Deprecated("Deprecated in Java")

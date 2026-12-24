@@ -86,9 +86,10 @@ def pair_app(config, state, permissions, source=None, sink=None):
     state.open_pairing(hashed, permissions, PAIR_SECONDS)
     try:
         link = 'pitocore://pair?' + urlencode({'url': config.public_url, 'machine_id': state.machine_id, 'secret': secret})
+        # Listen before the link is out, so that an early answer is already here to be dropped.
+        threading.Thread(target=listen, daemon=True).start()
         tell(link=link, seconds=PAIR_SECONDS, qr=[''.join('1' if dark else '0' for dark in row)
                                                   for row in segno.make_qr(link).matrix])
-        threading.Thread(target=listen, daemon=True).start()
         claimed = False
         while row := state.pairing(hashed):
             if row['status'] == 'claimed' and not claimed:
@@ -258,9 +259,9 @@ def main(argv=None):
                 if not state.revoke(args.id):
                     print('Device not found.', file=sys.stderr)
                     return 1
-                from .hooks import SOCKET_NAME, request
+                if sys.platform == 'linux':
+                    from .hooks import SOCKET_NAME, request
 
-                if sys.platform != 'win32':
                     request(str(config.data_dir / SOCKET_NAME), {'agent': 'access_changed'})
                 print('Device revoked.')
         finally:

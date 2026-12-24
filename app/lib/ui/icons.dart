@@ -109,8 +109,12 @@ class Icn extends StatelessWidget {
   final Color? color;
 
   @override
-  Widget build(BuildContext context) => CustomPaint(
-      size: Size.square(size), painter: _IconPainter(icon, color ?? DefaultTextStyle.of(context).style.color!));
+  Widget build(BuildContext context) {
+    final paint = CustomPaint(
+        size: Size.square(size), painter: _IconPainter(icon, color ?? DefaultTextStyle.of(context).style.color!));
+    final mirror = (icon == Ico.back || icon == Ico.next) && Directionality.of(context) == TextDirection.rtl;
+    return mirror ? Transform.flip(flipX: true, child: paint) : paint;
+  }
 }
 
 class _IconPainter extends CustomPainter {

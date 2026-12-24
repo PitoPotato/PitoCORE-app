@@ -1,15 +1,15 @@
 ﻿# Installs the PitoCORE core on this PC for someone who has nothing yet. Setup starts it in a window of its own.
 # It fetches Python and Tailscale with winget when they are missing, then hands over to setup.ps1 and pairs a device.
 # The app passes -NoPair: it shows the pairing code itself.
-param([string]$Language = '1066', [switch]$NoPair)
+param([string]$Language = '1033', [switch]$NoPair)
 $ErrorActionPreference = 'Stop'
-$vi = $Language -eq '1066'
+$vietnamese = $Language -eq '1066'
 $host.UI.RawUI.WindowTitle = 'PitoCORE'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
 
-function Say([string]$Vi, [string]$En, [string]$Color = 'Gray') { Write-Host $(if ($vi) { $Vi } else { $En }) -ForegroundColor $Color }
+function Say([string]$Vi, [string]$En, [string]$Color = 'Gray') { Write-Host $(if ($vietnamese) { $Vi } else { $En }) -ForegroundColor $Color }
 function Ask([string]$Vi, [string]$En) {
-    $answer = Read-Host $(if ($vi) { "$Vi [c/K]" } else { "$En [y/N]" })
+    $answer = Read-Host $(if ($vietnamese) { "$Vi [c/K]" } else { "$En [y/N]" })
     return $answer.Trim() -match '^(c|co|có|y|yes)$'
 }
 function Update-Path {
@@ -59,23 +59,23 @@ try {
     if (-not $python) {
         [void](Install-App 'Python.Python.3.13' @('--scope', 'user'))
         if (-not (Test-Python)) {
-            throw $(if ($vi) { 'Chưa có Python 3.11 trở lên. Hãy cài từ python.org, chọn "Add python.exe to PATH", rồi chạy lại.' } else { 'Python 3.11 or later is missing. Install it from python.org with "Add python.exe to PATH", then run this again.' })
+            throw $(if ($vietnamese) { 'Chưa có Python 3.11 trở lên. Hãy cài từ python.org, chọn "Add python.exe to PATH", rồi chạy lại.' } else { 'Python 3.11 or later is missing. Install it from python.org with "Add python.exe to PATH", then run this again.' })
         }
     }
     if (-not $tailscale) {
         [void](Install-App 'Tailscale.Tailscale' @())
         $tailscale = Find-Tailscale
-        if (-not $tailscale) { throw $(if ($vi) { 'Chưa có Tailscale. Hãy cài từ tailscale.com/download rồi chạy lại.' } else { 'Tailscale is missing. Install it from tailscale.com/download, then run this again.' }) }
+        if (-not $tailscale) { throw $(if ($vietnamese) { 'Chưa có Tailscale. Hãy cài từ tailscale.com/download rồi chạy lại.' } else { 'Tailscale is missing. Install it from tailscale.com/download, then run this again.' }) }
     }
     $status = Get-Status $tailscale
     while (-not $status -or $status.BackendState -ne 'Running') {
         Say 'Hãy đăng nhập Tailscale: bấm biểu tượng Tailscale cạnh đồng hồ, chọn Log in.' 'Sign in to Tailscale: click its icon next to the clock and choose Log in.' 'Yellow'
-        [void](Read-Host $(if ($vi) { 'Đăng nhập xong thì bấm Enter' } else { 'Press Enter when you are signed in' }))
+        [void](Read-Host $(if ($vietnamese) { 'Đăng nhập xong thì bấm Enter' } else { 'Press Enter when you are signed in' }))
         $status = Get-Status $tailscale
     }
     while (-not $status.CertDomains) {
         Say 'Tailnet chưa bật HTTPS. Mở https://login.tailscale.com/admin/dns, bật MagicDNS rồi bấm Enable HTTPS ở cuối trang.' 'HTTPS is off for your tailnet. Open https://login.tailscale.com/admin/dns, turn on MagicDNS, then Enable HTTPS at the bottom.' 'Yellow'
-        [void](Read-Host $(if ($vi) { 'Bật xong thì bấm Enter' } else { 'Press Enter when it is on' }))
+        [void](Read-Host $(if ($vietnamese) { 'Bật xong thì bấm Enter' } else { 'Press Enter when it is on' }))
         $status = Get-Status $tailscale
     }
 
@@ -104,7 +104,7 @@ try {
     $core = Join-Path $env:LOCALAPPDATA 'PitoCORE\windows-setup\venv\Scripts\python.exe'
     Write-Host ''
     if ($NoPair) { Say 'Đã cài xong lõi. Đóng cửa sổ này rồi ghép điện thoại trong PitoCORE.' 'The core is installed. Close this window and pair your phone in PitoCORE.' 'Green'; return }
-    Say 'Đã cài xong lõi. Bây giờ ghép một thiết bị: mở PitoCORE trên điện thoại, chọn Ghép máy mới rồi quét mã dưới đây.' 'The core is installed. Now pair a device: open PitoCORE on your phone, choose Ghép máy mới (pair) and scan the code below.' 'Green'
+    Say 'Đã cài xong lõi. Bây giờ ghép một thiết bị: mở PitoCORE trên điện thoại, chọn Ghép máy mới rồi quét mã dưới đây.' 'The core is installed. Now pair a device: open PitoCORE on your phone, choose Pair a new machine and scan the code below.' 'Green'
     & $core -I -m pitocore pair --allow control,files,terminal
     Write-Host ''
     Say 'Ghép thêm thiết bị sau này bằng lệnh:' 'To pair another device later, run:'
@@ -116,5 +116,5 @@ try {
     Say 'Ứng dụng PitoCORE vẫn dùng bình thường. Chạy lại bộ cài và chọn mục cài lõi để thử lại.' 'The PitoCORE app still works. Run Setup again and pick the core to retry.'
 } finally {
     Write-Host ''
-    [void](Read-Host $(if ($vi) { 'Bấm Enter để đóng' } else { 'Press Enter to close' }))
+    [void](Read-Host $(if ($vietnamese) { 'Bấm Enter để đóng' } else { 'Press Enter to close' }))
 }

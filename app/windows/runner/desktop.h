@@ -24,7 +24,9 @@ bool SetStartWithSystem(bool on);
 
 // With |on|, closing the window hides it and the icon stays.
 void SetTray(HWND window, bool on);
+void SetMenuLabels(std::wstring open, std::wstring exit);
 void Notify(HWND window, const std::wstring& title, const std::wstring& text);
+void CancelNotification(HWND window);
 
 // Shows the window for the first time. With |quietly| it waits until SetTray says whether there is an icon.
 void FirstShow(HWND window, bool quietly);

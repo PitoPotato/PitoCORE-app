@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 
 import 'api.dart';
 import 'device.dart';
+import 'i18n.dart';
 
 /// What `pitocore pair` prints: pitocore://pair?url=…&machine_id=…&secret=…
 class PairLink {
@@ -40,12 +41,15 @@ String checkCode(String secret, String publicKey, String unlockKey) {
 }
 
 class Pairing {
-  Pairing(this.link, this.device);
+  Pairing(this.link, this.device, {this.identity, this.share = true});
 
   final PairLink link;
   final Device device;
+  final ({String alias, String publicKey, String unlockKey})? identity;
+  final bool share;
   final _client = newClient();
-  final _keyId = List.generate(16, (_) => Random.secure().nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+  late final _keyId = identity?.alias ??
+      List.generate(16, (_) => Random.secure().nextInt(256).toRadixString(16).padLeft(2, '0')).join();
   var _done = false;
   var _closed = false;
 
@@ -54,9 +58,9 @@ class Pairing {
   /// Creates the keys, claims the pairing and returns the digits to compare.
   Future<String> claim() => reach(() async {
         final hello = await sendJson(_client, 'GET', _uri('/hello')) as Json;
-        if (hello['machine_id'] != link.machineId) throw const ApiError('wrong_machine');
-        final public = await device.createKey('$_keyId.session', guarded: false);
-        final unlock = await device.createKey('$_keyId.unlock', guarded: true);
+        if (hello['api'] != 1 || hello['machine_id'] != link.machineId) throw const ApiError('wrong_machine');
+        final public = identity?.publicKey ?? await device.createKey('$_keyId.session', guarded: false);
+        final unlock = identity?.unlockKey ?? await device.createKey('$_keyId.unlock', guarded: true);
         final message = 'pitocore/v1/pair/${link.machineId}/${sha256.convert(utf8.encode(link.secret))}';
         await sendJson(_client, 'POST', _uri('/pair'), body: {
           'secret': link.secret,
@@ -65,7 +69,7 @@ class Pairing {
           'unlock_key': unlock,
           'signature': await device.sign('$_keyId.session', message),
           'unlock_signature':
-              await device.sign('$_keyId.unlock', message, reason: device.asks ? 'Ghép với máy chủ' : null),
+              await device.sign('$_keyId.unlock', message, reason: device.asks ? tr('Pair with the server') : null),
         });
         return checkCode(link.secret, public, unlock);
       });
@@ -83,7 +87,7 @@ class Pairing {
               url: link.url,
               deviceId: data['device_id'] as String,
               keyId: _keyId,
-              name: Uri.parse(link.url).host.split('.').first);
+              name: Uri.parse(link.url).host.split('.').first, share: share);
         }
         if (data['status'] == 'rejected') return null;
       } on ApiError catch (error) {
@@ -97,7 +101,7 @@ class Pairing {
   Future<void> close() async {
     _closed = true;
     _client.close(force: true);
-    if (_done) return;
+    if (_done || identity != null) return;
     for (final part in ['session', 'unlock']) {
       try {
         await device.deleteKey('$_keyId.$part');

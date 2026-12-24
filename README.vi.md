@@ -11,8 +11,11 @@
 - **AI**: xem Claude Code và Codex đang làm gì trên máy, nhận thông báo khi cần bạn.
 - **File**: duyệt, sửa, tải lên, tải về, thùng rác.
 - **Docker**: container, Compose, image, log, cập nhật có tự quay lại khi bản mới lỗi.
-- **Theo dõi**: CPU, RAM, ổ đĩa, dịch vụ, cổng đang mở, cảnh báo.
+- **Theo dõi**: CPU, RAM, nhiệt độ, ổ đĩa, dịch vụ, cổng đang mở, lịch sử tới một năm.
+- **Thông báo**: chọn riêng cho từng máy: tài nguyên vượt ngưỡng, nguồn điện và pin, Docker, sao lưu, bản mới, mất kết nối,
+  báo cáo hằng ngày. Điện thoại nhận được cả khi đóng app nếu bạn cho phép.
 - **Sao lưu** bằng restic, có thể gửi sang một PC khác của bạn.
+- **12 ngôn ngữ**, đổi trong Cài đặt, Hiển thị.
 - **Tự cập nhật**: có bản mới thì app báo, bấm một lần là xong.
 
 ## Hai phần

@@ -159,6 +159,22 @@ class History:
                 self.db.execute('DELETE FROM history WHERE period=? AND ts < ?', (period, start))
             self.db.execute('DELETE FROM history_gaps WHERE end < ?', (watermark - max(30, self.days) * DAY - HOUR,))
 
+    def daily(self, end, device):
+        """Aggregate raw samples, taking the hottest sensor separately for each sample."""
+        totals = {}
+        with self.lock:
+            for row in self.db.execute('SELECT metrics FROM history WHERE period=0 AND ts>? AND ts<=?',
+                                       (end - DAY, end)):
+                values = json.loads(row[0])
+                readings = {key: values[key] for key in ('cpu', 'ram') if key in values}
+                if device and 'disk:' + device in values:
+                    readings['disk'] = values['disk:' + device]
+                hottest = max((v[2] for k, v in values.items() if k.startswith('temperature:')), default=None)
+                if hottest is not None:
+                    readings['temperature'] = [hottest, 1, hottest]
+                merge(totals, readings)
+        return {key: summary(totals, key) for key in ('cpu', 'ram', 'disk', 'temperature')}
+
     def query(self, start=None, end=None, points=DEFAULT_POINTS):
         with self.lock:
             return self._query(start, end, points)

@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'icons.dart';
 import 'look.dart';
 
+import '../core/i18n.dart';
+
 export 'look.dart';
 
 abstract final class Tint {
@@ -38,6 +40,13 @@ const heading = TextStyle(fontSize: 17, fontWeight: FontWeight.w600, height: 1.3
 ThemeData theme(Hue hue) => ThemeData(
     brightness: Brightness.dark,
     fontFamily: 'BeVietnamPro',
+    // Windows picks letters of mixed fonts for these by itself. Android chooses by the locale.
+    fontFamilyFallback: switch (language) {
+      'zh' => const ['Microsoft YaHei UI', 'Microsoft YaHei'],
+      'ja' => const ['Yu Gothic UI', 'Meiryo UI'],
+      'hi' => const ['Nirmala UI'],
+      _ => const ['Segoe UI'],
+    },
     scaffoldBackgroundColor: Tint.ground,
     colorScheme: ColorScheme.dark(
         primary: hue.light, onPrimary: hue.ink, secondary: hue.light, surface: Tint.hill, error: Tint.removed),
@@ -370,8 +379,8 @@ class Round extends StatelessWidget {
         child: Stack(clipBehavior: Clip.none, children: [
           on ? Lit(child: face) : Glass(radius: size / 2, child: face),
           if (badge > 0)
-            Positioned(
-                right: -2,
+            PositionedDirectional(
+                end: -2,
                 top: -2,
                 child: Container(
                     constraints: const BoxConstraints(minWidth: 20),
@@ -472,7 +481,7 @@ class Segments extends StatelessWidget {
                     child: AnimatedAlign(
                         duration: Look.time(context, 260),
                         curve: Curves.easeOutCubic,
-                        alignment: Alignment(names.length < 2 ? 0 : 2 * index / (names.length - 1) - 1, 0),
+                        alignment: AlignmentDirectional(names.length < 2 ? 0 : 2 * index / (names.length - 1) - 1, 0),
                         child: FractionallySizedBox(
                             widthFactor: 1 / names.length,
                             heightFactor: 1,
@@ -545,7 +554,9 @@ class Level extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Semantics(
-      label: '$name ${value == null ? 'không có số đo' : '${value!.round()}$unit'}',
+      label: value == null
+          ? tr('{name}: no reading', {'name': name})
+          : tr('{name}: {value}{unit}', {'name': name, 'value': value!.round(), 'unit': unit}),
       excludeSemantics: true,
       child: Column(children: [
         Glass(
@@ -612,7 +623,7 @@ class Meter extends StatelessWidget {
             child: Container(
                 height: 8,
                 color: const Color(0x2effffff),
-                alignment: Alignment.centerLeft,
+                alignment: AlignmentDirectional.centerStart,
                 child: TweenAnimationBuilder(
                     tween: Tween(begin: 0.0, end: ((value ?? 0) / 100).clamp(0.0, 1.0)),
                     duration: Look.time(context, 700),
@@ -712,7 +723,7 @@ class SwitchItem extends StatelessWidget {
               width: 48,
               height: 28,
               padding: const EdgeInsets.all(3),
-              alignment: on ? Alignment.centerRight : Alignment.centerLeft,
+              alignment: on ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
               decoration: BoxDecoration(
                   gradient: on ? Look.hueOf(context).gradient : null,
                   color: on ? null : const Color(0x2effffff),
@@ -749,7 +760,7 @@ class Well extends StatelessWidget {
       child: SingleChildScrollView(
           reverse: end,
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          child: SelectableText(text, style: mono.copyWith(color: color))));
+          child: SelectableText(text, textDirection: TextDirection.ltr, style: mono.copyWith(color: color))));
 }
 
 class Field extends StatelessWidget {

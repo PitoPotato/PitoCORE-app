@@ -63,10 +63,10 @@ Serve address. You can run Setup again later to add this. The PC must be on and 
 
 ## 4. Pair a device
 
-1. In the app choose **Ghép máy mới** and scan the QR code, or paste the `pitocore://pair` link. It lasts 5 minutes.
+1. In the app choose **Pair a new machine** and scan the QR code, or paste the `pitocore://pair` link. It lasts 5 minutes.
 2. App and machine both show six digits. If they match, type `yes` on the machine.
 
-**Windows PC:** open PitoCORE on the PC, press **Cho điện thoại điều khiển PC này** (let a phone control this PC) on the main
+**Windows PC:** open PitoCORE on the PC, press **Let a phone control this PC** on the main
 page and scan the code. No command is needed. If the core is missing, off or old, the app has a button for it there.
 
 To pair another device with a Linux machine later:
@@ -78,11 +78,29 @@ To pair another device with a Linux machine later:
 List only the permissions you want to give. `terminal` lets the device do whatever this Linux account can do. See and
 revoke devices with `pitocore devices` and `pitocore revoke ID`.
 
+### Add a device to all machines at once
+
+Once one device is paired with your machines, a new device needs a single approval to use all of them.
+
+- **Add a phone:** on a paired device open **My devices**, **Add device**, **Show QR code**. Scan the code with the
+  new phone, then press **Approve** on the paired device.
+- **Add a PC:** on the new PC choose **Use machines already paired** to show a code. Scan it with a paired phone, then press **Approve**.
+- **Add a machine:** pair it with one device as above. Your other devices find it by themselves.
+
+Devices paired before this feature do this once with each other and keep their machines. Every core must be a version
+with this feature; a machine with an older core is marked **Core needs an update**.
+
+**A lost device:** open **My devices** on another device and press **Remove**. A machine that is off learns of this only when
+one of your devices connects to it again. Until then the lost device can still sign in there. On Android, files and the
+terminal also need the fingerprint or screen lock. On Windows the app does not ask.
+
+A device with terminal access can add and remove the others, so approve only your own devices.
+
 ## 5. Update
 
-- **App**: it tells you about a new version. Press **Cập nhật ngay** (update now) and it downloads, checks the signature,
+- **App**: it tells you about a new version. Press **Update now** and it downloads, checks the signature,
   installs and opens again. Android always asks once more; no app may skip that.
-- **Core**: one button in the update part of **Hệ thống** (system). If the new version does not start, the old one returns.
+- **Core**: one button in the update part of **System**. If the new version does not start, the old one returns.
 
 The app looks when it opens and every few hours. You can switch that off or change the source there. Only releases signed
 with the PitoCORE release key can be installed.

@@ -8,10 +8,12 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core/app_state.dart';
 import 'core/device.dart';
+import 'core/i18n.dart';
 import 'core/journal.dart';
 import 'core/updates.dart';
 import 'screens/ai.dart';
 import 'screens/machines.dart';
+import 'screens/notices.dart';
 import 'screens/updates.dart';
 import 'ui/common.dart';
 import 'ui/glass.dart';
@@ -63,6 +65,30 @@ class _PitoAppState extends State<PitoApp> {
   late final _nav = widget.nav ??
       (Nav()..section = widget.state.prefs.startAtMachine && widget.state.selected != null ? Section.overview : Section.main);
   late final AppLifecycleListener _life;
+  bool _asking = false;
+
+  void _askOnce() {
+    final state = widget.state;
+    if (!Platform.isAndroid || _asking || state.notificationDecided || state.machines.isEmpty) return;
+    _asking = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final context = _navigator.currentState?.overlay?.context;
+      if (context != null && !state.notificationDecided && state.machines.isNotEmpty &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed && !_navigator.currentState!.canPop()) {
+        await askNotifications(context, state);
+      }
+      _asking = false;
+    });
+  }
+
+  void _notice(String id, String place) {
+    final context = _navigator.currentState?.overlay?.context, machine = widget.state.machineOf(id);
+    if (context == null) {
+      widget.state.pendingNotice = (id, place);
+    } else if (machine != null) {
+      unawaited(openNotification(context, machine, place));
+    }
+  }
 
   @override
   void initState() {
@@ -70,11 +96,17 @@ class _PitoAppState extends State<PitoApp> {
     _life = AppLifecycleListener(onExitRequested: () async => await _mayLeave() ? AppExitResponse.exit : AppExitResponse.cancel, onStateChange: (state) {
       if (!Platform.isAndroid) return;
       if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) widget.state.setActive(false);
-      if (state == AppLifecycleState.resumed) widget.state.setActive(true);
+      if (state == AppLifecycleState.resumed) {
+        widget.state.setActive(true);
+        _askOnce();
+      }
     });
     widget.state.mayInstall = _mayLeave;
     widget.state.reviewRequest = (machine, request) => unawaited(_review(machine, request));
     widget.state.openAlerts = () => _nav.open(Section.alerts);
+    widget.state.openNotice = _notice;
+    widget.state.addListener(_askOnce);
+    _askOnce();
     widget.state.updates
       ..onOffer = _offer
       ..start();
@@ -84,6 +116,10 @@ class _PitoAppState extends State<PitoApp> {
       ..onQuit = _quit;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       unawaited(confirmWindowsReleaseStarted().catchError((_) {}));
+      if (widget.state.pendingNotice case (final machine, final place)) {
+        widget.state.pendingNotice = null;
+        _notice(machine, place);
+      }
       if (widget.state.pendingAlerts) {
         widget.state.pendingAlerts = false;
         unawaited(_nav.open(Section.alerts));
@@ -110,8 +146,8 @@ class _PitoAppState extends State<PitoApp> {
       await live.loadRequests(ask: false);
       if (!context.mounted) return;
       final request = live.requests.where((item) => item['id'] == requestId).firstOrNull;
-      await sheet<void>(context, title: 'Duyệt yêu cầu · ${machine.name}', builder: (_) =>
-          request == null ? const Note('Yêu cầu này không còn chờ bạn.') : RequestCard(live, request));
+      await sheet<void>(context, title: tr('Review request · {name}', {'name': machine.name}), builder: (_) =>
+          request == null ? Note(tr('This request is no longer waiting for you.')) : RequestCard(live, request));
     });
   }
 
@@ -147,6 +183,8 @@ class _PitoAppState extends State<PitoApp> {
     widget.state.mayInstall = null;
     widget.state.reviewRequest = null;
     widget.state.openAlerts = null;
+    widget.state.openNotice = null;
+    widget.state.removeListener(_askOnce);
     widget.state.updates
       ..onOffer = null
       ..stop();
@@ -161,6 +199,9 @@ class _PitoAppState extends State<PitoApp> {
           nav: _nav,
           child: Builder(builder: (context) => MaterialApp(
               title: 'PitoCORE',
+              locale: Locale(Scope.of(context).prefs.language),
+              supportedLocales: [for (final code in languages.keys) Locale(code)],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
               navigatorKey: _navigator,
               debugShowCheckedModeBanner: false,
               theme: theme(Hue.named(Scope.of(context).prefs.hue) ?? Hue.orange),

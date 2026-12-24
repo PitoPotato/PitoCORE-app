@@ -24,13 +24,45 @@ Sessions expire after 1,800 seconds idle or 43,200 seconds total. An unlock expi
 | Route | Permission | Request | Success | Route errors |
 | --- | --- | --- | --- | --- |
 | `GET /hello` | Public | None | `200` with `api` (integer `1`) and `machine_id`, and the installed version in the `X-PitoCORE-Version` response header | Common errors |
-| `POST /pair` | Public | JSON `secret`, `name`, `public_key`, `unlock_key`, `signature`, `unlock_signature` | `200` with `status` (`claimed`) and `code` (six-digit string) | `400 bad_key` for a malformed, wrong-type or duplicate key. `403 bad_signature` for a failed proof, `403 pairing_closed` for an expired or used pairing. |
+| `POST /pair` | Public | JSON `secret`, `name`, `public_key`, `unlock_key`, `signature`, `unlock_signature` | `200` with `status` (`claimed`) and `code` (six-digit string) | `400 bad_key` for a malformed, wrong-type or duplicate key. `403 bad_signature` for a failed proof, `403 pairing_closed` for an expired or used pairing, `403 revoked_key` for a revoked key. |
 | `POST /pair/status` | Public | JSON `secret` | `200` with `status` (`open`, `claimed`, `approved` or `rejected`) and `device_id` (string when approved, otherwise `null`) | `403 pairing_closed` for a missing or expired pairing. |
 | `POST /auth/challenge` | Public | Empty body | `200` with `nonce` and `expires_in` | `429 busy` also applies when 1,000 unexpired challenges are outstanding. |
 | `POST /auth/session` | Public | JSON `device_id`, `nonce`, `signature` | `200` with `token`, `permissions` (array), `idle_seconds`, `max_seconds`, `unlock_idle_seconds` | `401 sign_in_failed` for an invalid challenge, device or proof. `429 busy` also applies at the active session limit (4,096). |
 | `POST /auth/unlock` | Session | JSON `nonce`, `signature` | `200` with `unlock_idle_seconds` | `403 unlock_failed` for an invalid challenge or proof. |
 | `POST /auth/lock` | Session | Empty body | `204` | Common errors |
 | `DELETE /auth/session` | Session | Empty body | `204` | Common errors |
+
+## Device group
+
+| Route | Permission | Request | Success | Route errors |
+| --- | --- | --- | --- | --- |
+| `GET /group` | `view` | None | `200` with `statements` and `devices` | Common errors |
+| `POST /group` | `view` | JSON `body`, `signer`, `signature` | `204` | `400 bad_request` or `bad_key`, `403 not_permitted`, `bad_signature`, `statement_expired` or `revoked_key`, `409 device_conflict` |
+| `PUT /devices/me/keys` | Unlocked session | JSON `public_key`, `unlock_key`, `signature`, `unlock_signature` | `200` with `device_id` | `400 bad_request` or `bad_key`, `403 locked`, `bad_signature` or `revoked_key` |
+| `DELETE /devices/{id}` | `terminal`, unlocked | None | `204` | `404 not_found` for an unknown device |
+| `PUT /join/{id}` | `terminal`, unlocked | Empty body or `{}` to open, JSON `body` and `mac` to open with a reply or set the reply | `204` | `404 not_found` for an invalid id or another device's mailbox, `429 mailbox_full` for the mailbox limits |
+| `POST /join/{id}` | Public | JSON `body` and `mac` for the request | `204` | `404 not_found` for an invalid, unknown or expired id, `409 mailbox_claimed` once a request was stored |
+| `GET /join/{id}` | Public | None | `200` with `request` and `reply`, each a message object or `null` | `404 not_found` for an invalid, unknown or expired id |
+
+When changing the calling device's keys, sign the UTF-8 string `pitocore/v1/rekey/{machine_id}/{device_id}` with both new keys, using the pairing key and signature formats. The core keeps the device id, name, permissions and timestamps. A key change signs out all sessions for that device. If the reply is lost, try signing in with the new key first and then with the old key.
+
+In a statement envelope, `signer` is a public unlock key in the pairing key format. Sign the UTF-8 bytes of `pitocore/v1/statement\n` (including the newline) followed by the exact `body` string. The core checks the signature and the signer's current `terminal` permission on this core before parsing the body. An authenticated device with `view` may relay the statement while locked. Keep the signed string verbatim when relaying it.
+
+The body is a JSON object of at most 16 KiB in UTF-8. Duplicate JSON names and unknown fields are rejected. The common `issued` field is a nonnegative integer Unix timestamp. Names have one to 60 printable characters and contain at least one non-whitespace character.
+
+| `type` | Other fields | Effect |
+| --- | --- | --- |
+| `admit` | `expires` (integer Unix seconds), nonempty `devices` array of objects with `name`, `public_key`, `unlock_key` | Adds devices with the signer's permissions on this core. Keys within the statement must be distinct. The core skips devices with a key already present or with either key revoked. New ids are the first 24 lowercase hex digits of SHA-256 of the UTF-8 `public_key` string. The admission must be unexpired, last at most 30 days, and have an issue time at most ten minutes ahead of the core's clock. |
+| `revoke` | Nonempty `public_keys` array of session or unlock keys | Removes matching devices, ends their live access and permanently marks the listed keys and both keys of each removed device. A listed key can be marked before the device is paired. |
+| `machine` | `machine_id` (32 lowercase hex digits), `url` (HTTPS origin with optional port), `name` | Stores a statement for apps to relay. |
+
+For a valid admission with at least one device whose keys are unrevoked, the core applies the eligible entries and retains the original signed envelope for relay. It returns `403 revoked_key` only when every listed device has at least one revoked key.
+
+`GET /group` lists retained envelopes in receipt order and omits expired admissions. Its device entries have `id`, `name`, `public_key`, `unlock_key`, `permissions`, `created` and nullable `seen`. The core retains up to 500 statements, dropping expired admissions first and then the oldest receipts. It audits statement decisions as `group.statement`, attributed to the named signer when the core can identify it. Deleting a device through the API or `pitocore revoke` is a local removal and marks its keys. Any device sharing a marked key is also removed. The marks survive statement eviction and block pairing, admission, rekeying and signing statements.
+
+A mailbox id is the 64 lowercase hex digits of SHA-256 of the 32 random bytes shared in the join link. Only the id is sent to the core. The owner can open it with `PUT`, with or without a reply, and can set the reply again while it is open. It expires five minutes after opening and allows one public request. A core holds up to eight mailboxes per owner and 64 total. Knowing an active id allows public reads and a single request write. Expired ids have the same public response as unknown ids.
+
+Each message has an opaque UTF-8 `body` of at most 16 KiB and a `mac` of 64 lowercase hex digits. The devices compute HMAC-SHA256 over the UTF-8 bytes of the direction (`request` or `reply`), a newline and the exact body string. The HMAC key is the UTF-8 bytes of the unpadded Base64url text `k`. The mailbox id hashes the 32 decoded bytes. Devices verify the MAC in constant time before using a message. The core only stores and returns the message fields.
 
 ## Request and error conventions
 
@@ -60,7 +92,7 @@ The machine snapshot contains `ts`, `name`, `os`, `uptime_seconds`, `cpu` (perce
 
 ### Core information
 
-The snapshot also contains `core` with `version` (`x.y.z`), `platform` (`linux` or `windows`) and a sorted `features` array. Both platforms report `alerts` and `jobs`. Linux also reports `agents`, `docker` and `terminal_windows`. Apps use the feature names to choose available sections. If `core` is absent, apps keep the original sections and indicate that the core is old.
+The snapshot also contains `core` with `version` (`x.y.z`), `platform` (`linux` or `windows`) and a sorted `features` array. Both platforms report `alerts`, `group` and `jobs`. Linux also reports `agents`, `docker` and `terminal_windows`. Apps use the feature names to choose available sections. If `core` is absent, apps keep the original sections and indicate that the core is old.
 
 The updates feature adds `updates` and `alert_settings` on both platforms. The ability to update the core in place is reported separately by `GET /updates`.
 
@@ -130,11 +162,69 @@ Jobs contain `id`, `source`, `kind`, `target`, `state` (`running`, `done` or `fa
 | Route | Access | Request | Reply | Other errors |
 | --- | --- | --- | --- | --- |
 | `GET /jobs/{id}` | `view` | None | `200` job. Output requires `control`. Docker output can include file paths and also requires `files`. | `404 not_found` for unknown or expired jobs. |
-| `GET /alerts` | `view` | None | `200` with `active` and `recent` arrays. `recent` includes up to 100 ended alerts, newest ended first. | Common errors |
+| `GET /alerts` | `view` | None | `200` with `active` and `recent` arrays, `latest` and `mute_until`. `recent` includes up to 200 ended rows, newest ended first. | Common errors |
 
 The shared job format also accepts `null` for `source`. Up to four regular jobs and one backup or restore job may run at once, with 50 jobs retained in all. Jobs are kept in memory for the life of the core. Output may include steps while a job runs. Reading backup and restore output requires both `control` and `files`. The `job` event carries state changes for every job. Docker jobs also use the existing Docker route and event. For Compose creation from a file, the shared event uses `Compose project` until the project name is known. The shared route uses that label for devices without `files`.
 
-Each alert has `id`, `kind`, `target`, `data` (an object), `message` (English), `level` (`info`, `warning` or `error`), `since` and `ended`. Active alerts have `ended: null`. Core retains all active alerts and up to 200 ended alerts, newest ended first, across restarts. Updating an active alert keeps its `id` and `since`. Repeating the same level, message and data leaves it unchanged. Core publishes the current active alerts as an `alerts` snapshot.
+Each alert has `id`, `kind`, `target`, `data` (an object), `message` (English), `level` (`info`, `warning` or `error`), `since` and `ended`. Active alerts have `ended: null`. Core retains all active alerts and up to 500 ended rows, newest ended first, across restarts. Updating an active alert keeps its `id` and `since`. Repeating the same level, message and data leaves it unchanged. Core publishes the current active alerts as an `alerts` snapshot.
+
+### Notification events (`alert_events`)
+
+| Route | Access | Request | Reply | Other errors |
+| --- | --- | --- | --- | --- |
+| `GET /monitor` | `view` | None | `200` monitoring status below | Common errors |
+| `POST /alerts/test` | `view` | Empty body | `200` with event `id` | `429 busy` within ten seconds per device |
+
+`POST /alerts/test` requires `view` and an empty body. It creates a `test` event, returning
+`200` with its numeric `id`, or `429 busy` within ten seconds of a previous test by the same device.
+Like other events it is visible to all viewers.
+
+Events use the alert format with equal `since` and `ended` times and never appear in `active`.
+The snapshot and list include `latest` (largest ended row ID, or null) and `mute_until` (Unix seconds
+or null). Fetch the list on reconnect and on an `alerts` frame, even if the active rows did not change.
+Half of each retention and response window is reserved for rows other than container change events.
+Unused space goes to the newest rows of either type.
+
+Additional shared alert settings are optional on PUT. `clear` contains all four resource names with
+nonnegative recovery values strictly below the enabled limit, or null (default, limit minus five).
+An older writer lowering or disabling a limit resets an incompatible recovery value to null.
+Resource rows contain the triggering `value` and `limit`. Disk `mount` is omitted except for the
+root label `/` or a drive letter such as `C:`. The `power` switch (default true) controls the on-battery
+alert. Independently, `battery_low` and `battery_critical` default to 20 and 10 percent and accept
+0–100 or null to disable. They start at or below the limit on battery and clear five points above
+it or on mains.
+
+`mute_until` accepts Unix seconds up to 30 days ahead or null. Only resource notifications are silenced.
+Rows remain visible. A resource that ends during mute carries `data.muted: true` for offline catch-up.
+Expiry publishes a fresh snapshot with null mute time so clients can notify still-active alerts.
+`containers` selects any of `started`, `stopped`, `restarted`, `paused`, `removed` (default all).
+`required` takes up to 1,000 Docker service IDs (default empty). `report_hour` accepts an integer
+from 0 to 23 in machine local time, or null (default, off).
+
+After ten seconds of stable inventory a source emits `container_started`, `container_stopped_ok`,
+`container_restarted`, `container_paused` or `container_removed` with the service ID as target.
+More than five changes become one `container_changed` with the source and `data.count`. Ignored containers
+are excluded. Replacement of a running instance counts as a restart. The first inventory compares
+against the last saved state, or establishes a baseline. A crash still uses the stopped alert.
+When Docker increases the restart count on the same instance, the core suppresses restart events
+during a stopped alert and otherwise sends at most one per container per hour. Manual restarts
+and instance replacements do not use this limit.
+`docker_unavailable` targets a source after 60 seconds of failed inventories. A required service
+missing, stopped or unhealthy for 30 seconds raises `container_required` in place of ordinary faults,
+even for an intentional stop or an ignored container.
+
+`GET /monitor` requires `view`. It returns `started` and nullable `last_sample` as Unix seconds,
+`interval` in seconds, `sources` (array of `source` and boolean `ok`) and `problem` (null, `stale`
+or `sample_failed`). A new boot time after the previous sample (allowing 60 seconds of clock skew)
+produces `machine_started` with `data.last_sample` from before the reboot. The daily `report`
+covers the preceding 24 hours. Its data contains `cpu`,
+`ram`, `disk` (main volume), `temperature` (hottest reading per sample), each null or an object
+with `avg` and `max`, plus counts `alerts` (new incidents), `running` and `total` (last known
+containers). Core remembers the scheduled local date and skips a report three or more hours late.
+
+With this feature process entries include integer `pid`, and Docker detail adds `restart_count`.
+For Docker logs, optional query parameters `timestamps` (true by default, or false) and `since`
+(look back this many seconds, 0–2147483647, omitted by default) return `400 bad_request` on invalid values.
 
 ## Update and alert settings
 
@@ -157,7 +247,7 @@ The core installs wheels offline and checks dependencies before restarting. On W
 
 `app.android` and `app.windows` are independently the newest locally published `version`, `size` (bytes), `sha256` (lowercase hex) and `notes`, or `null`. `release` and `signature` are standard base64 of the exact `release.json` bytes and the raw 64-byte P-256 signature (`r || s`). They describe the latest local release with an app by default, or the latest for the requested platform. Verify the signature over the exact bytes with ECDSA and SHA-256. Use the signed platform entry to check file name, size and SHA-256, and require a version strictly newer than the installed app. Pin the download to the signed `version` to avoid fetching a replacement release.
 
-Thresholds `disk`, `cpu`, `ram` (percent, 0–100) and `temperature` (Celsius, 0–200) default to 90, 90, 90 and 85 respectively. `null` disables a threshold. CPU, RAM and temperature must remain strictly above the limit for `minutes` (0–1,440, default 5). Disk alerts use each sampled mount and start immediately. The alert clears at least five units below the limit. Mount targets are opaque identifiers. `ignore` is an array of up to 1,000 service IDs or full Docker container IDs. The settings are stored with the core state and audited under `alerts.settings`.
+Thresholds `disk`, `cpu`, `ram` (percent, 0–100) and `temperature` (Celsius, 0–200) default to 90, 90, 90 and 85 respectively. `null` disables a threshold. CPU, RAM and temperature must remain strictly above the limit for `minutes` (0–1,440, default 5). Disk alerts use each sampled mount and start immediately. The alert clears at or below the recovery value, by default five units below the limit. Mount targets are opaque identifiers. `ignore` is an array of up to 1,000 service IDs or full Docker container IDs. The settings are stored with the core state and audited under `alerts.settings`.
 
 Docker alerts cover stopped containers that previously ran, containers that repeatedly restart and unhealthy containers. A successful exit without a restart policy is treated as finished. Core waits 30 seconds before raising a stopped alert, including while Compose replaces a container. Core remembers successful stops made through its service, container and Compose controls. A stop outside PitoCORE can look like a failure. Removing the container clears its alerts. An unreadable source keeps existing alerts until its state can be checked again. `core_update` stays active while a higher core wheel is available.
 
@@ -362,7 +452,7 @@ The first frame is `reset` or `hello`. A `reset` contains `type`, `stream`, `cou
 | `services` | Snapshot with `services` (rows with `id`, `state`, `health`, `ok`) and `errors` (rows with `source`, `message`) | All viewers |
 | `docker_job` | Notice with `id`, `kind`, `target` and `state` | All viewers |
 | `job` | Notice with `id`, `kind`, `target` and `state` | All viewers |
-| `alerts` | Snapshot with an `active` array of alerts | All viewers |
+| `alerts` | Snapshot with `active`, `latest` and `mute_until` | All viewers |
 | `terminal` | Snapshot with `sessions` (terminal session rows, up to 1,000) | Unlocked `terminal` |
 | `agents` | Snapshot with `sessions` (live agent rows, up to 1,000) | Unlocked `agents` |
 | `agent` | Notice with `agent`, `state` and `since` | All viewers |

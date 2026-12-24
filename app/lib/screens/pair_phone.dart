@@ -4,24 +4,66 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/i18n.dart';
+import '../core/app_state.dart';
+import '../core/api.dart';
 import '../core/this_pc.dart';
 import '../ui/common.dart';
 import '../ui/glass.dart';
 import '../ui/icons.dart';
+import '../ui/qr_code.dart';
+import 'devices.dart';
+
+export '../ui/qr_code.dart' show QrCode;
 
 /// Tests put their own in place.
 ThisPc Function() thisPc = ThisPc.new;
 
 Future<void> pairPhone(BuildContext context) =>
-    sheet<void>(context, title: 'Cho điện thoại điều khiển PC này', builder: (_) => const PhoneForm());
+    sheet<void>(context, title: tr('Let a phone control this PC'), builder: (_) => const _PhoneChoice());
+
+class _PhoneChoice extends StatefulWidget {
+  const _PhoneChoice();
+
+  @override
+  State<_PhoneChoice> createState() => _PhoneChoiceState();
+}
+
+class _PhoneChoiceState extends State<_PhoneChoice> {
+  late final Future<Machine?> _local = _find(Scope.read(context));
+
+  Future<Machine?> _find(AppState app) async {
+    if (app.machines.isEmpty) return null;
+    final pc = thisPc();
+    try {
+      final machine = app.machineOf(await pc.machineId());
+      if (!mounted || machine == null || !machine.share || app.group.removed(machine)) return null;
+      return await app.group.canOpenMailbox(app.liveOf(machine).api) ? machine : null;
+    } on Exception {
+      return null;
+    } finally {
+      pc.close();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Machine?>(
+    future: _local,
+    builder: (context, value) {
+      if (value.connectionState != ConnectionState.done) return Text(tr('Checking the core on this PC…'));
+      final machine = value.data;
+      return machine == null ? const PhoneForm() : InviteDevicePage(machine: machine, single: const PhoneForm());
+    },
+  );
+}
 
 /// Opens the form. Null where the app does not run on a PC.
 Widget? phoneItem(BuildContext context) => defaultTargetPlatform != TargetPlatform.windows
     ? null
     : Item(
         icon: Ico.qr,
-        title: 'Cho điện thoại điều khiển PC này',
-        detail: 'Hiện mã QR để ghép ngay trong app.',
+        title: tr('Let a phone control this PC'),
+        detail: tr('Show a QR code to pair in the app.'),
         lines: 2,
         end: const Icn(Ico.next),
         onTap: () => pairPhone(context));
@@ -41,7 +83,8 @@ class _PhoneFormState extends State<PhoneForm> {
   PairStep? _step;
 
   /// What the app is busy with.
-  String? _busy, _problem;
+  String Function()? _busy;
+  Object? _problem;
   var _copied = false;
 
   @override
@@ -69,8 +112,9 @@ class _PhoneFormState extends State<PhoneForm> {
     }
 
     setState(() {
-      _busy = 'Đang tạo mã…';
-      _step = _problem = null;
+      _busy = () => tr('Creating code…');
+      _step = null;
+      _problem = null;
       _copied = false;
     });
     open();
@@ -79,10 +123,14 @@ class _PhoneFormState extends State<PhoneForm> {
   void _again() {
     _steps?.cancel();
     _pc.close();
-    setState(() => _step = _busy = _problem = null);
+    setState(() {
+      _step = null;
+      _busy = null;
+      _problem = null;
+    });
   }
 
-  Future<void> _work(String text, Future<void> Function() work) async {
+  Future<void> _work(String Function() text, Future<void> Function() work) async {
     setState(() {
       _busy = text;
       _problem = null;
@@ -94,7 +142,7 @@ class _PhoneFormState extends State<PhoneForm> {
       if (!mounted) return;
       setState(() {
         _busy = null;
-        _problem = '$error';
+        _problem = error;
       });
     }
   }
@@ -103,12 +151,12 @@ class _PhoneFormState extends State<PhoneForm> {
       Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 12, children: children);
 
   Widget _choose() => _page([
-        const Text('Điện thoại và PC phải cùng đăng nhập một mạng Tailscale. Chọn việc điện thoại được làm:'),
+        Text(tr('The phone and PC must be signed in to the same Tailscale network. Choose what the phone can do:')),
         Column(children: ruled([
-          for (final (name, icon, title, detail) in const [
-            ('control', Ico.tune, 'Điều khiển', 'Đổi cài đặt lõi, sao lưu, cập nhật.'),
-            ('files', Ico.folder, 'File', 'Xem, sửa, tải lên và xóa file của bạn.'),
-            ('terminal', Ico.terminal, 'Terminal', 'Chạy lệnh bằng tài khoản Windows của bạn.'),
+          for (final (name, icon, title, detail) in [
+            ('control', Ico.tune, tr('Control'), tr('Change core settings, run backups and update.')),
+            ('files', Ico.folder, tr('Files'), tr('View, edit, upload and delete your files.')),
+            ('terminal', Ico.terminal, tr('Terminal'), tr('Run commands as your Windows user.')),
           ])
             SwitchItem(
                 icon: icon,
@@ -117,34 +165,35 @@ class _PhoneFormState extends State<PhoneForm> {
                 on: _allowed.contains(name),
                 onChange: (on) => setState(() => on ? _allowed.add(name) : _allowed.remove(name))),
         ])),
-        const Text('Điện thoại luôn xem được tình trạng của PC.', style: small),
-        Act('Hiện mã QR', icon: Ico.qr, primary: true, onTap: _pair),
+        Text(tr('The phone can always see the PC\'s status.'), style: small),
+        Act(tr('Show QR code'), icon: Ico.qr, primary: true, onTap: _pair),
       ]);
 
   Widget _shown(PairShown step) => _page([
-        const Text('Mở PitoCORE trên điện thoại, bấm "Ghép với PC hoặc máy chủ" rồi quét mã này. Mã dùng được 5 phút.'),
+        Text(tr('On your phone, open PitoCORE, select "Pair with a PC or server" and scan this code. The code is valid for 5 minutes.')),
         Center(child: QrCode(step.qr)),
-        Act(_copied ? 'Đã chép' : 'Chép liên kết', icon: _copied ? Ico.check : Ico.clipboard, onTap: () async {
+        Act(_copied ? tr('Copied') : tr('Copy link'), icon: _copied ? Ico.check : Ico.clipboard, onTap: () async {
           await Clipboard.setData(ClipboardData(text: step.link));
           if (mounted) setState(() => _copied = true);
         }),
-        const Text('Liên kết dùng cho PC khác. Đừng gửi mã hay liên kết cho người khác.', style: small),
-        Act('Hủy', onTap: _again),
+        Text(tr('Use the link on another PC. Keep the code and link private.'), style: small),
+        Act(tr('Cancel'), onTap: _again),
       ]);
 
   Widget _claimed(PairClaimed step) => _page([
-        Text('${step.name} muốn ghép với PC này. So sáu số này với số trên thiết bị đó:'),
+        Text(tr('{name} wants to pair with this PC. Compare these six digits with the ones on that device:', {'name': step.name})),
         Semantics(
-            label: 'Mã ${step.code.split('').join(' ')}',
+            label: tr('Code {code}', {'code': step.code.split('').join(' ')}),
             excludeSemantics: true,
             child: Text(step.code.length == 6 ? '${step.code.substring(0, 3)} ${step.code.substring(3)}' : step.code,
+                textDirection: TextDirection.ltr,
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 42, fontWeight: FontWeight.w700, letterSpacing: 4, height: 1.2))),
-        Act('Giống nhau, cho ghép', icon: Ico.check, primary: true, onTap: () {
-          setState(() => _busy = 'Đang ghép…');
+        Act(tr('They match, pair'), icon: Ico.check, primary: true, onTap: () {
+          setState(() => _busy = () => tr('Pairing…'));
           _pc.answer(true);
         }),
-        Act('Không giống, từ chối', onTap: () {
+        Act(tr('They differ, deny'), onTap: () {
           _pc.answer(false);
           _again();
         }),
@@ -152,44 +201,44 @@ class _PhoneFormState extends State<PhoneForm> {
 
   Widget _failed(PairProblem reason) => switch (reason) {
         PairProblem.missing => _page([
-            const Text('PC này chưa cài lõi PitoCORE, phần để thiết bị khác điều khiển được nó.'),
+            Text(tr('Install the PitoCORE core to let other devices control this PC.')),
             if (_pc.canInstall) ...[
-              const Text('Một cửa sổ sẽ mở ra, nói rõ từng thứ sắp cài rồi hỏi bạn.', style: small),
-              Act('Cài lõi', icon: Ico.down, primary: true,
-                  onTap: () => _work('Hãy làm theo cửa sổ vừa mở. App chờ ở đây.', _pc.install)),
+              Text(tr('A window will show what will be installed and ask for confirmation.'), style: small),
+              Act(tr('Install core'), icon: Ico.down, primary: true,
+                  onTap: () => _work(() => tr('Follow the instructions in the new window. The app will wait here.'), _pc.install)),
             ] else
-              const Text('Hãy chạy lại PitoCORE-Setup.exe và chọn "Điều khiển chính PC này".', style: small),
+              Text(tr('Run PitoCORE-Setup.exe again and select "Control this PC".'), style: small),
           ]),
         PairProblem.old => _page([
-            const Text('Lõi trên PC này là bản cũ, chưa ghép được từ app.'),
+            Text(tr('The core on this PC needs an update to pair from the app.')),
             if (_pc.canInstall) ...[
-              const Text('Thiết bị đã ghép và cài đặt được giữ. Lõi tạm dừng khoảng một phút, terminal đang mở qua lõi sẽ đóng.',
+              Text(tr('Pairings and settings are kept. The core pauses for about a minute, and terminals opened through it will close.'),
                   style: small),
-              Act('Cập nhật lõi', icon: Ico.down, primary: true, onTap: () => _work('Đang cập nhật lõi…', _pc.update)),
+              Act(tr('Update core'), icon: Ico.down, primary: true, onTap: () => _work(() => tr('Updating core…'), _pc.update)),
             ] else
-              const Text('Hãy chạy lại PitoCORE-Setup.exe và chọn "Điều khiển chính PC này".', style: small),
+              Text(tr('Run PitoCORE-Setup.exe again and select "Control this PC".'), style: small),
           ]),
         PairProblem.stopped => _page([
-            const Text('Lõi PitoCORE trên PC này đang tắt.'),
-            Act('Bật lõi', icon: Ico.power, primary: true, onTap: () => _work('Đang bật lõi…', _pc.start)),
+            Text(tr('The PitoCORE core on this PC is off.')),
+            Act(tr('Start core'), icon: Ico.power, primary: true, onTap: () => _work(() => tr('Starting core…'), _pc.start)),
           ]),
         PairProblem.noAddress => _page([
-            const Text('Lõi trên PC này chưa có địa chỉ Tailscale nên điện thoại chưa vào được.'),
-            const Text('Cách đặt có trong hướng dẫn cài, mục "Điều khiển chính PC này".', style: small),
+            Text(tr('This core needs a Tailscale address before the phone can connect.')),
+            Text(tr('See "Control this PC" in the setup guide.'), style: small),
           ]),
         PairProblem.expired => _page([
-            const Text('Mã đã hết hạn.'),
-            Act('Tạo mã mới', icon: Ico.restart, primary: true, onTap: _pair),
+            Text(tr('The code has expired.')),
+            Act(tr('Create a new code'), icon: Ico.restart, primary: true, onTap: _pair),
           ]),
         PairProblem.failed => _page([
-            const Text('Chưa ghép được. Lõi trên PC này không trả lời đúng.'),
-            Act('Thử lại', icon: Ico.restart, primary: true, onTap: _pair),
+            Text(tr('Pairing failed. The core on this PC did not respond as expected.')),
+            Act(tr('Try again'), icon: Ico.restart, primary: true, onTap: _pair),
           ]),
       };
 
   @override
   Widget build(BuildContext context) {
-    final step = _step, busy = _busy, problem = _problem;
+    final step = _step, busy = _busy?.call(), problem = _problem;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (busy != null)
         Semantics(
@@ -203,51 +252,14 @@ class _PhoneFormState extends State<PhoneForm> {
           PairClaimed() => _claimed(step),
           PairFailed() => _failed(step.reason),
           PairDone() => _page([
-              const Item(icon: Ico.check, lit: true, title: 'Đã ghép xong', detail: 'PC này đã có trong app trên thiết bị kia.', lines: 2),
-              Act('Xong', primary: true, onTap: () => Navigator.pop(context)),
+              Item(icon: Ico.check, lit: true, title: tr('Paired'), detail: tr('This PC now appears in the app on the other device.'), lines: 2),
+              Act(tr('Finish'), primary: true, onTap: () => Navigator.pop(context)),
             ]),
         },
       if (problem != null) ...[
         const SizedBox(height: 12),
-        Text(problem, style: const TextStyle(color: Tint.removed)),
+        Text(problem.toString(), style: const TextStyle(color: Tint.removed)),
       ],
     ]);
   }
-}
-
-/// Dark squares on white with the quiet border that scanners need.
-class QrCode extends StatelessWidget {
-  const QrCode(this.rows, {super.key});
-
-  final List<String> rows;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-      label: 'Mã QR để ghép',
-      child: Container(
-          width: 264,
-          height: 264,
-          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)),
-          child: CustomPaint(painter: _QrPainter(rows))));
-}
-
-class _QrPainter extends CustomPainter {
-  const _QrPainter(this.rows);
-
-  final List<String> rows;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final cell = size.width / (rows.length + 8), ink = Paint()..color = Colors.black;
-    final squares = Path();
-    for (final (y, row) in rows.indexed) {
-      for (var x = 0; x < row.length; x++) {
-        if (row[x] == '1') squares.addRect(Rect.fromLTWH((x + 4) * cell, (y + 4) * cell, cell, cell));
-      }
-    }
-    canvas.drawPath(squares, ink);
-  }
-
-  @override
-  bool shouldRepaint(_QrPainter old) => old.rows != rows;
 }

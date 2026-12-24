@@ -2,6 +2,8 @@
 
 #include <shellapi.h>
 
+#include <utility>
+
 #include "resource.h"
 
 namespace desktop {
@@ -18,6 +20,7 @@ constexpr wchar_t kSettings[] = L"Software\\PitoCORE";
 constexpr wchar_t kName[] = L"PitoCORE";
 
 bool g_tray = false, g_icon = false, g_waiting = false;
+std::wstring g_open = L"Open PitoCORE", g_exit = L"Exit";
 
 UINT ShowMessage() {
   static const UINT message = RegisterWindowMessage(L"PitoCORE.Show");
@@ -63,8 +66,8 @@ void RemoveIcon(HWND window) {
 
 void OpenMenu(HWND window, const std::function<void(const char*)>& tell) {
   HMENU menu = CreatePopupMenu();
-  AppendMenu(menu, MF_STRING, kOpen, L"M\u1edf PitoCORE");
-  AppendMenu(menu, MF_STRING, kExit, L"Tho\u00e1t");
+  AppendMenu(menu, MF_STRING, kOpen, g_open.c_str());
+  AppendMenu(menu, MF_STRING, kExit, g_exit.c_str());
   SetMenuDefaultItem(menu, kOpen, FALSE);
   POINT at;
   GetCursorPos(&at);
@@ -140,6 +143,11 @@ bool SetStartWithSystem(bool on) {
                         static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
 }
 
+void SetMenuLabels(std::wstring open, std::wstring exit) {
+  g_open = std::move(open);
+  g_exit = std::move(exit);
+}
+
 void SetTray(HWND window, bool on) {
   g_tray = on;
   on ? AddIcon(window) : RemoveIcon(window);
@@ -157,6 +165,13 @@ void Notify(HWND window, const std::wstring& title, const std::wstring& text) {
   wcsncpy_s(data.szInfoTitle, title.c_str(), _TRUNCATE);
   // An empty text would remove the notification.
   wcsncpy_s(data.szInfo, text.empty() ? kName : text.c_str(), _TRUNCATE);
+  Shell_NotifyIcon(NIM_MODIFY, &data);
+}
+
+void CancelNotification(HWND window) {
+  if (!g_icon) return;
+  NOTIFYICONDATA data = IconData(window);
+  data.uFlags = NIF_INFO;
   Shell_NotifyIcon(NIM_MODIFY, &data);
 }
 

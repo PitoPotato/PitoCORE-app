@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 // The only file that knows which terminal library is in use.
 import 'package:xterm_plus/xterm_plus.dart';
 
+import '../core/i18n.dart';
 import '../core/terminal_link.dart';
 import 'common.dart';
 import 'glass.dart';
@@ -176,7 +177,7 @@ class _TermViewState extends State<TermView> {
 
   @override
   Widget build(BuildContext context) => Stack(fit: StackFit.expand, children: [
-        TerminalView(_terminal,
+        Directionality(textDirection: TextDirection.ltr, child: TerminalView(_terminal,
             controller: widget.control._selection,
             focusNode: widget.control.focus,
             autofocus: widget.autofocus,
@@ -188,27 +189,27 @@ class _TermViewState extends State<TermView> {
             textStyle: TerminalStyle(
                 fontSize: widget.fontSize,
                 fontFamily: 'JetBrainsMono',
-                fontFamilyFallback: const ['Symbols', 'Cascadia Mono', 'monospace', 'Segoe UI Symbol', 'Segoe UI Emoji'])),
+                fontFamilyFallback: const ['Symbols', 'Cascadia Mono', 'monospace', 'Segoe UI Symbol', 'Segoe UI Emoji']))),
         ValueListenableBuilder(
             valueListenable: widget.link.state,
             builder: (context, state, _) => switch (state) {
                   LinkState.open => const SizedBox.shrink(),
                   LinkState.connecting => const Busy(),
-                  LinkState.locked => _cover(Note('Terminal đang khóa.',
+                  LinkState.locked => _cover(Note(tr('Terminal is locked.'),
                       icon: Ico.lock,
-                      action: 'Mở khóa',
+                      action: tr('Unlock'),
                       onTap: () => attempt(context, widget.link.unlock))),
-                  LinkState.lost => _strip('Mất kết nối, đang nối lại…'),
-                  LinkState.ended => _cover(const Note('Phiên này đã kết thúc.', icon: Ico.terminal)),
-                  LinkState.replaced => _cover(Note('Thiết bị khác đã mở phiên terminal này.',
-                      icon: Ico.terminal, action: 'Kết nối lại', onTap: widget.link.retryNow)),
+                  LinkState.lost => _strip(tr('Disconnected. Reconnecting…')),
+                  LinkState.ended => _cover(Note(tr('This session has ended.'), icon: Ico.terminal)),
+                  LinkState.replaced => _cover(Note(tr('Another device opened this terminal session.'),
+                      icon: Ico.terminal, action: tr('Reconnect'), onTap: widget.link.retryNow)),
                 }),
       ]);
 
   Widget _cover(Widget child) => ColoredBox(color: const Color(0xcc141415), child: child);
 
   Widget _strip(String text) => Align(
-      alignment: Alignment.topRight,
+      alignment: AlignmentDirectional.topEnd,
       child: Tap(
           onTap: widget.link.retryNow,
           child: Container(

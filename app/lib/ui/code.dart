@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../core/i18n.dart';
 import 'glass.dart';
 
 /// Colours keys and comments. Anything more would need a parser for every language.
@@ -61,7 +62,7 @@ class CodeEditor extends StatelessWidget {
                 // Long lines scroll sideways, so that line numbers always match.
                 final longest = lines.fold(0, (longest, line) => max(longest, line.length));
                 final width = max(box.maxWidth - gutter, longest * 8.0 + 60);
-                return SingleChildScrollView(
+                return Directionality(textDirection: TextDirection.ltr, child: SingleChildScrollView(
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       SizedBox(
@@ -90,7 +91,7 @@ class CodeEditor extends StatelessWidget {
                                       style: mono,
                                       strutStyle: _strut,
                                       decoration: const InputDecoration.collapsed(hintText: ''))))),
-                    ]));
+                    ])));
               })));
 
   static const _strut = StrutStyle(fontFamily: 'JetBrainsMono', fontSize: 13, height: 1.6, forceStrutHeight: true);
@@ -150,14 +151,14 @@ class Changes extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final lines = differences(before, after);
-    if (lines.isEmpty) return const Text('Chưa có thay đổi nào.', style: small);
+    if (lines.isEmpty) return Text(tr('No changes.'), style: small);
     return SelectableText.rich(TextSpan(style: mono, children: [
       for (final (mark, text) in lines)
         TextSpan(
             text: '$mark $text\n',
             style: TextStyle(
                 color: switch (mark) { '-' => Tint.removed, '+' => Tint.added, _ => const Color(0xffb5b2af) })),
-    ]));
+    ]), textDirection: TextDirection.ltr);
   }
 }
 
@@ -187,7 +188,7 @@ List<Widget> markdown(String source) {
     } else if (RegExp(r'^(\s*)(?:[-*+]|(\d+[.)]))\s+(.*)').firstMatch(line) case final m?) {
       flush();
       result.add(Padding(
-          padding: EdgeInsets.only(left: 4.0 + m[1]!.length * 8),
+          padding: EdgeInsetsDirectional.only(start: 4.0 + m[1]!.length * 8),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             SizedBox(width: 24, child: Text(m[2] ?? '•')),
             Expanded(child: _words(m[3]!)),

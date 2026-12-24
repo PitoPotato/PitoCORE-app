@@ -678,7 +678,7 @@ class AgentIntegrationTests(CoreTest):
             'socket': str(config.data_dir / 'hooks.sock'),
         }), encoding='utf-8')
         for path in (config.claude, config.codex):
-            path.write_text('#!/usr/bin/env python3\n' + FIXTURE_AGENT, encoding='utf-8')
+            path.write_text('#!/usr/bin/env -S python3 -I\n' + FIXTURE_AGENT, encoding='utf-8')
             path.chmod(0o700)
         return config
 

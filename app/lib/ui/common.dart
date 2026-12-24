@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/api.dart';
+import '../core/i18n.dart';
 import 'glass.dart';
 import 'icons.dart';
 
@@ -30,7 +31,7 @@ Future<bool> attempt(BuildContext context, Future<void> Function() work) async {
     return true;
   } on Exception catch (error) {
     if (context.mounted && !(error is ApiError && error.code == 'cancelled')) {
-      say(context, error is ApiError ? '$error' : 'Có lỗi: $error');
+      say(context, error is ApiError ? '$error' : tr('Error: {message}', {'message': error}));
     }
     return false;
   }
@@ -69,7 +70,7 @@ class Screen extends StatelessWidget {
         padding: EdgeInsets.fromLTRB(side, wide(context) ? 0 : 12, side, 14),
         child: Row(children: [
           if (onBack != null) ...[
-            Round(Ico.back, label: 'Quay lại', onTap: onBack),
+            Round(Ico.back, label: tr('Back'), onTap: onBack),
             const SizedBox(width: 12),
           ],
           Expanded(
@@ -94,7 +95,7 @@ class Screen extends StatelessWidget {
     }
     final page = Column(children: [header, Expanded(child: list)]);
     return narrow && wide(context)
-        ? Align(alignment: Alignment.topLeft, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760), child: page))
+        ? Align(alignment: AlignmentDirectional.topStart, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760), child: page))
         : page;
   }
 }
@@ -200,12 +201,15 @@ class Busy extends StatelessWidget {
   const Busy({super.key});
 
   @override
-  Widget build(BuildContext context) => Center(
+  Widget build(BuildContext context) {
+    Localizations.maybeLocaleOf(context);
+    return Center(
       child: Padding(
           padding: const EdgeInsets.all(24),
           child: SizedBox.square(
               dimension: 26,
-              child: CircularProgressIndicator(strokeWidth: 2.5, color: Look.hueOf(context).light, semanticsLabel: 'Đang tải'))));
+              child: CircularProgressIndicator(strokeWidth: 2.5, color: Look.hueOf(context).light, semanticsLabel: tr('Loading')))));
+  }
 }
 
 /// Loads something from the server and keeps the last good answer on screen while it refreshes.
@@ -273,9 +277,9 @@ class _LoadState<T> extends State<Load<T>> {
     if (error == null) return const Busy();
     return switch (error.code) {
       'locked' || 'cancelled' =>
-        Note('Phần này cần mở khóa.', icon: Ico.lock, action: 'Mở khóa', onTap: () => _fetch(true)),
+        Note(tr('Unlock to view this section.'), icon: Ico.lock, action: tr('Unlock'), onTap: () => _fetch(true)),
       'not_permitted' => Note('$error', icon: Ico.lock),
-      _ => Note('$error', icon: Ico.warning, action: 'Thử lại', onTap: () => _fetch(true)),
+      _ => Note('$error', icon: Ico.warning, action: tr('Try again'), onTap: () => _fetch(true)),
     };
   }
 }
@@ -333,15 +337,15 @@ class _GateState extends State<Gate> {
   @override
   Widget build(BuildContext context) {
     if (widget.api.permissions.value != null && !widget.api.can(widget.permission)) {
-      return const Note('Thiết bị này chưa được cấp quyền đó khi ghép.\nGhép lại trên máy chủ để thêm quyền.',
+      return Note(tr('This device wasn\'t granted that permission during pairing.\nPair again on the server to grant access.'),
           icon: Ico.lock);
     }
     if (_open) return widget.builder(context);
     if (_waiting) return const Busy();
     final error = _error;
-    return Note(error == null || error.code == 'cancelled' ? 'Phần này cần mở khóa.' : '$error',
+    return Note(error == null || error.code == 'cancelled' ? tr('Unlock to view this section.') : '$error',
         icon: Ico.lock,
-        action: 'Mở khóa',
+        action: tr('Unlock'),
         onTap: () {
           _unlock();
           setState(() {});
@@ -360,7 +364,7 @@ Widget _sheet(BuildContext context, String title, WidgetBuilder builder) => Glas
             Row(children: [
               Expanded(child: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: heading)),
               const SizedBox(width: 8),
-              Round(Ico.close, label: 'Đóng', size: 40, onTap: () => Navigator.pop(context)),
+              Round(Ico.close, label: tr('Close'), size: 40, onTap: () => Navigator.pop(context)),
             ]),
             const SizedBox(height: 12),
             Flexible(child: SingleChildScrollView(child: builder(context))),
@@ -408,7 +412,7 @@ Future<bool> confirm(BuildContext context, String title, String text, String act
               Text(text, style: const TextStyle(color: Tint.muted)),
               const SizedBox(height: 16),
               Row(children: [
-                Expanded(child: Act('Thôi', onTap: () => Navigator.pop(context, false))),
+                Expanded(child: Act(tr('Never mind'), onTap: () => Navigator.pop(context, false))),
                 const SizedBox(width: 10),
                 Expanded(child: Act(action, primary: true, onTap: () => Navigator.pop(context, true))),
               ]),

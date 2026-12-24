@@ -7,6 +7,7 @@ import 'api.dart';
 import 'app_state.dart';
 import 'device.dart';
 import 'updates.dart';
+import 'i18n.dart';
 
 const publicSource = String.fromEnvironment(
   'PITOCORE_UPDATE_SOURCE',
@@ -50,7 +51,7 @@ class PublicSource {
             if (reply.statusCode < 300 || reply.statusCode >= 400 || next == null) return await read(reply);
             uri = uri.resolve(next);
           }
-          throw const ApiError('update_source', 'Nguồn cập nhật chuyển sang một địa chỉ không an toàn.');
+          throw const ApiError('update_source', 'The update source redirected to an insecure address.');
         } finally {
           client.close(force: true);
         }
@@ -62,7 +63,7 @@ class PublicSource {
         final bytes = BytesBuilder(copy: false);
         await for (final chunk in reply.timeout(const Duration(seconds: 30))) {
           bytes.add(chunk);
-          if (bytes.length > limit) throw const ApiError('update_size', 'Thông tin bản cập nhật quá lớn.');
+          if (bytes.length > limit) throw const ApiError('update_size', 'The update information is too large.');
         }
         return bytes.takeBytes();
       });
@@ -74,7 +75,7 @@ class PublicSource {
     if (manifest == null || signature == null) return null;
     final point = base64.decode(key);
     if (point.length != 64 || signature.length != 64 || !await device.verifyRelease(point, manifest, signature)) {
-      throw const ApiError('update_signature', 'Không xác minh được chữ ký của bản cập nhật.');
+      throw const ApiError('update_signature', 'Couldn\'t verify the update signature.');
     }
     final kind = platform ?? appPlatform;
     if (jsonDecode(utf8.decode(manifest))
@@ -160,7 +161,7 @@ class AppUpdates {
     } on ApiError catch (error) {
       problem = error;
     } on Exception {
-      problem = const ApiError('update_signature', 'Thông tin bản cập nhật không hợp lệ.');
+      problem = const ApiError('update_signature', 'The update information is invalid.');
     } finally {
       checking = false;
       checked = DateTime.now();
@@ -182,7 +183,7 @@ class AppUpdates {
     _state.setPrefs((prefs) => prefs.offered = release.version);
     offer(release);
     if (!_state.prefs.notify) return;
-    unawaited(_state.device.notify('PitoCORE ${release.version} đã có', 'Mở app và bấm Cập nhật ngay.').catchError((_) {}));
+    unawaited(_state.device.notify(tr('PitoCORE {version} is available', {'version': release.version}), tr('Open the app and select Update now.')).catchError((_) {}));
   }
 
   Future<void> install() async {

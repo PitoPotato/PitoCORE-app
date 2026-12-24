@@ -74,8 +74,8 @@ void main() {
       await tester.tap(old);
       await tester.ensureVisible(next);
       await tester.tap(next);
-      await tester.ensureVisible(find.text('Lưu'));
-      await tester.tap(find.text('Lưu'));
+      await tester.ensureVisible(find.text('Save'));
+      await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       final sent =
           api.calls
@@ -88,7 +88,7 @@ void main() {
 
       await nav.go(() => nav.settings = updatesPart);
       await tester.pumpAndSettle();
-      expect(find.text('Đã cập nhật ngày 24/12/2026'), findsOneWidget);
+      expect(find.text('Updated on 12/24/2026'), findsOneWidget);
     },
   );
 }

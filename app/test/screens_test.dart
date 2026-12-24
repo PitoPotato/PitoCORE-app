@@ -8,7 +8,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pitocore/core/api.dart';
 import 'package:pitocore/core/app_state.dart';
+import 'package:pitocore/core/i18n.dart';
 import 'package:pitocore/core/live.dart';
+import 'package:pitocore/core/this_pc.dart';
 import 'package:pitocore/main.dart';
 import 'package:pitocore/screens/ai.dart';
 import 'package:pitocore/screens/machines.dart';
@@ -22,11 +24,19 @@ import 'fakes.dart';
 
 const _phone = Size(390, 844), _wide = Size(1280, 800);
 
+class _MissingLocalCore extends ThisPc {
+  @override
+  Future<String?> machineId() async => null;
+}
+
 late FakeApi api;
 
 /// Shows the app at one place. An overflow or an exception on the way fails the test by itself.
 Future<(AppState, Nav)> show(WidgetTester tester, Size size, void Function(Nav) place,
-    {bool open = true, bool paired = true, bool docker = true, double text = 1, void Function(FakeApi)? prepare}) async {
+    {bool open = true, bool paired = true, bool docker = true, double text = 1, String locale = 'en', File? file,
+    void Function(FakeApi)? prepare}) async {
+  addTearDown(() => loadLanguage('en'));
+  await tester.runAsync(() => loadLanguage(locale));
   debugDisableShadows = false;
   tester.view
     ..physicalSize = size
@@ -34,16 +44,17 @@ Future<(AppState, Nav)> show(WidgetTester tester, Size size, void Function(Nav) 
   tester.platformDispatcher.textScaleFactorTestValue = text;
   addTearDown(tester.view.reset);
   addTearDown(tester.platformDispatcher.clearAllTestValues);
-  final state = AppState(FakeDevice(), NoFile(), '',
+  final state = AppState(FakeDevice(), file ?? NoFile(), '',
       connect: (machine, device) {
         api = FakeApi(machine, device, open: open, docker: docker);
         prepare?.call(api);
         return api;
       });
+  state.prefs.language = locale;
   if (paired) state.machines.add(machine);
   state.alerts.addAll([
-    Alert(AlertKind.agent, 'Claude Code đang chờ bạn', 'Xin phép chạy một việc', DateTime.now()),
-    Alert(AlertKind.limit, 'CPU lên 91%', 'homeserver', DateTime(2026, 12, 11), seen: true),
+    Alert(AlertKind.agent, 'Claude Code is waiting for you', 'Permission requested to run a command', DateTime.now()),
+    Alert(AlertKind.limit, 'CPU reached 91%', 'homeserver', DateTime(2026, 12, 11), seen: true),
   ]);
   final nav = Nav();
   place(nav);
@@ -82,7 +93,7 @@ final _file = (FakeApi(machine, FakeDevice()).answers['/files/list']! as Json)['
 final places = <String, void Function(Nav)>{
   'main': (_) {},
   'alerts': (n) => n.section = Section.alerts,
-  for (final (i, name) in ['general', 'display', 'notices', 'machines', 'about', 'keys'].indexed)
+  for (final (i, name) in ['general', 'display', 'notices', 'machines', 'about', 'updates', 'keys'].indexed)
     'settings-$name': (n) {
       n.section = Section.settings;
       n.settings = i;
@@ -144,6 +155,14 @@ void main() {
         await finish(tester, state);
       }
     });
+    for (final locale in ['de', 'hi', 'ja', 'ar']) {
+      testWidgets('$name fits a phone and a wide window in $locale', (tester) async {
+        for (final size in [_phone, _wide]) {
+          final (state, _) = await show(tester, size, place, locale: locale);
+          await finish(tester, state);
+        }
+      });
+    }
     testWidgets('$name fits small sizes, large text and a locked server', (tester) async {
       for (final (size, text) in [(const Size(340, 640), 1.0), (_phone, 1.3), (const Size(900, 640), 1.0), (_wide, 1.3)]) {
         final (state, _) = await show(tester, size, place, text: text);
@@ -158,19 +177,19 @@ void main() {
   testWidgets('a new installation asks to pair', (tester) async {
     for (final (kind, size) in [('phone', _phone), ('wide', _wide)]) {
       final (state, _) = await show(tester, size, (_) {}, paired: false);
-      expect(find.text('Ghép với máy chủ'), findsOneWidget);
+      expect(find.text('Pair with a server'), findsOneWidget);
       await shot(tester, '$kind-welcome');
       Object? copied;
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
         if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'];
         return null;
       });
-      await tester.tap(find.text('Chép lệnh'));
+      await tester.tap(find.text('Copy command'));
       await tester.pump();
       await tester.pump();
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null);
       expect(copied, endsWith('pitocore pair --allow control,files,terminal,agents,ports'));
-      expect(find.text('Đã chép'), findsOneWidget);
+      expect(find.text('Copied'), findsOneWidget);
       await finish(tester, state);
     }
   });
@@ -179,9 +198,9 @@ void main() {
     final (state, _) = await show(tester, _phone, (n) => n.section = Section.system);
     await tester.tap(find.text('pitocore-bot'));
     await settle(tester);
-    await tester.tap(find.text('Dừng'));
+    await tester.tap(find.text('Stop'));
     await tester.pumpAndSettle(const Duration(milliseconds: 50), EnginePhase.sendSemanticsUpdate, const Duration(seconds: 2));
-    expect(find.textContaining('dịch vụ được bảo vệ'), findsOneWidget);
+    expect(find.textContaining('This service is protected'), findsOneWidget);
     await shot(tester, 'phone-confirm');
     final field = find.byType(TextField).last;
     await tester.enterText(field, 'pitocore');
@@ -200,12 +219,12 @@ void main() {
 
   testWidgets('allowing a command answers that request only', (tester) async {
     final (state, _) = await show(tester, _phone, (n) => n.section = Section.ai);
-    await tester.tap(find.text('Cho phép'));
+    await tester.tap(find.text('Allow'));
     await tester.pump(const Duration(milliseconds: 100));
     final (_, path, body) = api.calls.singleWhere((c) => c.$1 == 'POST');
     expect(path, '/agents/requests/r1');
     expect(body, {'decision': 'allow'});
-    expect(find.text('Cho phép'), findsNothing);
+    expect(find.text('Allow'), findsNothing);
     await finish(tester, state);
   });
 
@@ -215,8 +234,8 @@ void main() {
     await tester.tap(find.text('Unit'));
     await tester.tap(find.text('Integration'));
     await tester.pump();
-    await tester.ensureVisible(find.text('Trả lời'));
-    await tester.tap(find.text('Trả lời'));
+    await tester.ensureVisible(find.text('Answer'));
+    await tester.tap(find.text('Answer'));
     await tester.pump(const Duration(milliseconds: 100));
     final (_, path, body) = api.calls.lastWhere((c) => c.$2.contains('/requests/'));
     expect(path, '/agents/requests/r2');
@@ -273,32 +292,34 @@ void main() {
     await tester.tap(find.byType(ScanItem));
     await settle(tester);
     expect(device.scans, 1);
-    expect(find.textContaining('Không mở được trình quét mã'), findsOneWidget);
+    expect(find.textContaining("Couldn't open the scanner"), findsOneWidget);
     expect(find.byType(SnackBar), findsNothing);
     device.scanProblem = null;
-    await tester.tap(find.text('Quét mã'));
+    await tester.tap(find.text('Scan code'));
     await settle(tester);
     expect(device.scans, 2);
-    expect(find.textContaining('Không mở được trình quét mã'), findsNothing);
+    expect(find.textContaining("Couldn't open the scanner"), findsNothing);
     await shot(tester, 'phone-pair-sheet');
     await finish(tester, state);
   });
 
   testWidgets('the app on Windows offers to pair a phone', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    thisPc = _MissingLocalCore.new;
     try {
       for (final place in ['main', 'settings-machines']) {
         final (state, _) = await show(tester, _wide, places[place]!);
         expect(find.byType(ScanItem), findsNothing);
-        await tester.ensureVisible(find.text('Cho điện thoại điều khiển PC này'));
+        await tester.ensureVisible(find.text('Let a phone control this PC'));
         await shot(tester, 'windows-$place-phone');
-        await tester.tap(find.text('Cho điện thoại điều khiển PC này'));
+        await tester.tap(find.text('Let a phone control this PC'));
         await settle(tester);
         expect(find.byType(PhoneForm), findsOneWidget);
         await shot(tester, 'windows-$place-phone-form');
         await finish(tester, state);
       }
     } finally {
+      thisPc = ThisPc.new;
       debugDefaultTargetPlatformOverride = null;
     }
   });
@@ -312,15 +333,15 @@ void main() {
     final (state, nav) = await show(tester, _phone, places['editor']!);
     await tester.enterText(find.byType(TextField).first, 'services: {}');
     await tester.pump();
-    expect(find.textContaining('chưa lưu'), findsOneWidget);
-    await tester.tap(find.bySemanticsLabel('Quay lại'));
+    expect(find.textContaining('Unsaved'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Back'));
     await settle(tester);
-    await tester.tap(find.text('Thôi'));
+    await tester.tap(find.text('Never mind'));
     await settle(tester);
     expect(nav.file, isNotNull);
-    await tester.tap(find.bySemanticsLabel('Quay lại'));
+    await tester.tap(find.bySemanticsLabel('Back'));
     await settle(tester);
-    await tester.tap(find.text('Bỏ'));
+    await tester.tap(find.text('Discard'));
     await settle(tester);
     expect(nav.file, isNull);
     await finish(tester, state);
@@ -328,20 +349,20 @@ void main() {
 
   testWidgets('the app level shows every machine and opens the right one', (tester) async {
     final (state, nav) = await show(tester, _wide, (_) {});
-    final other = Machine(id: 'b' * 32, url: 'https://second.example.ts.net', deviceId: 'd', keyId: 'k2', name: 'may-hai');
+    final other = Machine(id: 'b' * 32, url: 'https://second.example.ts.net', deviceId: 'd', keyId: 'k2', name: 'Harbor PC');
     await state.add(other);
     state.select(machine);
     await settle(tester);
     await shot(tester, 'wide-main-two');
-    expect(find.text('may-hai'), findsOneWidget);
-    await tester.tap(find.text('may-hai'));
+    expect(find.text('Harbor PC'), findsOneWidget);
+    await tester.tap(find.text('Harbor PC'));
     await settle(tester);
     expect(state.selected, other);
     expect(nav.section, Section.overview);
     // The same page of another machine is one press on the machine's name away.
     await nav.open(Section.files);
     await settle(tester);
-    await tester.tap(find.bySemanticsLabel(RegExp('^Đang ở máy may-hai')));
+    await tester.tap(find.bySemanticsLabel(RegExp('^Current machine: Harbor PC')));
     await settle(tester);
     await tester.tap(find.text('homeserver'));
     await settle(tester);
@@ -354,7 +375,7 @@ void main() {
   });
 
   testWidgets('quick search finds without marks and shortcuts move around', (tester) async {
-    final (state, nav) = await show(tester, _wide, (_) {});
+    final (state, nav) = await show(tester, _wide, (_) {}, locale: 'vi');
     Future<void> press(LogicalKeyboardKey key) async {
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
       await tester.sendKeyEvent(key);
@@ -388,13 +409,13 @@ void main() {
     state.live!.problem = const ApiError('offline');
     state.setPrefs((_) {});
     await settle(tester);
-    expect(find.textContaining('app đang tự nối lại'), findsOneWidget);
-    expect(find.text('Theo dõi dài hạn'), findsOneWidget);
+    expect(find.textContaining('while the app reconnects'), findsOneWidget);
+    expect(find.text('Long-term monitoring'), findsOneWidget);
     await shot(tester, 'wide-lost');
     state.live!.machine = null;
     state.setPrefs((_) {});
     await settle(tester);
-    expect(find.textContaining('Tailscale trên thiết bị này'), findsOneWidget);
+    expect(find.textContaining('Tailscale is running on this device'), findsOneWidget);
     await shot(tester, 'wide-unreached');
     await finish(tester, state);
   });
@@ -402,32 +423,32 @@ void main() {
   testWidgets('a container is deleted only when stopped, by name, and says what stays', (tester) async {
     final (state, nav) = await show(tester, _wide, (n) {
       n.section = Section.docker;
-      n.service = 'docker:rootless:thu-nghiem';
+      n.service = 'docker:rootless:sandbox-worker';
     });
-    await tester.tap(find.bySemanticsLabel('Việc khác'));
+    await tester.tap(find.bySemanticsLabel('More actions'));
     await settle(tester);
-    await tester.tap(find.text('Xóa container'));
+    await tester.tap(find.text('Delete container'));
     await settle(tester);
-    expect(find.textContaining('volume thu-data'), findsOneWidget);
+    expect(find.textContaining('these volumes: worker-data'), findsOneWidget);
     await shot(tester, 'wide-delete');
-    await tester.enterText(find.byType(TextField).last, 'thu-nghiem');
+    await tester.enterText(find.byType(TextField).last, 'sandbox-worker');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await settle(tester);
     final (_, path, body) = api.calls.singleWhere((c) => c.$1 == 'DELETE');
-    expect(path, '/docker/containers/docker%3Arootless%3Athu-nghiem');
-    expect(body, {'instance': 'i', 'confirm': 'thu-nghiem'});
+    expect(path, '/docker/containers/docker%3Arootless%3Asandbox-worker');
+    expect(body, {'instance': 'i', 'confirm': 'sandbox-worker'});
     expect(nav.service, isNull);
     await finish(tester, state);
   });
 
   testWidgets('a protected project asks for its name and says why compose cannot run', (tester) async {
     final (state, _) = await show(tester, _wide, (n) => n.section = Section.docker);
-    await tester.tap(find.bySemanticsLabel('Tùy chọn nhóm webshop'));
+    await tester.tap(find.bySemanticsLabel('Options for project webshop'));
     await settle(tester);
-    expect(find.textContaining('file compose khác nhau'), findsOneWidget);
-    expect(find.text('Áp dụng lại file compose'), findsNothing);
+    expect(find.textContaining('the project’s containers use different file lists'), findsOneWidget);
+    expect(find.text('Reapply Compose file'), findsNothing);
     await shot(tester, 'wide-group');
-    await tester.tap(find.text('Chạy lại cả nhóm'));
+    await tester.tap(find.text('Restart entire project'));
     await settle(tester);
     await tester.enterText(find.byType(TextField).last, 'webshop');
     await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -447,7 +468,7 @@ void main() {
     addTearDown(() => row['protected'] = false);
     await tester.pump(const Duration(seconds: 5));
     await settle(tester);
-    await tester.tap(find.text('Tự bật cùng máy chủ'));
+    await tester.tap(find.text('Start with the server'));
     await settle(tester);
     expect(api.calls.where((c) => c.$1 == 'PATCH'), isEmpty);
     await tester.enterText(find.byType(TextField).last, 'webshop-web');
@@ -477,29 +498,29 @@ void main() {
       });
       state.setPrefs((p) => p.motion = 0);
       await tester.pump();
-      expect(find.byTooltip('Có image mới'), findsOneWidget);
-      await tester.tap(find.bySemanticsLabel('Kiểm tra image mới'));
+      expect(find.byTooltip('New image available'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Check for image updates'));
       await tester.pumpAndSettle();
-      expect(find.text('Kiểm tra hằng ngày'), findsOneWidget);
-      Navigator.of(tester.element(find.text('Kiểm tra hằng ngày'))).pop();
+      expect(find.text('Check daily'), findsOneWidget);
+      Navigator.of(tester.element(find.text('Check daily'))).pop();
       await tester.pumpAndSettle();
       await tester.tap(find.text('webshop-web').hitTestable().first);
       await tester.pumpAndSettle();
       expect(nav.service, id);
-      expect(find.text('Có image mới'), findsOneWidget);
-      await tester.tap(find.text('Cập nhật').hitTestable());
+      expect(find.text('New image available'), findsOneWidget);
+      await tester.tap(find.text('Update').hitTestable());
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Cập nhật').hitTestable().last);
+      await tester.tap(find.text('Update').hitTestable().last);
       await tester.pumpAndSettle();
-      if (find.text('Xác nhận').hitTestable().evaluate().isNotEmpty) {
+      if (find.text('Confirm').hitTestable().evaluate().isNotEmpty) {
         await tester.enterText(find.byType(TextField).hitTestable().last, 'webshop-web');
         await tester.pump();
-        await tester.tap(find.text('Xác nhận').hitTestable());
+        await tester.tap(find.text('Confirm').hitTestable());
         await tester.pumpAndSettle();
       }
       final request = api.calls.singleWhere((call) => call.$1 == 'POST' && call.$2.endsWith('/update'));
       expect((request.$3 as Json)['without_backup'], isFalse);
-      expect(find.text('Container đã qua kiểm tra sức khỏe.'), findsOneWidget);
+      expect(find.text('The container passed its health check.'), findsOneWidget);
       await finish(tester, state);
     });
   }
@@ -512,10 +533,10 @@ void main() {
       (volumes['volumes'] as List).first['size'] = null;
     });
     state.setPrefs((p) => p.motion = 0);
-    await tester.tap(find.text('Volume'));
+    await tester.tap(find.text('Volumes'));
     await tester.pumpAndSettle();
-    expect(find.text('thu-data'), findsOneWidget);
-    expect(find.textContaining('chưa rõ dung lượng'), findsOneWidget);
+    expect(find.text('worker-data'), findsOneWidget);
+    expect(find.textContaining('unknown size'), findsOneWidget);
     final volumes = api.answers[path] as Json;
     volumes['measuring'] = false;
     (volumes['volumes'] as List).first['size'] = 40 << 20;
@@ -531,7 +552,7 @@ void main() {
 
   testWidgets('an older core still shows its containers', (tester) async {
     final (state, _) = await show(tester, _wide, (n) => n.section = Section.docker, docker: false);
-    expect(find.textContaining('Cần cập nhật lõi'), findsOneWidget);
+    expect(find.textContaining('Update the server core to manage Docker'), findsOneWidget);
     expect(find.text('webshop'), findsOneWidget);
     await shot(tester, 'wide-docker-old');
     await finish(tester, state);
@@ -539,41 +560,41 @@ void main() {
 
   testWidgets('a server that keeps Docker read-only says how to allow changes', (tester) async {
     final (state, _) = await show(tester, _wide, (n) => n.section = Section.docker);
-    expect(find.textContaining('chưa cho app quản lý'), findsNothing);
+    expect(find.textContaining('The server hasn’t enabled Docker management'), findsNothing);
     (((api.answers['/docker']! as Json)['sources'] as List).first as Json)['manage'] = false;
     await tester.pump(const Duration(seconds: 5));
     await settle(tester);
-    expect(find.textContaining('chưa cho app quản lý'), findsOneWidget);
-    expect(find.text('Tạo mới'), findsNothing);
+    expect(find.textContaining('The server hasn’t enabled Docker management'), findsOneWidget);
+    expect(find.text('Create new'), findsNothing);
     await shot(tester, 'wide-docker-locked');
     await finish(tester, state);
   });
 
   testWidgets('an older core tells a phone too', (tester) async {
     final (state, _) = await show(tester, const Size(390, 844), (n) => n.section = Section.docker, docker: false);
-    expect(find.textContaining('Cần cập nhật lõi'), findsOneWidget);
+    expect(find.textContaining('Update the server core to manage Docker'), findsOneWidget);
     await shot(tester, 'phone-docker-old');
     await finish(tester, state);
   });
 
   testWidgets('a new container sends what was typed', (tester) async {
     final (state, _) = await show(tester, _wide, (n) => n.section = Section.docker);
-    await tester.tap(find.text('Tạo mới'));
+    await tester.tap(find.text('Create new'));
     await settle(tester);
-    await tester.tap(find.text('Container từ image'));
+    await tester.tap(find.text('Container from an image'));
     await settle(tester);
     await shot(tester, 'wide-create');
     await tester.enterText(find.byType(TextField).at(1), 'nginx:alpine');
     await tester.enterText(find.byType(TextField).at(2), 'web');
     await tester.pump();
-    await tester.ensureVisible(find.text('Tạo và chạy'));
-    await tester.tap(find.text('Tạo và chạy'));
+    await tester.ensureVisible(find.text('Create and start'));
+    await tester.tap(find.text('Create and start'));
     await settle(tester);
     await shot(tester, 'wide-job');
     final (_, path, body) = api.calls.singleWhere((c) => c.$1 == 'POST');
     expect(path, '/docker/rootless/containers');
     expect(body, {'image': 'nginx:alpine', 'name': 'web', 'restart': 'unless-stopped'});
-    expect(find.text('Đã xong'), findsOneWidget);
+    expect(find.text('Finished'), findsOneWidget);
     await finish(tester, state);
   });
 

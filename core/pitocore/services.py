@@ -202,12 +202,15 @@ class Services:
         if command == ('stop',) and self.on_stop is not None:
             await self.on_stop(source.name, (current,))
 
-    async def logs(self, service_id, lines):
+    async def logs(self, service_id, lines, timestamps=True, since=None):
         source, name = self._parse(service_id)
         lines = str(max(1, min(lines, 2000)))
         if source:
             instance = await self._instance(source, name)
-            code, out = await self._docker(source, 'logs', '--timestamps', '--tail', lines, '--', instance,
+            flags = ['--timestamps'] if timestamps else []
+            if since is not None:
+                flags.extend(('--since', f'{since}s'))
+            code, out = await self._docker(source, 'logs', *flags, '--tail', lines, '--', instance,
                                            limit=LOG_LIMIT, tail=True)
         else:
             code, out = await self.run('journalctl', '--user', '--no-pager', '-o', 'short-iso', '-n', lines,

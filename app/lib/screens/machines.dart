@@ -4,9 +4,11 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/i18n.dart';
 import '../core/api.dart';
 import '../core/app_state.dart';
 import '../core/app_updates.dart' show publicSource;
+import '../core/group_protocol.dart';
 import '../core/live.dart';
 import '../core/pairing.dart';
 import '../ui/common.dart';
@@ -14,6 +16,8 @@ import '../ui/glass.dart';
 import '../ui/icons.dart';
 import '../ui/nav.dart';
 import 'pair_phone.dart';
+import 'devices.dart';
+import 'notices.dart';
 
 const _wakeGuide = 'https://github.com/PitoPotato/PitoCORE-app/blob/main/docs/core-windows.md#wake-on-lan';
 
@@ -28,8 +32,8 @@ class WakeButton extends StatelessWidget {
     if (live.problem?.code != 'offline' || addresses.isEmpty) return const SizedBox.shrink();
     final state = Scope.read(context);
     final target = (addresses.where((row) => row['up'] == true).firstOrNull ?? addresses.first)['mac'] as String;
-    return Act('Bật máy', icon: Ico.power, onTap: () => sheet<void>(context,
-        title: 'Bật ${live.api.machine.name}',
+    return Act(tr('Wake this machine'), icon: Ico.power, onTap: () => sheet<void>(context,
+        title: tr('Wake {machine}', {'machine': live.api.machine.name}),
         builder: (_) => _WakePrompt(state, live, target)));
   }
 }
@@ -48,7 +52,7 @@ class _WakePrompt extends StatefulWidget {
 class _WakePromptState extends State<_WakePrompt> {
   Timer? _poll, _deadline;
   var _busy = false, _probing = false;
-  String? _status;
+  String Function()? _status;
 
   @override
   void dispose() {
@@ -61,7 +65,7 @@ class _WakePromptState extends State<_WakePrompt> {
     _deadline?.cancel();
   }
 
-  void _finish(String status) {
+  void _finish(String Function() status) {
     _cancel();
     if (mounted) {
       setState(() {
@@ -74,7 +78,7 @@ class _WakePromptState extends State<_WakePrompt> {
   Future<void> _send() async {
     setState(() {
       _busy = true;
-      _status = 'Đang gửi tín hiệu…';
+      _status = () => tr('Sending wake signal…');
     });
     final target = widget.target, machine = target.api.machine;
     final candidates = [
@@ -84,20 +88,20 @@ class _WakePromptState extends State<_WakePrompt> {
         peer.problem == null && peer.core?.has('wake') == true && peer.api.can('control')).toList();
     final previous = candidates.indexWhere((peer) => peer.api.machine.id == machine.wakeRelay);
     if (previous > 0) candidates.insert(0, candidates.removeAt(previous));
-    String? failure;
+    ApiError? failure;
     for (final peer in candidates) {
       if (!mounted) return;
       try {
         await peer.api.call('POST', '/wake', body: {'mac': widget.mac});
       } on ApiError catch (error) {
-        failure = '$error';
+        failure = error;
         if (const {'offline', 'wake_unavailable', 'wake_rate'}.contains(error.code)) continue;
-        _finish(failure);
+        _finish(error.toString);
         return;
       }
       if (!mounted) return;
-      setState(() => _status = 'Đã gửi qua ${peer.api.machine.name}. Đang chờ máy…');
-      _deadline = Timer(const Duration(minutes: 3), () => _finish('Đã chờ 3 phút mà máy chưa trả lời.'));
+      setState(() => _status = () => tr('Wake signal sent via {machine}. Waiting for the machine…', {'machine': peer.api.machine.name}));
+      _deadline = Timer(const Duration(minutes: 3), () => _finish(() => tr('The machine hasn\'t responded after 3 minutes.')));
       _poll = Timer.periodic(const Duration(seconds: 4), (_) async {
         if (_probing) return;
         _probing = true;
@@ -105,22 +109,22 @@ class _WakePromptState extends State<_WakePrompt> {
           await target.refresh();
           if (!mounted || _deadline?.isActive != true || target.problem != null || target.machine == null) return;
           widget.app.rememberWakeRelay(machine, peer.api.machine);
-          _finish('Máy đã kết nối.');
+          _finish(() => tr('The machine is connected.'));
         } finally {
           _probing = false;
         }
       });
       return;
     }
-    _finish(failure ?? 'Chưa có máy gửi đang kết nối và được cấp quyền bật máy.');
+    _finish(failure == null ? () => tr('No connected machine has permission to send a wake signal.') : failure.toString);
   }
 
   @override
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 10, children: [
-        const Text('Bật Wake-on-LAN trong BIOS và Windows. Cắm dây mạng và dùng một máy gửi trong cùng mạng nhà.'),
-        Act('Hướng dẫn Wake-on-LAN', onTap: () => attempt(context, () => widget.app.device.open(_wakeGuide))),
-        if (_status != null) Semantics(liveRegion: true, child: Text(_status!)),
-        Act('Gửi tín hiệu bật máy', primary: true, icon: Ico.power,
+        Text(tr('Enable Wake-on-LAN in the BIOS and Windows. Connect an Ethernet cable and send the signal from a machine on the same home network.')),
+        Act(tr('Wake-on-LAN guide'), onTap: () => attempt(context, () => widget.app.device.open(_wakeGuide))),
+        if (_status != null) Semantics(liveRegion: true, child: Text(_status!())),
+        Act(tr('Send wake signal'), primary: true, icon: Ico.power,
             onTap: _busy || widget.target.problem == null ? null : _send),
       ]);
 }
@@ -136,31 +140,42 @@ class RemoteScreenButton extends StatelessWidget {
         !live.api.can('control')) {
       return const SizedBox.shrink();
     }
-    return Act('Xem màn hình', icon: Ico.screen, onTap: () => attempt(context, () async {
+    return Act(tr('View screen'), icon: Ico.screen, onTap: () => attempt(context, () async {
       final device = Scope.read(context).device;
       final screen = await live.api.get('/machine/screen');
       if (!context.mounted) return;
       if (screen['installed'] != true) {
-        say(context, 'Cài RustDesk trên máy Windows rồi mở RustDesk ở đó.');
+        say(context, tr('Install and open RustDesk on the Windows machine.'));
         return;
       }
       final id = screen['id'];
       if (id is! String || !RegExp(r'^[a-zA-Z0-9_-]{3,64}$').hasMatch(id)) {
-        say(context, 'Mở RustDesk trên máy Windows để lấy ID rồi thử lại.');
+        say(context, tr('Open RustDesk on the Windows machine to get its ID, then try again.'));
         return;
       }
       try {
         await device.open('rustdesk://connect/$id');
       } on Exception {
-        if (context.mounted) say(context, 'Cài hoặc cập nhật RustDesk trên điện thoại Android rồi thử lại.');
+        if (context.mounted) say(context, tr('Install or update RustDesk on your Android phone, then try again.'));
       }
     }));
   }
 }
 
-/// With [scan], a phone goes straight to its camera.
-Future<void> pairMachine(BuildContext context, {String? link, bool scan = false}) =>
-    sheet<void>(context, title: 'Ghép máy mới', builder: (_) => PairForm(link: link, scan: scan));
+/// A [link] comes from outside the app. With [scan], a phone goes straight to its camera.
+Future<void> pairMachine(BuildContext context, {String? link, bool scan = false}) async {
+  if (link != null && groupLink(link)) {
+    try {
+      // Joining trusts the other side's devices, also on machines paired later. A web page must not start that.
+      if (Scope.read(context).machines.isNotEmpty) throw const ApiError('join_outside');
+      await openGroupLink(context, link);
+    } on ApiError catch (error) {
+      if (context.mounted) say(context, '$error');
+    }
+    return;
+  }
+  await sheet<void>(context, title: tr('Pair a new machine'), builder: (_) => PairForm(link: link, scan: scan));
+}
 
 /// Scans the code that a PC or a server shows.
 class ScanItem extends StatelessWidget {
@@ -170,15 +185,15 @@ class ScanItem extends StatelessWidget {
   Widget build(BuildContext context) => Item(
       icon: Ico.qr,
       lit: true,
-      title: 'Ghép với PC hoặc máy chủ',
-      detail: 'Quét mã QR hiện trên máy đó.',
+      title: tr('Pair with a PC or server'),
+      detail: tr('Scan the QR code on that machine.'),
       lines: 2,
       end: const Icn(Ico.next),
       onTap: () => pairMachine(context, scan: true));
 }
 
 /// Lists the machines, to make another one current without leaving the page.
-Future<void> pickMachine(BuildContext context) => sheet<void>(context, title: 'Chọn máy', builder: (dialog) {
+Future<void> pickMachine(BuildContext context) => sheet<void>(context, title: tr('Choose machine'), builder: (dialog) {
       final state = Scope.of(dialog), nav = NavScope.read(context);
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         for (final machine in state.machines)
@@ -189,7 +204,7 @@ Future<void> pickMachine(BuildContext context) => sheet<void>(context, title: 'C
                 hue: machineHue(state, machine),
                 lit: machine == state.selected,
                 title: machine.name,
-                detail: live.problem != null ? '${live.problem}' : '${live.machine?['os'] ?? 'Đang kết nối…'}',
+                detail: live.problem != null ? '${live.problem}' : (live.machine?['os'] as String? ?? tr('Connecting…')),
                 end: machine == state.selected ? const Icn(Ico.check) : null,
                 onTap: () {
                   Navigator.pop(dialog);
@@ -199,7 +214,7 @@ Future<void> pickMachine(BuildContext context) => sheet<void>(context, title: 'C
         const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Rule()),
         Row(children: [
           Expanded(
-              child: Act('Quản lý máy', icon: Ico.gear, onTap: () {
+              child: Act(tr('Manage machines'), icon: Ico.gear, onTap: () {
             Navigator.pop(dialog);
             nav.go(() {
               nav.section = Section.settings;
@@ -208,7 +223,7 @@ Future<void> pickMachine(BuildContext context) => sheet<void>(context, title: 'C
           })),
           const SizedBox(width: 10),
           Expanded(
-              child: Act('Ghép máy mới', icon: Ico.plus, onTap: () {
+              child: Act(tr('Pair a new machine'), icon: Ico.plus, onTap: () {
             Navigator.pop(dialog);
             pairMachine(context);
           })),
@@ -219,27 +234,30 @@ Future<void> pickMachine(BuildContext context) => sheet<void>(context, title: 'C
 Future<void> machineMenu(BuildContext context, Machine machine) async {
   final state = Scope.read(context), nav = NavScope.read(context), api = state.liveOf(machine).api;
   final picked = await choose(context, machine.name, [
-    if (api.unlocked.value && state.device.asks) ('lock', 'Khóa lại ngay', Ico.lock),
-    ('rename', 'Đổi tên trong app', Ico.edit),
-    ('color', 'Đổi màu', Ico.tune),
-    ('remove', 'Bỏ máy khỏi app', Ico.trash),
+    ('notifications', tr('Notifications'), Ico.bell),
+    if (api.unlocked.value && state.device.asks) ('lock', tr('Lock now'), Ico.lock),
+    ('rename', tr('Rename in the app'), Ico.edit),
+    ('color', tr('Change color'), Ico.tune),
+    ('remove', tr('Remove machine from app'), Ico.trash),
   ]);
   if (picked == null || !context.mounted) return;
   switch (picked) {
+    case 'notifications':
+      await machineNotices(context, machine);
     case 'lock':
       await attempt(context, api.lock);
       if (machine == state.selected) nav.forget();
     case 'rename':
-      final name = await askText(context, 'Đổi tên', initial: machine.name);
+      final name = await askText(context, tr('Rename'), initial: machine.name);
       if (name != null) state.rename(machine, name);
     case 'color':
-      await sheet<void>(context, title: 'Màu của ${machine.name}', builder: (context) {
+      await sheet<void>(context, title: tr('Color for {machine}', {'machine': machine.name}), builder: (context) {
         final state = Scope.of(context);
         return Swatches(machineHue(state, machine), onPick: (hue) => state.recolor(machine, hue.name));
       });
     case 'remove':
-      final sure = await confirm(context, 'Bỏ ${machine.name}?',
-          'Khóa của máy này trên thiết bị sẽ bị xóa. Muốn dùng lại phải ghép lại.', 'Bỏ máy');
+      final sure = await confirm(context, tr('Remove machine {name}?', {'name': machine.name}),
+          tr('The machine will be removed from the list on this device.'), tr('Remove machine'));
       if (sure) {
         if (machine == state.selected) {
           await nav.go(() {
@@ -291,19 +309,21 @@ class WelcomeScreen extends StatelessWidget {
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 const Center(child: Mark(84)),
                 const SizedBox(height: 18),
-                const Text('PitoCORE',
+                Text(tr('PitoCORE'),
                     textAlign: TextAlign.center, style: TextStyle(fontSize: 26, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 8),
-                const Text('Điều khiển máy chủ của bạn: terminal, AI, file và Docker ở một chỗ.',
+                Text(tr('Manage your server\'s terminal, AI, files and Docker in one place.'),
                     textAlign: TextAlign.center, style: TextStyle(color: Tint.muted)),
                 const SizedBox(height: 20),
                 if (phoneItem(context) case final item?) ...[
                   Block(hue: Hue.violet, children: [item]),
                   const SizedBox(height: 14),
+                  Act(tr('Use machines already paired'), icon: Ico.qr, onTap: () => showNewDevice(context)),
+                  const SizedBox(height: 14),
                 ],
-                const Block(title: 'Ghép với máy chủ', children: [PairForm()]),
+                Block(title: tr('Pair with a server'), children: [PairForm()]),
                 const SizedBox(height: 14),
-                const Text('Thiết bị này và máy chủ phải cùng đăng nhập một mạng Tailscale.',
+                Text(tr('This device and the server must be signed in to the same Tailscale network.'),
                     textAlign: TextAlign.center, style: small),
               ]))));
 }
@@ -327,8 +347,9 @@ class _PairFormState extends State<PairForm> {
   String? _copied;
   late final _text = TextEditingController(text: widget.link);
   Pairing? _pairing;
-  String? _code, _problem;
-  var _scanning = false;
+  String? _code;
+  ApiError? _problem;
+  var _scanning = false, _starting = false, _share = true;
 
   @override
   void initState() {
@@ -348,11 +369,12 @@ class _PairFormState extends State<PairForm> {
       _scanning = true;
       _problem = null;
     });
-    String? link, problem;
+    String? link;
+    ApiError? problem;
     try {
       link = await reach(Scope.read(context).device.scan);
     } on ApiError catch (error) {
-      problem = '$error';
+      problem = error;
     }
     if (!mounted) return;
     // Said here, since a message at the bottom would be behind the sheet that holds this form.
@@ -362,7 +384,7 @@ class _PairFormState extends State<PairForm> {
     });
     if (link == null) return;
     _text.text = link;
-    await _pair();
+    await _pair(scanned: true);
   }
 
   Future<void> _paste() async {
@@ -370,14 +392,29 @@ class _PairFormState extends State<PairForm> {
     if (text != null) setState(() => _text.text = text.trim());
   }
 
-  Future<void> _pair() async {
+  Future<void> _pair({bool scanned = false}) async {
     final state = Scope.read(context), route = ModalRoute.of(context);
     Pairing? pairing;
+    setState(() {
+      _starting = true;
+      _problem = null;
+    });
     try {
-      pairing = Pairing(PairLink.parse(_text.text), state.device);
+      if (groupLink(_text.text)) {
+        final done = await openGroupLink(context, _text.text, scanned: scanned);
+        if (mounted && done && route is PopupRoute) Navigator.pop(context);
+        return;
+      }
+      final link = PairLink.parse(_text.text);
+      final share = _share && groupOrigin(link.url) != null;
+      final identity = share ? await state.group.identity(machineId: link.machineId) : null;
+      if (!mounted) return;
+      pairing = Pairing(link, state.device, share: share, identity: identity == null ? null :
+          (alias: identity.alias, publicKey: identity.peer.publicKey, unlockKey: identity.peer.unlockKey));
       setState(() {
         _pairing = pairing;
-        _problem = _code = null;
+        _problem = null;
+        _code = null;
       });
       final code = await pairing.claim();
       if (!mounted) return;
@@ -386,17 +423,22 @@ class _PairFormState extends State<PairForm> {
       if (!mounted) return;
       if (machine == null) throw const ApiError('rejected');
       await state.add(machine);
+      if (machine.share) state.group.paired(state.liveOf(machine).api);
       await pairing.close();
       _pairing = null;
       if (mounted && route is PopupRoute) Navigator.pop(context);
+      state.refreshed();
     } on ApiError catch (error) {
+      if (error.code == 'revoked_key' && pairing?.identity != null) state.group.revokedKey();
       await pairing?.close();
       if (!mounted) return;
       setState(() {
         _pairing = null;
         _code = null;
-        _problem = error.code == 'rejected' ? 'Máy chủ đã từ chối ghép.' : '$error';
+        _problem = error;
       });
+    } finally {
+      if (mounted) setState(() => _starting = false);
     }
   }
 
@@ -406,7 +448,7 @@ class _PairFormState extends State<PairForm> {
   }
 
   Widget _copy(String label, String command) =>
-      Act(_copied == command ? 'Đã chép' : label, icon: _copied == command ? Ico.check : Ico.clipboard, onTap: () async {
+      Act(_copied == command ? tr('Copied') : label, icon: _copied == command ? Ico.check : Ico.clipboard, onTap: () async {
         await Clipboard.setData(ClipboardData(text: command));
         // Not a message at the bottom: this form can be in a sheet that covers it.
         if (mounted) setState(() => _copied = command);
@@ -417,54 +459,61 @@ class _PairFormState extends State<PairForm> {
     final code = _code;
     if (code != null) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const Text('So sáu số này với số trên máy chủ. Giống nhau thì đồng ý ở máy chủ.'),
+        Text(tr('Compare these six digits with the server\'s code. If they match, approve on the server.')),
         const SizedBox(height: 16),
         Semantics(
-            label: 'Mã ${code.split('').join(' ')}',
+            label: tr('Code {code}', {'code': code.split('').join(' ')}),
             excludeSemantics: true,
             child: Text('${code.substring(0, 3)} ${code.substring(3)}',
+                textDirection: TextDirection.ltr,
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 42, fontWeight: FontWeight.w700, letterSpacing: 4, height: 1.2))),
         const SizedBox(height: 12),
-        const Text('Đang chờ máy chủ đồng ý…', textAlign: TextAlign.center, style: small),
+        Text(tr('Waiting for server approval…'), textAlign: TextAlign.center, style: small),
         const SizedBox(height: 16),
-        Act('Hủy', onTap: _cancel),
+        Act(tr('Cancel'), onTap: _cancel),
       ]);
     }
-    final busy = _pairing != null;
-    final problem = _problem == null
+    final busy = _starting || _pairing != null;
+    final error = _problem;
+    final problem = error == null
         ? null
-        : Semantics(liveRegion: true, child: Text(_problem!, style: const TextStyle(color: Tint.removed)));
+        : Semantics(liveRegion: true, child: Text(error.code == 'rejected' ? tr('The server denied pairing.') : error.toString(), style: const TextStyle(color: Tint.removed)));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (onPhone) ...[
-        Act(_scanning ? 'Đang mở trình quét…' : 'Quét mã', icon: Ico.qr, primary: _text.text.isEmpty,
+        Act(_scanning ? tr('Opening scanner…') : tr('Scan code'), icon: Ico.qr, primary: _text.text.isEmpty,
             onTap: busy || _scanning ? null : _scan),
         const SizedBox(height: 10),
         if (problem != null) ...[problem, const SizedBox(height: 10)],
-        const Text('Trên PC Windows: mở PitoCORE, bấm "Cho điện thoại điều khiển PC này" để hiện mã.', style: small),
+        Text(tr('On the Windows PC, open PitoCORE and select "Let a phone control this PC" to show the code.'), style: small),
         const SizedBox(height: 16),
       ],
-      _Step(1, onPhone ? 'Với máy chủ Linux, chạy lệnh này để hiện mã' : 'Chạy lệnh này trên máy chủ'),
+      _Step(1, onPhone ? tr('On a Linux server, run this command to show the code') : tr('Run this command on the server')),
       const SizedBox(height: 8),
       const Well(_command),
       const SizedBox(height: 8),
-      _copy('Chép lệnh', _command),
+      _copy(tr('Copy command'), _command),
       const SizedBox(height: 12),
-      const Text('Máy chủ Linux chưa có PitoCORE? Lệnh cài sẽ làm mọi thứ rồi hiện mã ghép.', style: small),
+      Text(tr('Need PitoCORE on your Linux server? Run the install command to set it up and show a pairing code.'), style: small),
       const SizedBox(height: 8),
-      _copy('Chép lệnh cài', _install),
+      _copy(tr('Copy install command'), _install),
       const SizedBox(height: 16),
-      _Step(2, onPhone ? 'Quét mã hiện ra, hoặc dán liên kết' : 'Dán liên kết pitocore:// hiện ra'),
+      _Step(2, onPhone ? tr('Scan the code or paste the link') : tr('Paste the displayed pitocore:// link')),
       const SizedBox(height: 8),
       Row(children: [
-        Expanded(child: Field(_text, hint: 'pitocore://pair?…', onChange: (_) => setState(() {}))),
+        Expanded(child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: Field(_text, hint: 'pitocore://…', onChange: (_) => setState(() {})))),
         const SizedBox(width: 8),
-        Round(Ico.clipboard, label: 'Dán', onTap: _paste),
+        Round(Ico.clipboard, label: tr('Paste'), onTap: _paste),
       ]),
       const SizedBox(height: 16),
-      const _Step(3, 'So sáu số ở hai bên rồi đồng ý trên máy chủ'),
+      if (!groupLink(_text.text))
+        SwitchItem(icon: Ico.screen, title: tr('Let your other devices use this machine'),
+            on: _share, onChange: (value) => setState(() => _share = value)),
+      if (!groupLink(_text.text)) _Step(3, tr('Compare the six digits on both devices, then approve on the server')),
       const SizedBox(height: 8),
-      Act(busy ? 'Đang ghép…' : 'Ghép',
+      Act(busy ? tr('Pairing…') : groupLink(_text.text) ? tr('Continue') : tr('Pair'),
           primary: !onPhone || _text.text.isNotEmpty, onTap: busy || _text.text.trim().isEmpty ? null : _pair),
       if (problem != null && !onPhone) ...[const SizedBox(height: 12), problem],
     ]);

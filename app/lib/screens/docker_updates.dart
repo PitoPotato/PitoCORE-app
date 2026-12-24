@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../core/api.dart';
+import '../core/i18n.dart';
 import '../core/live.dart';
 import '../ui/common.dart';
 import '../ui/glass.dart';
@@ -53,9 +54,9 @@ class DockerUpdateMark extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: updates,
     builder: (_, _) => updates.supported && updates.find(id)?['state'] == 'available'
-        ? const Tooltip(
-            message: 'Có image mới',
-            child: Icn(Ico.up, color: Tint.edge, size: 17),
+        ? Tooltip(
+            message: tr('New image available'),
+            child: const Icn(Ico.up, color: Tint.edge, size: 17),
           )
         : const SizedBox.shrink(),
   );
@@ -71,11 +72,11 @@ class DockerUpdateControls extends StatelessWidget {
     if (!updates.supported) return const SizedBox.shrink();
     return Round(
       Ico.image,
-      label: 'Kiểm tra image mới',
+      label: tr('Check for image updates'),
       onTap: () async {
         await updates.refresh();
         if (context.mounted) {
-          await sheet<void>(context, title: 'Image mới', builder: (_) => _ImageSettings(updates));
+          await sheet<void>(context, title: tr('Image updates'), builder: (_) => _ImageSettings(updates));
         }
       },
     );
@@ -113,7 +114,7 @@ class _ImageSettingsState extends State<_ImageSettings> {
     if (ok && mounted) {
       await sheet<bool>(
         context,
-        title: 'Kiểm tra image',
+        title: tr('Check images'),
         builder: (_) => UpgradeJob(_api, '/docker/jobs/${segment(job!['id']!)}'),
       );
     }
@@ -132,21 +133,21 @@ class _ImageSettingsState extends State<_ImageSettings> {
         spacing: 10,
         children: [
           if (_updates.error != null)
-            Note('${_updates.error}', icon: Ico.warning, action: 'Thử lại', onTap: _updates.refresh)
+            Note('${_updates.error}', icon: Ico.warning, action: tr('Try again'), onTap: _updates.refresh)
           else
             Text(
               checked == null
-                  ? 'Chưa kiểm tra image.'
-                  : '$count container có image mới · ${when(fromSeconds(checked))}',
+                  ? tr('Images haven’t been checked yet.')
+                  : trn(count, '{n} container has a new image · {date}', '{n} containers have new images · {date}', {'date': when(fromSeconds(checked))}),
               style: small,
             ),
           SwitchItem(
-            title: 'Kiểm tra hằng ngày',
-            detail: 'Bạn chọn lúc cập nhật container.',
+            title: tr('Check daily'),
+            detail: tr('You choose when to update containers.'),
             on: _updates.status?['mode'] == 'daily',
             onChange: !_api.can('control') || _busy || _updates.status == null ? null : _mode,
           ),
-          if (_api.can('control')) Act('Kiểm tra ngay', icon: Ico.restart, primary: true, onTap: _busy ? null : _check),
+          if (_api.can('control')) Act(tr('Check now'), icon: Ico.restart, primary: true, onTap: _busy ? null : _check),
         ],
       );
     },
@@ -187,17 +188,17 @@ class _DockerContainerUpdateState extends State<DockerContainerUpdate> {
     final offerBackup = _updates.live.core?.has('backups') == true && _api.can('files');
     final action = await choose(
       context,
-      'Cập nhật $name?',
+      tr('Update {name}?', {'name': name}),
       [
-        if (offerBackup) ('backup', 'Sao lưu trước', Ico.backup),
-        ('update', needsBackup ? 'Cập nhật dù chưa có bản sao mới' : 'Cập nhật', Ico.up),
+        if (offerBackup) ('backup', tr('Back up first'), Ico.backup),
+        ('update', needsBackup ? tr('Update without a recent backup') : tr('Update'), Ico.up),
       ],
       note: [
-        'Compose sẽ tải image và có thể tạo lại container. Dịch vụ có thể gián đoạn trong lúc kiểm tra.',
-        if (last != null) 'Bản sao gần nhất: ${when(fromSeconds(last))}.' else 'Chưa có bản sao của container này.',
-        if (needsBackup) 'Cơ sở dữ liệu cần bản sao trong 24 giờ qua.',
+        tr('Compose will pull the image and may recreate the container. Service may be interrupted during the check.'),
+        if (last != null) tr('Last backup: {date}.', {'date': when(fromSeconds(last))}) else tr('This container has no backups yet.'),
+        if (needsBackup) tr('The database needs a backup from the last 24 hours.'),
         if (database != null)
-          'Khi đưa image cũ trở lại, các file dữ liệu đã đổi vẫn có thể khiến cơ sở dữ liệu cũ không mở được.',
+          tr('If you restore the old image, changes to the data files may prevent the old database from opening.'),
       ].join('\n\n'),
     );
     if (action == null || !mounted) return;
@@ -213,7 +214,7 @@ class _DockerContainerUpdateState extends State<DockerContainerUpdate> {
       return;
     }
     final protected = row['protected'] == true;
-    final typed = protected ? await askText(context, 'Gõ tên $name', exact: name, action: 'Xác nhận') : null;
+    final typed = protected ? await askText(context, tr('Enter the name {name}', {'name': name}), exact: name, action: tr('Confirm')) : null;
     if (!mounted || protected && typed == null) return;
     Json? job;
     final ok = await attempt(context, () async {
@@ -226,7 +227,7 @@ class _DockerContainerUpdateState extends State<DockerContainerUpdate> {
     if (ok && mounted) {
       await sheet<bool>(
         context,
-        title: 'Cập nhật $name',
+        title: tr('Update {name}', {'name': name}),
         builder: (_) => UpgradeJob(_api, '/docker/jobs/${segment(job!['id']!)}'),
       );
     }
@@ -243,23 +244,23 @@ class _DockerContainerUpdateState extends State<DockerContainerUpdate> {
         final update = _updates.find(widget.container['id']);
         if (update == null) return const SizedBox.shrink();
         final (title, detail) = switch (update['state']) {
-          'available' => ('Có image mới', null),
-          'current' => ('Image đã mới nhất', null),
-          'pinned' => ('Image ghim theo mã digest', 'Hãy đổi digest trong file Compose khi muốn cập nhật.'),
-          'local' => ('Image cục bộ', 'Cập nhật bằng cách bạn đã dùng để tạo image.'),
+          'available' => (tr('New image available'), null),
+          'current' => (tr('Image is up to date'), null),
+          'pinned' => (tr('Image pinned by digest'), tr('To update, change the digest in the Compose file.')),
+          'local' => (tr('Local image'), tr('Update the image the same way you created it.')),
           _ => (
-            'Chưa rõ có image mới hay không',
+            tr('Image update status unknown'),
             switch (update['reason']) {
-              'buildx_unavailable' => 'Máy chủ chưa có Docker Buildx.',
-              'registry_unavailable' => 'Kho image chưa trả lời.',
+              'buildx_unavailable' => tr('Docker Buildx is unavailable on the server.'),
+              'registry_unavailable' => tr('The image registry didn’t respond.'),
               _ => null,
             },
           ),
         };
         final problem = switch (update['problem']) {
-          'not_compose' => 'Dùng cách đã triển khai container này hoặc kiểm tra các file Compose trên máy chủ.',
-          'replicas' => 'Cập nhật các bản chạy của dịch vụ này qua Compose.',
-          'read_only' => 'Nguồn Docker này chỉ cho xem.',
+          'not_compose' => tr('Use the original deployment method or check the Compose files on the server.'),
+          'replicas' => tr('Update this service’s replicas through Compose.'),
+          'read_only' => tr('This Docker source is read-only.'),
           _ => null,
         };
         final available = update['state'] == 'available';
@@ -268,7 +269,7 @@ class _DockerContainerUpdateState extends State<DockerContainerUpdate> {
           icon: Ico.image,
           title: title,
           detail: detail ?? (available ? problem : null),
-          end: canUpdate ? Act('Cập nhật', primary: true, onTap: _busy ? null : () => _update(update)) : null,
+          end: canUpdate ? Act(tr('Update'), primary: true, onTap: _busy ? null : () => _update(update)) : null,
         );
       },
     );

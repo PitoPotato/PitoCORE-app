@@ -6,16 +6,18 @@ import 'package:material_ui/material_ui.dart';
 import '../core/api.dart';
 import '../core/app_state.dart';
 import '../core/app_updates.dart';
+import '../core/i18n.dart';
 import '../core/live.dart';
 import '../core/updates.dart';
 import '../ui/common.dart';
 import '../ui/glass.dart';
 import '../ui/icons.dart';
 import '../ui/nav.dart';
+import '../ui/words.dart';
 
 const updatesPart = 5;
 
-const _androidAsks = 'Android sẽ hỏi bạn xác nhận trước khi cài.';
+String get _androidAsks => tr('Android will ask you to confirm before installing.');
 
 /// Downloads, checks and installs the newest app. On Windows the app closes and opens again by itself.
 Future<void> installUpdate(BuildContext context) =>
@@ -25,14 +27,14 @@ Future<void> installUpdate(BuildContext context) =>
 Future<void> offerUpdate(BuildContext context, AppRelease release) async {
   final yes = await confirm(
     context,
-    'PitoCORE ${release.version} đã có',
+    tr('PitoCORE {version} is available', {'version': release.version}),
     [
       if (release.notes.isNotEmpty) release.notes.trim(),
       Platform.isAndroid
           ? _androidAsks
-          : 'App sẽ tự đóng và mở lại. Các máy đã ghép được giữ nguyên.',
+          : tr('The app will restart automatically. Your paired machines are kept.'),
     ].join('\n\n'),
-    'Cập nhật ngay',
+    tr('Update now'),
   );
   if (yes && context.mounted) await installUpdate(context);
 }
@@ -42,9 +44,9 @@ Widget? updateCard(BuildContext context, List<Live> all) {
   final cores = [
     for (final live in all)
       if (live.machine != null && live.core == null)
-        '${live.api.machine.name} dùng lõi cũ'
+        tr('{machine} is running an older core', {'machine': live.api.machine.name})
       else if (live.updates?['core'] case {'available': final String version})
-        '${live.api.machine.name} có lõi $version',
+        tr('{machine} has core {version} available', {'machine': live.api.machine.name, 'version': version}),
   ];
   if (app == null && cores.isEmpty) return null;
   void open() {
@@ -61,8 +63,8 @@ Widget? updateCard(BuildContext context, List<Live> all) {
         Item(
           icon: Ico.down,
           lit: true,
-          title: 'PitoCORE ${app.version} đã có',
-          detail: 'Bạn đang dùng bản $appVersion.',
+          title: tr('PitoCORE {version} is available', {'version': app.version}),
+          detail: tr('You’re running version {version}.', {'version': appVersion}),
           end: const Icn(Ico.next),
           onTap: open,
         ),
@@ -72,7 +74,7 @@ Widget? updateCard(BuildContext context, List<Live> all) {
       if (cores.isNotEmpty)
         Item(
           icon: Ico.server,
-          title: 'Cập nhật lõi',
+          title: tr('Update core'),
           detail: cores.join('\n'),
           end: const Icn(Ico.next),
           onTap: open,
@@ -90,7 +92,7 @@ class _InstallButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final progress = updates.progress;
     return Act(
-      progress == null ? 'Cập nhật ngay' : 'Đang tải ${(100 * progress).round()}%',
+      progress == null ? tr('Update now') : tr('Downloading {percent}%', {'percent': (100 * progress).round()}),
       icon: Ico.down,
       primary: true,
       onTap: progress == null ? () => installUpdate(context) : null,
@@ -111,9 +113,9 @@ class _UpdatesPaneState extends State<UpdatesPane> {
   Future<void> _updateCore(Live live, String version) async {
     if (!await confirm(
       context,
-      'Cập nhật lõi lên $version?',
-      'Kết nối với ${live.api.machine.name} sẽ gián đoạn khoảng một phút.',
-      'Cập nhật',
+      tr('Update the core to {version}?', {'version': version}),
+      tr('The connection to {machine} will drop for about a minute.', {'machine': live.api.machine.name}),
+      tr('Update'),
     )) {
       return;
     }
@@ -129,16 +131,16 @@ class _UpdatesPaneState extends State<UpdatesPane> {
   Future<void> _source(AppState state) async {
     final text = await askText(
       context,
-      'Nguồn cập nhật',
+      tr('Update source'),
       note:
-          'Địa chỉ HTTPS chứa các bản phát hành. App chỉ cài bản có chữ ký của PitoCORE, dù tải từ đâu.',
+          tr('HTTPS address for releases. The app only installs releases signed by PitoCORE, regardless of the source.'),
       hint: publicSource,
       initial: state.prefs.updateSource,
     );
     if (text == null || !mounted) return;
     final uri = sourceUri(text);
     if (uri == null) {
-      say(context, 'Hãy nhập một địa chỉ HTTPS.');
+      say(context, tr('Enter an HTTPS address.'));
       return;
     }
     _setSource(state, '$uri');
@@ -161,18 +163,18 @@ class _UpdatesPaneState extends State<UpdatesPane> {
       spacing: 14,
       children: [
         Block(
-          title: 'Ứng dụng',
+          title: tr('App'),
           children: [
             Item(
               icon: Ico.screen,
               title: 'PitoCORE $appVersion',
               detail: updates.checking
-                  ? 'Đang tìm bản mới…'
+                  ? tr('Checking for updates…')
                   : available != null
-                  ? 'Bản ${available.version} đã sẵn sàng.'
+                  ? tr('Version {version} is ready.', {'version': available.version})
                   : updates.problem != null
-                  ? 'Chưa kiểm tra được. ${updates.problem}'
-                  : 'Chưa thấy bản mới hơn.',
+                  ? tr('Couldn’t check for updates. {error}', {'error': updates.problem})
+                  : tr('No newer version found.'),
             ),
             if (available != null) ...[
               if (available.notes.isNotEmpty)
@@ -181,10 +183,10 @@ class _UpdatesPaneState extends State<UpdatesPane> {
                   child: Text(available.notes),
                 ),
               _InstallButton(updates),
-              if (Platform.isAndroid) const Text(_androidAsks, style: small),
+              if (Platform.isAndroid) Text(_androidAsks, style: small),
             ] else if (online)
               Act(
-                'Kiểm tra bản mới',
+                tr('Check for updates'),
                 icon: Ico.restart,
                 onTap: updates.checking
                     ? null
@@ -196,17 +198,17 @@ class _UpdatesPaneState extends State<UpdatesPane> {
                       },
               ),
             SwitchItem(
-              title: 'Tìm bản mới trên mạng',
+              title: tr('Check for updates online'),
               detail: online
-                  ? 'Khi mở app và vài giờ một lần. Không gửi thông tin nào về máy của bạn.'
-                  : 'Đang tắt. App chỉ hỏi các máy đã ghép.',
+                  ? tr('On startup and every few hours. No information about your machines is sent.')
+                  : tr('Off. The app only checks with paired machines.'),
               on: online,
               onChange: (on) => _setSource(state, on ? publicSource : ''),
             ),
             if (online)
               Item(
                 icon: Ico.tune,
-                title: 'Nguồn cập nhật',
+                title: tr('Update source'),
                 detail: Uri.parse(state.prefs.updateSource).host,
                 end: const Icn(Ico.next),
                 onTap: () => _source(state),
@@ -228,39 +230,41 @@ class _UpdatesPaneState extends State<UpdatesPane> {
                 Item(
                   icon: Ico.server,
                   title: live.core == null
-                      ? 'Lõi PitoCORE'
-                      : 'Lõi ${live.core!.version}',
+                      ? tr('PitoCORE core')
+                      : tr('Core {version}', {'version': live.core!.version}),
                   detail: [
-                    if (live.machine == null) 'Chưa kết nối được',
+                    if (live.machine == null) tr('Couldn’t connect'),
                     if (live.machine != null && live.core == null)
-                      'Lõi cũ, cần cập nhật thủ công',
-                    if (version != null) 'Bản có sẵn $version',
+                      tr('The core is old and needs a manual update'),
+                    if (version != null) tr('Version {version} available', {'version': version}),
                     if (info != null &&
                         version == null &&
                         !busy &&
                         info['state'] == null)
-                      'Chưa có bản mới',
+                      tr('No update available'),
                   ].join('\n'),
                 ),
                 if (info?['notes'] case final String notes
                     when notes.isNotEmpty)
                   Text(notes),
-                if (busy) const Note('Đang cập nhật. App sẽ tự nối lại.'),
+                if (busy) Note(tr('Updating. The app will reconnect automatically.')),
                 if (info?['state'] == 'done' && info?['finished'] is num)
                   Note(
-                    'Đã cập nhật ngày ${_finishedDate(info!['finished'] as num)}',
+                    tr('Updated on {date}', {'date': _finishedDate(info!['finished'] as num)}),
                     icon: Ico.check,
                   ),
                 if (info?['state'] == 'rolled_back' ||
                     info?['state'] == 'failed')
                   Note(
-                    '${info?['state'] == 'rolled_back' ? 'Đã quay về bản cũ' : 'Cập nhật thất bại'}\n${_failure(info?['error'])}',
+                    info?['state'] == 'rolled_back'
+                        ? tr('Rolled back to the previous version\n{error}', {'error': _failure(info?['error'])})
+                        : tr('Update failed\n{error}', {'error': _failure(info?['error'])}),
                     icon: Ico.warning,
                   ),
                 if (version != null && !busy)
                   if (info?['can_update'] == true && permitted)
                     Act(
-                      'Cập nhật lõi',
+                      tr('Update core'),
                       icon: Ico.down,
                       primary: true,
                       onTap: () => _updateCore(live, version),
@@ -268,8 +272,8 @@ class _UpdatesPaneState extends State<UpdatesPane> {
                   else
                     Note(
                       !permitted
-                          ? 'Thiết bị cần quyền điều khiển và terminal.'
-                          : 'Lõi này cần được cập nhật thủ công.',
+                          ? tr('This device needs control and terminal permissions.')
+                          : tr('This core needs a manual update.'),
                     ),
               ],
             );
@@ -280,27 +284,32 @@ class _UpdatesPaneState extends State<UpdatesPane> {
 }
 
 String _finishedDate(num seconds) {
-  final date = DateTime.fromMillisecondsSinceEpoch((seconds * 1000).round());
-  return '${date.day}/${date.month}/${date.year}';
+  final date = fromSeconds(seconds);
+  final short = dayMonth(date);
+  return switch (language) {
+    'zh' || 'ja' => '${date.year}/$short',
+    'de' || 'ru' => '$short${date.year}',
+    _ => '$short/${date.year}',
+  };
 }
 
 String _failure(Object? reason) {
   final value = '$reason';
   final text = switch (value) {
     _ when value.contains('running jobs') =>
-      'Hãy chờ các tác vụ đang chạy trên máy hoàn tất.',
-    _ when value.contains('dependency') => 'Máy thiếu gói phụ thuộc phù hợp.',
-    _ when value.contains('wheel has changed') => 'File cập nhật đã thay đổi.',
+      tr('Wait for the running jobs on this machine to finish.'),
+    _ when value.contains('dependency') => tr('The machine is missing a required dependency.'),
+    _ when value.contains('wheel has changed') => tr('The update file has changed.'),
     _ when value.contains('wheel could not be installed') =>
-      'Máy không cài được gói cập nhật.',
+      tr('The machine couldn’t install the update package.'),
     _ when value.contains('pass its check') =>
-      'Phiên bản mới không qua kiểm tra.',
-    _ when value.contains('interrupted') => 'Trình cập nhật bị gián đoạn.',
+      tr('The new version failed its check.'),
+    _ when value.contains('interrupted') => tr('The updater was interrupted.'),
     _ when value.contains('read or write') =>
-      'Máy không đọc hoặc ghi được file cập nhật.',
-    _ => 'Lõi không khởi động ổn định.',
+      tr('The machine couldn’t read or write the update file.'),
+    _ => tr('The core failed to start reliably.'),
   };
   return value.contains('Rollback failed')
-      ? '$text Máy không quay về được bản cũ.'
+      ? tr('{error} The machine couldn’t roll back to the previous version.', {'error': text})
       : text;
 }

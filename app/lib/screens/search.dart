@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/api.dart';
 import '../core/app_state.dart';
+import '../core/i18n.dart';
 import '../core/live.dart';
 import '../ui/common.dart';
 import '../ui/glass.dart';
@@ -18,7 +19,7 @@ typedef _Hit = (Ico icon, String title, String place, void Function() open, Hue 
 
 /// Jumps to any page, machine, service, session or agent by name.
 Future<void> showSearchBox(BuildContext context) =>
-    sheet<void>(context, title: 'Tìm nhanh', width: 560, builder: (_) => _SearchBox(context));
+    sheet<void>(context, title: tr('Quick search'), width: 560, builder: (_) => _SearchBox(context));
 
 class _SearchBox extends StatefulWidget {
   const _SearchBox(this.page);
@@ -47,18 +48,18 @@ class _SearchBoxState extends State<_SearchBox> {
       if (current != null)
         for (final s in sectionsOf(current))
           (s.icon, s.title, current.api.machine.name, () => enter(page, current.api.machine, s), s.hue),
-      for (final s in Section.app) (s.icon, s.title, 'Cả app', () => nav.open(s), s.hue),
+      for (final s in Section.app) (s.icon, s.title, tr('App-wide'), () => nav.open(s), s.hue),
       for (final (i, part) in settingsParts.indexed)
-        (part.$1, part.$2, 'Cài đặt', () => nav.go(() {
+        (part.$1, part.$2, tr('Settings'), () => nav.go(() {
               nav.section = Section.settings;
               nav.settings = i;
             }), Hue.slate),
       if (current != null)
-        (Ico.plus, 'Terminal mới', current.api.machine.name, () => newSession(page, current), Hue.violet),
-      (Ico.plus, 'Ghép máy mới', 'Cả app', () => pairMachine(page), Hue.orange),
+        (Ico.plus, tr('New terminal'), current.api.machine.name, () => newSession(page, current), Hue.violet),
+      (Ico.plus, tr('Pair a new machine'), tr('App-wide'), () => pairMachine(page), Hue.orange),
       for (final machine in state.machines) ...[
         if (machine != state.selected)
-          (Ico.server, machine.name, 'Máy', () => enter(page, machine, Section.overview), machineHue(state, machine)),
+          (Ico.server, machine.name, tr('Machine'), () => enter(page, machine, Section.overview), machineHue(state, machine)),
         ..._of(state.liveOf(machine)),
       ],
     ];
@@ -73,7 +74,7 @@ class _SearchBoxState extends State<_SearchBox> {
           (
             Ico.spark,
             '${agentName(a['agent'])}, ${shortPath(a['folder'] as String?)}',
-            'AI trên ${machine.name}',
+            tr('AI on {machine}', {'machine': machine.name}),
             () => enter(page, machine, Section.ai, (n) => n.agentPane = a['pane'] as String),
             Hue.fuchsia
           ),
@@ -81,7 +82,7 @@ class _SearchBoxState extends State<_SearchBox> {
         (
           Ico.terminal,
           '${s['name']}',
-          'Terminal trên ${machine.name}',
+          tr('Terminal on {machine}', {'machine': machine.name}),
           () => enter(page, machine, Section.terminal, (n) => n.session = s['id'] as String),
           Hue.violet
         ),
@@ -90,7 +91,9 @@ class _SearchBoxState extends State<_SearchBox> {
           (
             serviceLook(s).$1,
             '${s['name']}',
-            '${s['kind'] == 'docker' ? 'Docker' : 'Dịch vụ hệ thống'} trên ${machine.name}',
+            s['kind'] == 'docker'
+                ? tr('Docker on {machine}', {'machine': machine.name})
+                : tr('System services on {machine}', {'machine': machine.name}),
             () => s['kind'] == 'docker'
                 ? enter(page, machine, Section.docker, (n) => n.service = s['id'] as String)
                 : showUnit(page, live, s['id'] as String),
@@ -120,7 +123,7 @@ class _SearchBoxState extends State<_SearchBox> {
         },
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Field(_text,
-              hint: 'Tên máy, container, phiên, trang…',
+              hint: tr('Machine, container, session, page…'),
               icon: Ico.search,
               autofocus: true,
               onChange: (_) => setState(() => _at = 0),
@@ -128,7 +131,7 @@ class _SearchBoxState extends State<_SearchBox> {
                 if (hits.isNotEmpty) _open(hits[at]);
               }),
           const SizedBox(height: 10),
-          if (hits.isEmpty) const Note('Không tìm thấy gì.\nTìm file thì vào mục File của máy.'),
+          if (hits.isEmpty) Note(tr('No results.\nTo find files, open Files on the machine.')),
           for (final (i, hit) in hits.indexed)
             Item(
                 icon: hit.$1,

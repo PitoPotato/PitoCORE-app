@@ -17,7 +17,7 @@ class UpgradeApi extends fixtures.FakeApi {
 
   final repo = <String, dynamic>{
     'id': 'repo',
-    'name': 'Kho thử',
+    'name': 'Harbor repository',
     'kind': 'folder',
     'location': '/kho',
     'ready': true,
@@ -173,7 +173,7 @@ void main() {
       tester,
       Column(children: [BackupsScreen(live), DockerUpdateControls(updates), DockerUpdateMark(updates, _container)]),
     );
-    expect(find.text('Sao lưu'), findsNothing);
+    expect(find.text('Backups'), findsNothing);
     expect(live.api is UpgradeApi && (live.api as UpgradeApi).calls.isEmpty, isTrue);
   });
 
@@ -201,26 +201,26 @@ void main() {
         ],
       ),
     );
-    expect(find.byTooltip('Có image mới'), findsOneWidget);
-    await tester.tap(find.bySemanticsLabel('Kiểm tra image mới'));
+    expect(find.byTooltip('New image available'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Check for image updates'));
     await tester.pumpAndSettle();
-    await _tap(tester, 'Kiểm tra hằng ngày');
+    await _tap(tester, 'Check daily');
     expect(api.imageMode, 'off');
-    await _tap(tester, 'Kiểm tra ngay');
-    expect(find.text('Đã xong'), findsOneWidget);
-    await _tap(tester, 'Đóng');
-    Navigator.of(tester.element(find.text('Kiểm tra hằng ngày'))).pop();
+    await _tap(tester, 'Check now');
+    expect(find.text('Finished'), findsOneWidget);
+    await _tap(tester, 'Close');
+    Navigator.of(tester.element(find.text('Check daily'))).pop();
     await tester.pumpAndSettle();
-    await _tap(tester, 'Cập nhật');
-    expect(find.text('Sao lưu trước'), findsOneWidget);
-    expect(find.textContaining('cơ sở dữ liệu cũ không mở được'), findsOneWidget);
-    await _tap(tester, 'Cập nhật dù chưa có bản sao mới');
+    await _tap(tester, 'Update');
+    expect(find.text('Back up first'), findsOneWidget);
+    expect(find.textContaining('prevent the old database from opening'), findsOneWidget);
+    await _tap(tester, 'Update without a recent backup');
     await tester.enterText(find.byType(TextField), 'db');
     await tester.pump();
-    await _tap(tester, 'Xác nhận');
+    await _tap(tester, 'Confirm');
     final posted = api.calls.singleWhere((call) => call.$1 == 'POST' && call.$2.endsWith('/update'));
     expect(posted.$3, {'instance': 'fixture-instance', 'confirm': 'db', 'without_backup': true});
-    expect(find.textContaining('Image cũ đã chạy lại.'), findsOneWidget);
+    expect(find.textContaining('The previous image is running again'), findsOneWidget);
   });
 
   testWidgets('empty Backups guides repository, password and folder selection', (tester) async {
@@ -228,24 +228,24 @@ void main() {
     final targetLive = _live(api);
     addTearDown(targetLive.dispose);
     await _page(tester, BackupsScreen(targetLive, initialContainer: _container));
-    expect(find.text('Bắt đầu sao lưu'), findsOneWidget);
-    await _tap(tester, 'Chọn nơi lưu');
-    await tester.enterText(find.byType(TextField).at(0), 'Kho thử');
+    expect(find.text('Set up backups'), findsOneWidget);
+    await _tap(tester, 'Choose backup destination');
+    await tester.enterText(find.byType(TextField).at(0), 'Harbor repository');
     await tester.enterText(find.byType(TextField).at(1), '/kho');
     await tester.pump();
-    await _tap(tester, 'Tiếp tục');
-    expect(find.textContaining('trình quản lý mật khẩu'), findsOneWidget);
-    expect(find.textContaining('cùng một đĩa'), findsWidgets);
+    await _tap(tester, 'Continue');
+    expect(find.textContaining('password manager'), findsOneWidget);
+    expect(find.textContaining('share a disk'), findsWidgets);
     await tester.enterText(find.byType(TextField).hitTestable().last, 'abcd');
     await tester.pump();
-    await _tap(tester, 'Xác nhận mật khẩu');
-    await _tap(tester, 'Chọn dữ liệu sao lưu');
+    await _tap(tester, 'Confirm password');
+    await _tap(tester, 'Choose what to back up');
     expect(find.text('db · local'), findsOneWidget);
-    await _tap(tester, 'Chọn thư mục');
+    await _tap(tester, 'Choose folder');
     await _tap(tester, '/data');
-    await _tap(tester, 'Chọn thư mục này');
-    await tester.ensureVisible(find.text('Lưu lịch'));
-    await _tap(tester, 'Lưu lịch');
+    await _tap(tester, 'Choose this folder');
+    await tester.ensureVisible(find.text('Save schedule'));
+    await _tap(tester, 'Save schedule');
     final plan = api.plans.single;
     expect(plan['folders'], ['/data']);
     expect(plan['containers'], [_container]);
@@ -257,18 +257,18 @@ void main() {
     final api = UpgradeApi()
       ..repositoryAdded = true
       ..jobState = 'running'
-      ..plans.add({'id': 'plan', 'name': 'Sao lưu dữ liệu', 'repository': 'repo', 'containers': []});
+      ..plans.add({'id': 'plan', 'name': 'Orchard data backup', 'repository': 'repo', 'containers': []});
     final live = _live(api);
     addTearDown(live.dispose);
     await _page(tester, BackupsScreen(live));
-    await _tap(tester, 'Sao lưu ngay');
-    expect(find.text('Đang sao lưu thư mục'), findsOneWidget);
-    await _tap(tester, 'Dừng sao lưu');
-    await _tap(tester, 'Dừng sao lưu');
+    await _tap(tester, 'Back up now');
+    expect(find.text('Saving folders'), findsOneWidget);
+    await _tap(tester, 'Stop backup');
+    await _tap(tester, 'Stop backup');
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
     expect(api.calls.any((call) => call.$2 == '/backups/plans/plan/cancel'), isTrue);
-    expect(find.text('Đã dừng'), findsOneWidget);
+    expect(find.text('Job stopped'), findsOneWidget);
   });
 
   testWidgets('Backups browses files and restores into a new location', (tester) async {
@@ -276,15 +276,15 @@ void main() {
     final live = _live(api);
     addTearDown(live.dispose);
     await _page(tester, BackupsScreen(live));
-    await _tap(tester, 'Kho thử');
-    await _tap(tester, 'Bản xuất PostgreSQL');
+    await _tap(tester, 'Harbor repository');
+    await _tap(tester, 'PostgreSQL export');
     await _tap(tester, 'demo');
     expect(find.text('postgresql.sql'), findsOneWidget);
     expect(find.textContaining('psql -X'), findsOneWidget);
-    await _tap(tester, 'Khôi phục bản sao');
+    await _tap(tester, 'Restore snapshot');
     await _tap(tester, '/data');
-    await _tap(tester, 'Chọn thư mục này');
-    await _tap(tester, 'Khôi phục');
+    await _tap(tester, 'Choose this folder');
+    await _tap(tester, 'Restore');
     expect(find.text('/data/restore-eeeeeeee'), findsOneWidget);
     final posted = api.calls.singleWhere((call) => call.$1 == 'POST' && call.$2.endsWith('/restore'));
     expect(posted.$3, {'folder': '/data'});

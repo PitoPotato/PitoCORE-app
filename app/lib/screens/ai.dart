@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/i18n.dart';
 import '../core/api.dart';
 import '../core/app_state.dart';
 import '../core/live.dart';
@@ -21,11 +22,11 @@ import 'terminal.dart';
 Ico agentIcon(Object? agent) => agent == 'claude' ? Ico.spark : Ico.code;
 
 (String, bool) agentState(Object? state) => switch (state) {
-      'waiting_permission' || 'waiting_answer' => ('Chờ bạn', true),
-      'working' => ('Đang chạy', false),
-      'idle' => ('Xong', false),
-      'finished' => ('Đã đóng', false),
-      _ => ('Đang mở', false),
+      'waiting_permission' || 'waiting_answer' => (tr('Waiting for you'), true),
+      'working' => (tr('Running'), false),
+      'idle' => (tr('Finish'), false),
+      'finished' => (tr('Closed'), false),
+      _ => (tr('Session open'), false),
     };
 
 class AiScreen extends StatelessWidget {
@@ -48,15 +49,15 @@ class AiScreen extends StatelessWidget {
               SizedBox(
                   width: 270,
                   child: Panel(
-                      title: 'Phiên AI',
+                      title: tr('AI sessions'),
                       end: Round(Ico.plus,
                           size: 44,
                           on: true,
-                          label: 'Mở AI mới',
-                          onTap: () => sheet<void>(context, title: 'Mở AI', builder: (_) => _Start(live, nav: nav))),
+                          label: tr('New AI session'),
+                          onTap: () => sheet<void>(context, title: tr('Start AI'), builder: (_) => _Start(live, nav: nav))),
                       child: ListView(children: [
                         for (final agent in live.agents) _row(nav, agent, agent == current),
-                        if (live.agents.isEmpty) const Note('Chưa có Claude Code hay Codex nào đang chạy.'),
+                        if (live.agents.isEmpty) Note(tr('No Claude Code or Codex sessions are running.')),
                         const SizedBox(height: 16),
                         Usage(live, stacked: true),
                         const SizedBox(height: 16),
@@ -85,8 +86,8 @@ class AiScreen extends StatelessWidget {
     }
     if (chosen != null) return AgentView(live, chosen, key: ValueKey(chosen['pane']));
     return Screen(
-        title: 'AI',
-        detail: 'Claude Code và Codex trên ${live.api.machine.name}',
+        title: tr('AI'),
+        detail: tr('Claude Code and Codex on {machine}', {'machine': live.api.machine.name}),
         body: Gate(
             api: live.api,
             permission: 'agents',
@@ -100,10 +101,10 @@ class AiScreen extends StatelessWidget {
                           Item(
                               icon: agentIcon(a['agent']),
                               lit: true,
-                              title: '${agentName(a['agent'])} đang chờ bạn',
-                              detail: '${shortPath(a['folder'] as String?)}, trả lời trong terminal'),
+                              title: tr('{agent} is waiting for you', {'agent': agentName(a['agent'])}),
+                              detail: tr('{folder}, reply in the terminal', {'folder': shortPath(a['folder'] as String?)})),
                           const SizedBox(height: 6),
-                          Act('Mở terminal của phiên',
+                          Act(tr('Open session terminal'),
                               primary: true, onTap: () => nav.go(() => nav.agentPane = a['pane'] as String)),
                         ]),
                     Block(children: [_Start(live, nav: nav)]),
@@ -182,13 +183,13 @@ class _StartState extends State<_Start> {
   @override
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
-          const Text('Mở trong', style: strong),
+          Text(tr('Open in'), style: strong),
           const SizedBox(width: 12),
           Expanded(
               child: Tap(
                   onTap: () async {
                     final folder = await sheet<String>(context,
-                        title: 'Chọn thư mục', builder: (_) => FolderPicker(widget.live.api, start: _folder));
+                        title: tr('Choose folder'), builder: (_) => FolderPicker(widget.live.api, start: _folder));
                     if (folder != null && mounted) setState(() => _folder = widget.nav.folder = folder);
                   },
                   child: Container(
@@ -200,7 +201,7 @@ class _StartState extends State<_Start> {
                         const Icn(Ico.folder, size: 18),
                         const SizedBox(width: 8),
                         Expanded(
-                            child: Text(_folder == null ? 'Thư mục nhà' : shortPath(_folder),
+                            child: Text(_folder == null ? tr('Home folder') : shortPath(_folder),
                                 maxLines: 1, overflow: TextOverflow.ellipsis)),
                         const Icn(Ico.next, size: 18),
                       ])))),
@@ -215,9 +216,9 @@ class _StartState extends State<_Start> {
                     Expanded(
                         child: Act(
                             data[agent]?['installed'] != true
-                                ? 'Chưa có ${agent == 'claude' ? 'Claude' : 'Codex'}'
+                                ? tr('{agent} is missing', {'agent': agent == 'claude' ? 'Claude' : 'Codex'})
                                 : _starting == agent
-                                    ? 'Đang mở…'
+                                    ? tr('Opening…')
                                     : agentName(agent),
                             icon: data[agent]?['installed'] == true ? agentIcon(agent) : null,
                             primary: i == 0,
@@ -235,9 +236,9 @@ class Usage extends StatelessWidget {
   final bool stacked;
 
   static String _name(String window) => switch (window) {
-        'five_hour' => '5 giờ',
-        'seven_day' => 'Tuần',
-        'monthly' => 'Tháng',
+        'five_hour' => tr('5 hours'),
+        'seven_day' => tr('Week'),
+        'monthly' => tr('Month'),
         _ when window.endsWith('_minutes') => span((int.tryParse(window.split('_').first) ?? 0) * 60),
         _ => window.replaceAll('_', ' '),
       };
@@ -248,21 +249,23 @@ class Usage extends StatelessWidget {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
         Expanded(child: Text(agent == 'claude' ? 'Claude' : 'Codex', style: strong)),
-        Text(windows.isEmpty ? '' : 'còn lại', style: small),
+        Text(windows.isEmpty ? '' : tr('remaining'), style: small),
       ]),
-      if (windows.isEmpty) const Text('Chưa có số liệu', style: small),
+      if (windows.isEmpty) Text(tr('No usage data yet'), style: small),
       for (final MapEntry(:key, :value) in windows.entries)
         if (value case {'used_percent': final num used}) ...[
           const SizedBox(height: 7),
           Meter(_name(key), (100 - used).clamp(0, 100).toDouble()),
           if (value['resets_at'] case final num reset)
-            Text('Đầy lại ${when(fromSeconds(reset))}${_soon(reset) ? '' : ' ${clock(fromSeconds(reset))}'}',
+            Text(_soon(reset)
+                ? tr('Resets {date}', {'date': when(fromSeconds(reset))})
+                : tr('Resets {date} {time}', {'date': when(fromSeconds(reset)), 'time': clock(fromSeconds(reset))}),
                 style: small.copyWith(fontSize: 12)),
         ],
       if (read != null && windows.isNotEmpty)
         Padding(
             padding: const EdgeInsets.only(top: 4),
-            child: Text('Đọc lúc ${when(fromSeconds(read))}', style: small.copyWith(fontSize: 12))),
+            child: Text(tr('Read {date}', {'date': when(fromSeconds(read))}), style: small.copyWith(fontSize: 12))),
     ]);
   }
 
@@ -304,7 +307,7 @@ class Recent extends StatelessWidget {
         ].take(5);
         if (rows.isEmpty) return const SizedBox.shrink();
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const Padding(padding: EdgeInsets.fromLTRB(4, 0, 0, 6), child: Text('Mở lại cuộc trước', style: strong)),
+          Padding(padding: EdgeInsetsDirectional.fromSTEB(4, 0, 0, 6), child: Text(tr('Resume a conversation'), style: strong)),
           for (final s in rows)
             Item(
                 icon: agentIcon(s['agent']),
@@ -378,7 +381,7 @@ class _AgentViewState extends State<AgentView> {
         final name = baseName(path);
         final entry = await _api.upload(File(path), name, {'pane': widget.agent['pane'] as String},
             progress: (part) => mounted ? setState(() => _sending = '$name ${(part * 100).round()}%') : null);
-        if (entry['pasted'] != true && mounted) say(context, 'Đã gửi vào ${shortPath(entry['path'] as String)}');
+        if (entry['pasted'] != true && mounted) say(context, tr('Sent to {path}', {'path': shortPath(entry['path'] as String)}));
       }
     });
     if (mounted) setState(() => _sending = null);
@@ -387,7 +390,7 @@ class _AgentViewState extends State<AgentView> {
   Future<void> _stop() async {
     final live = widget.live, name = agentName(widget.agent['agent']);
     final session = live.sessions.where((s) => s['id'] == widget.agent['session']).firstOrNull;
-    if (!await confirm(context, 'Dừng $name?', 'Cuộc trò chuyện vẫn được lưu và mở lại được sau.', 'Dừng') || !mounted) return;
+    if (!await confirm(context, tr('Stop {name}?', {'name': name}), tr('You can reopen the saved conversation later.'), tr('Stop')) || !mounted) return;
     await attempt(context, () async {
       // The session was made for this agent when it has one window; otherwise only the agent's pane closes.
       final path = '/terminal/sessions/${segment(widget.agent['session'] as String)}';
@@ -417,18 +420,18 @@ class _AgentViewState extends State<AgentView> {
             builder: (context, done) => done.connectionState != ConnectionState.done
                 ? const Busy()
                 : !live.api.can('terminal')
-                    ? const Note('Thiết bị này chưa được cấp quyền terminal.', icon: Ico.lock)
+                    ? Note(tr('This device has no terminal access.'), icon: Ico.lock)
                     : SessionTerm(live, agent['session'] as String, control: _control)));
     final input = Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-      Round(Ico.clip, label: 'Gửi file hoặc ảnh', onTap: _sending == null ? _attach : null),
+      Round(Ico.clip, label: tr('Send a file or image'), onTap: _sending == null ? _attach : null),
       const SizedBox(width: 8),
       Expanded(
           child: Field(_message,
-              hint: _sending ?? 'Nhắn cho ${agent['agent'] == 'claude' ? 'Claude' : 'Codex'}',
+              hint: _sending ?? tr('Message {agent}', {'agent': agent['agent'] == 'claude' ? 'Claude' : 'Codex'}),
               lines: 4,
               onSubmit: (_) => _send())),
       const SizedBox(width: 8),
-      Round(Ico.send, label: 'Gửi', on: true, onTap: _send),
+      Round(Ico.send, label: tr('Send'), on: true, onTap: _send),
     ]);
     final body = LayoutBuilder(
         builder: (context, box) => Column(children: [
@@ -445,14 +448,18 @@ class _AgentViewState extends State<AgentView> {
       return Panel(
           title: agentName(agent['agent']),
           detail: '${live.api.machine.name}, ${shortPath(agent['folder'] as String?)}',
-          end: Row(children: [Pill(state, on: lit), const SizedBox(width: 10), Act('Dừng phiên', height: 44, onTap: _stop)]),
+          end: Row(children: [
+            Pill(state, on: lit),
+            const SizedBox(width: 10),
+            Round(Ico.power, label: tr('Stop session'), size: 44, onTap: _stop),
+          ]),
           child: Column(children: [Expanded(child: body), const SizedBox(height: 14), input]));
     }
     return Column(children: [
       Padding(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
           child: Row(children: [
-            Round(Ico.back, label: 'Quay lại', onTap: nav.back),
+            Round(Ico.back, label: tr('Back'), onTap: nav.back),
             const SizedBox(width: 12),
             Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -460,10 +467,10 @@ class _AgentViewState extends State<AgentView> {
               Text('${shortPath(agent['folder'] as String?)}, ${state.toLowerCase()}',
                   maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
             ])),
-            Round(Ico.power, label: 'Dừng phiên', onTap: _stop),
+            Round(Ico.power, label: tr('Stop session'), onTap: _stop),
             const SizedBox(width: 10),
             Round(Ico.terminal,
-                label: 'Mở terminal đầy đủ',
+                label: tr('Open full terminal'),
                 onTap: () => nav.go(() {
                       nav.section = Section.terminal;
                       nav.session = agent['session'] as String;
@@ -537,7 +544,7 @@ class _RequestCardState extends State<RequestCard> {
     final key = question['question'] as String, many = question['multiSelect'] == true;
     final picked = _picked.putIfAbsent(key, () => {});
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Padding(padding: const EdgeInsets.fromLTRB(4, 10, 4, 6), child: Text(key, style: strong)),
+      Padding(padding: const EdgeInsetsDirectional.fromSTEB(4, 10, 4, 6), child: Text(key, style: strong)),
       for (final option in (question['options'] as List? ?? const []).whereType<Json>())
         Padding(
             padding: const EdgeInsets.only(bottom: 6),
@@ -553,7 +560,7 @@ class _RequestCardState extends State<RequestCard> {
                       had ? picked.remove(label) : picked.add(label);
                     }))),
       Field(_typed.putIfAbsent(key, TextEditingController.new),
-          hint: 'Hoặc tự viết câu trả lời', lines: 3, onChange: (_) => setState(() {})),
+          hint: tr('Or write your own answer'), lines: 3, onChange: (_) => setState(() {})),
     ]);
   }
 
@@ -594,7 +601,7 @@ class _RequestCardState extends State<RequestCard> {
       Item(
           icon: _question ? Ico.spark : Ico.warning,
           lit: true,
-          title: _question ? '${agentName(request['agent'])} hỏi bạn' : 'Cho chạy ${request['tool']}?',
+          title: _question ? tr('{agent} has a question', {'agent': agentName(request['agent'])}) : tr('Allow {tool} to run?', {'tool': request['tool']}),
           detail: '${agentName(request['agent'])}, ${shortPath(request['folder'] as String?)}'),
       const SizedBox(height: 6),
       if (_question && _whole)
@@ -603,23 +610,23 @@ class _RequestCardState extends State<RequestCard> {
         ..._permission(),
       const SizedBox(height: 12),
       if (!_whole) ...[
-        const Text('Yêu cầu này quá dài hoặc thiếu chi tiết, nên cần trả lời trong terminal.', style: small),
+        Text(tr('This request is too long or lacks details. Answer in the terminal.'), style: small),
         const SizedBox(height: 10),
       ],
       Row(children: [
-        Expanded(child: Act('Từ chối', onTap: _busy ? null : () => _send('deny'))),
+        Expanded(child: Act(tr('Deny'), onTap: _busy ? null : () => _send('deny'))),
         const SizedBox(width: 10),
         Expanded(
             child: _whole
-                ? Act(_question ? 'Trả lời' : 'Cho phép', primary: true, onTap: ready ? () => _send('allow') : null)
-                : Act('Qua terminal', primary: true, onTap: _busy ? null : _terminal)),
+                ? Act(_question ? tr('Answer') : tr('Allow'), primary: true, onTap: ready ? () => _send('allow') : null)
+                : Act(tr('Go to terminal'), primary: true, onTap: _busy ? null : _terminal)),
       ]),
       if (_whole)
         Tap(
             onTap: _busy ? null : _terminal,
-            child: const Padding(
+            child: Padding(
                 padding: EdgeInsets.fromLTRB(0, 13, 0, 6),
-                child: Text('Để trả lời trong terminal', textAlign: TextAlign.center, style: TextStyle(color: Color(0xfffbb0f2))))),
+                child: Text(tr('Answer in the terminal'), textAlign: TextAlign.center, style: TextStyle(color: Color(0xfffbb0f2))))),
     ]);
   }
 

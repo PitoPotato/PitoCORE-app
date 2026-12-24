@@ -168,7 +168,7 @@ function Protect-Settings([string]$Interpreter, [string[]]$Prefix) {
 import sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
-from pitocore.state import windows_private_folder
+from pitocore.windows_folder import windows_private_folder
 with windows_private_folder(Path(sys.argv[2]), ('config.toml',)):
     pass
 '@

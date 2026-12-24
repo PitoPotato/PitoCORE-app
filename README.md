@@ -16,16 +16,11 @@ Terminal, files, Docker, backups, monitoring and AI agents, from Android or Wind
 PitoCORE is a small service for each machine you own and one app to control them all. There is no PitoCORE server in
 between, no PitoCORE account and nothing is collected: the app talks straight to your machines inside your tailnet.
 
-> [!NOTE]
-> **The current release, 0.4.3, has its interface in Vietnamese.** The next release starts in English and speaks 12 languages:
-> English, 简体中文, हिन्दी, Español, العربية, Français, Português, Русский, Bahasa Indonesia, Deutsch, 日本語 and Tiếng Việt.
-> The pictures show that version. Until then, the button names below have the Vietnamese text beside them.
-
 ## Screenshots
 
-| Home | Terminal | Docker | AI agents |
-|---|---|---|---|
-| <img src="docs/images/phone-home.webp" width="200" alt="Home page with all machines"> | <img src="docs/images/phone-terminal.webp" width="200" alt="Terminal on the phone"> | <img src="docs/images/phone-docker.webp" width="200" alt="Docker containers"> | <img src="docs/images/phone-ai.webp" width="200" alt="AI agents and their requests"> |
+| Home | Alerts | Terminal | Docker | AI agents |
+|---|---|---|---|---|
+| <img src="docs/images/phone-home.webp" width="160" alt="Home page with all machines"> | <img src="docs/images/phone-alerts.webp" width="160" alt="Alerts of all machines and a daily report"> | <img src="docs/images/phone-terminal.webp" width="160" alt="Terminal on the phone"> | <img src="docs/images/phone-docker.webp" width="160" alt="Docker containers"> | <img src="docs/images/phone-ai.webp" width="160" alt="AI agents and their requests"> |
 
 <p align="center"><img src="docs/images/wide-files.webp" width="425" alt="Editing a file in the Windows app"> <img src="docs/images/wide-docker.webp" width="425" alt="Docker in the Windows app"></p>
 
@@ -40,14 +35,20 @@ The screenshots show made-up machines and data.
 - **Files.** Browse, search, edit with colours for code, upload, download, and a trash to undo a delete.
 - **Docker.** Containers, Compose projects, images and logs. An image update goes back by itself when the new version
   does not become healthy.
-- **Monitoring.** CPU, memory, temperature and disks with up to a year of history, services, open ports, and alerts
-  on your phone, also with the app closed if you allow it.
+- **Monitoring.** CPU, memory, temperature and disks with up to a year of history, services, open ports and processes.
+- **Notifications.** Choose for each machine what your phone or PC tells you: high CPU, memory, disk or temperature, power
+  and battery, containers that stop, fail or change, new versions, backups, a machine that disconnects or starts, and a
+  daily report. The limits are yours, alerts can be muted for a while, and Android gets them with the app closed if you
+  allow it.
 - **Backups.** Plans with [restic](https://restic.net), encrypted, kept on a disk or sent to another PC of yours. That PC
   holds backup data for 30 days after a server asks to delete it.
 - **Ports.** Open a web page that only listens on the server through a private tunnel in the app.
-- **Many machines.** One app for all your servers and PCs. Wake a sleeping PC through another machine at home.
+- **Many machines.** Approve a new phone or PC once and it can use all your machines. Remove it once and it is off all of
+  them. Wake a sleeping PC through another machine at home.
 - **Updates.** The app finds new versions of itself and of the core, checks their signature and installs them with one
   press. A core that does not start goes back to the old version.
+- **12 languages.** English, 简体中文, हिन्दी, Español, العربية, Français, Português, Русский, Bahasa Indonesia, Deutsch,
+  日本語 and Tiếng Việt. Change it in **Settings**, **Display**.
 
 ## How it fits together
 
@@ -83,10 +84,9 @@ You need a [Tailscale](https://tailscale.com) account. The free plan is enough.
 
 2. **Get the app** from [Releases](https://github.com/PitoPotato/PitoCORE-app/releases/latest): `PitoCORE-Setup.exe` for
    Windows, `PitoCORE.apk` for Android. Switch Tailscale on.
-3. **Pair.** Choose **Ghép máy mới** (Pair a new machine) in the app, scan the QR code from step 1 and compare the six digits.
+3. **Pair.** Choose **Pair a new machine** in the app, scan the QR code from step 1 and compare the six digits.
 
-To control a Windows PC, tick **Control this PC too** in Setup, or press **Cho điện thoại điều khiển PC này**
-(Let a phone control this PC) in the Windows app.
+To control a Windows PC, tick **Control this PC too** in Setup, or press **Let a phone control this PC** in the Windows app.
 
 The [install guide](docs/install.md) has every step, updating, removing and troubleshooting. If something does not work,
 `pitocore doctor` on the machine checks everything and prints the fix.
@@ -107,13 +107,19 @@ report a security problem privately with
 
 ## Good to know
 
+- Notifications come straight from your machines, without a Google push service. For that Android keeps a quiet notification
+  while the app is connected, and some phones, such as Xiaomi, need autostart allowed. The app helps you check.
+- A machine that is switched off cannot send anything. The app tells you when it loses the connection.
 - The installers have no paid code-signing certificate and the app is not on Google Play, so Windows and Android warn
   when you install it. Every release has `SHA256SUMS` to check a download.
 - There is no iPhone, macOS or Linux desktop app.
+- The translations were made with AI. If a text sounds wrong in your language, an issue or a pull request for
+  `app/assets/i18n` is very welcome.
 
 ## Take part
 
-Questions, bugs and ideas go to [Issues](https://github.com/PitoPotato/PitoCORE-app/issues).
+Questions, bugs and ideas go to [Issues](https://github.com/PitoPotato/PitoCORE-app/issues). For code and translations read
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 `app/` is the Flutter app and `core/pitocore` the Python core. See [docs/core-api.md](docs/core-api.md) for the API,
 [app/README.md](app/README.md) for building the app and [docs/core-setup.md](docs/core-setup.md) for the details of the

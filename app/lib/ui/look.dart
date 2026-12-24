@@ -2,21 +2,33 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
+import '../core/i18n.dart';
+
 /// The colours of areas and machines. Green, yellow and red are kept for states.
 enum Hue {
-  orange('Cam', Color(0xffffa552), Color(0xffff6a00)),
-  rose('Hồng', Color(0xffffa3ba), Color(0xffff5f8a)),
-  fuchsia('Cánh sen', Color(0xfffbb0f2), Color(0xffe069dc)),
-  violet('Tím', Color(0xffccb3ff), Color(0xff9b78ff)),
-  indigo('Chàm', Color(0xffb3bbff), Color(0xff8089ff)),
-  blue('Lam', Color(0xff86c8ff), Color(0xff4a9bff)),
-  cyan('Xanh biển', Color(0xff86ebfa), Color(0xff22bcd8)),
-  teal('Ngọc', Color(0xff84ecd6), Color(0xff1fb59c)),
-  slate('Bạc', Color(0xffd3d9e6), Color(0xff98a3bd));
+  orange(Color(0xffffa552), Color(0xffff6a00)),
+  rose(Color(0xffffa3ba), Color(0xffff5f8a)),
+  fuchsia(Color(0xfffbb0f2), Color(0xffe069dc)),
+  violet(Color(0xffccb3ff), Color(0xff9b78ff)),
+  indigo(Color(0xffb3bbff), Color(0xff8089ff)),
+  blue(Color(0xff86c8ff), Color(0xff4a9bff)),
+  cyan(Color(0xff86ebfa), Color(0xff22bcd8)),
+  teal(Color(0xff84ecd6), Color(0xff1fb59c)),
+  slate(Color(0xffd3d9e6), Color(0xff98a3bd));
 
-  const Hue(this.title, this.light, this.deep);
+  const Hue(this.light, this.deep);
 
-  final String title;
+  String get title => switch (this) {
+      orange => tr('Orange'),
+      rose => tr('Pink'),
+      fuchsia => tr('Fuchsia'),
+      violet => tr('Violet'),
+      indigo => tr('Indigo'),
+      blue => tr('Blue'),
+      cyan => tr('Cyan'),
+      teal => tr('Teal'),
+      slate => tr('Silver'),
+    };
   final Color light, deep;
 
   /// Text on the lit surface.

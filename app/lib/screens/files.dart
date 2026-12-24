@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/i18n.dart';
 import '../core/api.dart';
 import '../core/app_state.dart';
 import '../core/live.dart';
@@ -47,7 +48,7 @@ Ico fileIcon(Json entry) {
 /// Opens a hidden item only after a clear yes.
 Future<bool> reveal(BuildContext context, Json entry) async =>
     entry['sensitive'] != true ||
-    await confirm(context, 'Mở ${entry['name']}?', 'Mục này có thể chứa mật khẩu hoặc khóa. Nội dung sẽ hiện trên màn hình.', 'Vẫn mở');
+    await confirm(context, tr('Open {name}?', {'name': entry['name']}), tr('This item may contain passwords or keys. Its contents will appear on screen.'), tr('Open anyway'));
 
 class FilesScreen extends StatefulWidget {
   const FilesScreen(this.live, {super.key});
@@ -124,7 +125,7 @@ class _FilesScreenState extends State<FilesScreen> {
         nav.folder = parent;
       });
     } else if (_places.length > 1) {
-      final place = await choose(context, 'Nơi khác', [for (final p in _places) (p, shortPath(p), Ico.folder)]);
+      final place = await choose(context, tr('Other locations'), [for (final p in _places) (p, shortPath(p), Ico.folder)]);
       if (place != null) await nav.go(() => nav.folder = place);
     }
   }
@@ -147,17 +148,17 @@ class _FilesScreenState extends State<FilesScreen> {
 
   Future<void> _add(String folder) async {
     final picked = await choose(context, baseName(folder), [
-      ('upload', 'Tải file lên', Ico.up),
-      ('folder', 'Thư mục mới', Ico.folder),
-      ('terminal', 'Mở terminal ở đây', Ico.terminal),
-      if (sectionsOf(widget.live).contains(Section.ai)) ('ai', 'Mở AI ở đây', Ico.spark),
+      ('upload', tr('Upload file'), Ico.up),
+      ('folder', tr('New folder'), Ico.folder),
+      ('terminal', tr('Open terminal here'), Ico.terminal),
+      if (sectionsOf(widget.live).contains(Section.ai)) ('ai', tr('Start AI here'), Ico.spark),
     ]);
     if (picked == null || !mounted) return;
     switch (picked) {
       case 'upload':
         await _upload(folder);
       case 'folder':
-        final name = await askText(context, 'Thư mục mới', action: 'Tạo');
+        final name = await askText(context, tr('New folder'), action: tr('Make folder'));
         if (name == null || !mounted) return;
         await attempt(context, () => _api.call('POST', '/files/folder', body: {
           'path': folder, 'name': name, if (widget.live.windows && _revealed.any((r) => _within(folder, r))) 'reveal': true,
@@ -178,12 +179,12 @@ class _FilesScreenState extends State<FilesScreen> {
     if (entry['blocked'] != null && !(widget.live.windows && entry['blocked'] == 'sensitive')) return;
     final path = entry['path'] as String, name = entry['name'] as String, folder = entry['folder'] == true;
     final picked = await choose(context, name, [
-      if (!folder) ('download', 'Tải về máy này', Ico.down),
-      if (!widget.live.windows || _api.can('control')) ('rename', 'Đổi tên', Ico.edit),
-      if (!widget.live.windows || _api.can('control')) ('move', 'Chuyển tới thư mục khác', Ico.folder),
-      ('copy', 'Chép đường dẫn', Ico.clipboard),
-      if (folder) ('terminal', 'Mở terminal ở đây', Ico.terminal),
-      if (!widget.live.windows) ('trash', 'Bỏ vào thùng rác', Ico.trash),
+      if (!folder) ('download', tr('Download to this device'), Ico.down),
+      if (!widget.live.windows || _api.can('control')) ('rename', tr('Rename'), Ico.edit),
+      if (!widget.live.windows || _api.can('control')) ('move', tr('Move to another folder'), Ico.folder),
+      ('copy', tr('Copy path'), Ico.clipboard),
+      if (folder) ('terminal', tr('Open terminal here'), Ico.terminal),
+      if (!widget.live.windows) ('trash', tr('Move to trash'), Ico.trash),
     ]);
     if (picked == null || !mounted) return;
     final secret = entry['sensitive'] == true;
@@ -198,16 +199,16 @@ class _FilesScreenState extends State<FilesScreen> {
       case 'terminal':
         return newSession(context, widget.live, folder: path);
       case 'rename':
-        final next = await askText(context, 'Đổi tên', initial: name);
+        final next = await askText(context, tr('Rename'), initial: name);
         if (next == null || next == name || !mounted) return;
         await attempt(context, () => _api.call('PATCH', '/files/item', body: {'path': path, 'name': next, 'reveal': secret}));
       case 'move':
         final target = await sheet<String>(context,
-            title: 'Chuyển $name tới', builder: (context) => FolderPicker(_api, start: _listing!['path'] as String));
+            title: tr('Move {name} to', {'name': name}), builder: (context) => FolderPicker(_api, start: _listing!['path'] as String));
         if (target == null || !mounted) return;
         await attempt(context, () => _api.call('PATCH', '/files/item', body: {'path': path, 'folder': target, 'reveal': secret}));
       case 'trash':
-        if (!await confirm(context, 'Bỏ $name vào thùng rác?', 'Bạn có thể lấy lại từ thùng rác trên máy chủ.', 'Bỏ vào') ||
+        if (!await confirm(context, tr('Move {name} to trash?', {'name': name}), tr('You can recover it from the trash on the server.'), tr('Move')) ||
             !mounted) {
           return;
         }
@@ -229,7 +230,7 @@ class _FilesScreenState extends State<FilesScreen> {
               ? (a['folder'] == true ? -1 : 1)
               : '${a['name']}'.toLowerCase().compareTo('${b['name']}'.toLowerCase()));
         }
-        if (entries.isEmpty) return Note(_query.isEmpty ? 'Thư mục trống.' : 'Không tìm thấy file nào.');
+        if (entries.isEmpty) return Note(_query.isEmpty ? tr('This folder is empty.') : tr('No files found.'));
         return RefreshIndicator(
             onRefresh: reload,
             color: Look.hueOf(context).ink,
@@ -238,8 +239,8 @@ class _FilesScreenState extends State<FilesScreen> {
                 padding: EdgeInsets.zero,
                 itemCount: entries.length + (data['more'] == true ? 1 : 0),
                 itemBuilder: (context, i) => i == entries.length
-                    ? const Padding(
-                        padding: EdgeInsets.all(14), child: Text('Còn nữa. Hãy tìm theo tên để thu hẹp.', style: small))
+                    ? Padding(
+                        padding: EdgeInsets.all(14), child: Text(tr('More results are available. Search by name to narrow them down.'), style: small))
                     : _Entry(entries[i],
                         chosen: entries[i]['path'] == chosen,
                         place: _query.isEmpty ? null : shortPath(remoteParent(entries[i]['path'] as String)),
@@ -274,20 +275,20 @@ class _FilesScreenState extends State<FilesScreen> {
       builder: (context) {
         final nav = NavScope.of(context), file = nav.file;
         final folder = _listing?['path'] as String? ?? nav.folder;
-        final title = folder == null ? 'File' : baseName(folder);
+        final title = folder == null ? tr('Files') : baseName(folder);
         final canUp = _listing?['parent'] != null || _places.length > 1;
         final search = Field(_search,
-            hint: 'Tìm file trong $title',
+            hint: tr('Search files in {folder}', {'folder': title}),
             icon: Ico.search,
             onChange: (text) {
               if (text.trim().isEmpty && _query.isNotEmpty) setState(() => _query = '');
             },
             onSubmit: (text) => setState(() => _query = text.trim().length < 2 ? '' : text.trim()));
-        final up = Round(Ico.up, size: wide(context) ? 44 : 48, label: 'Lên thư mục trên', onTap: canUp ? _up : null);
+        final up = Round(Ico.up, size: wide(context) ? 44 : 48, label: tr('Parent folder'), onTap: canUp ? _up : null);
         final add = Round(Ico.plus,
             size: wide(context) ? 44 : 48,
             on: true,
-            label: 'Thêm vào đây',
+            label: tr('Add here'),
             onTap: folder == null || _progress != null || widget.live.windows && !_api.can('control') ? null : () => _add(folder));
         final crumbs = folder != null && widget.live.windows ? _crumbs(folder, nav) : null;
         if (wide(context)) {
@@ -302,7 +303,7 @@ class _FilesScreenState extends State<FilesScreen> {
             const SizedBox(width: 16),
             Expanded(
                 child: file == null
-                    ? const Glass(child: Note('Chọn một file để xem hoặc sửa.', icon: Ico.file))
+                    ? Glass(child: Note(tr('Choose a file to view or edit.'), icon: Ico.file))
                     : Glass(
                         padding: const EdgeInsets.all(18),
                         child: FileView(widget.live, file, key: ValueKey(file['path']), onSaved: _reload))),
@@ -310,7 +311,7 @@ class _FilesScreenState extends State<FilesScreen> {
         }
         if (file != null) return FileView(widget.live, file, key: ValueKey(file['path']), onSaved: () {});
         return Screen(
-            title: 'File',
+            title: tr('Files'),
             detail: _progress ?? '${_api.machine.name}, ${folder == null ? '…' : shortPath(folder)}',
             actions: [up, add],
             body: Padding(
@@ -338,9 +339,9 @@ class _Entry extends StatelessWidget {
   Widget build(BuildContext context) {
     final folder = entry['folder'] == true, modified = entry['modified'] as num?;
     final end = entry['blocked'] != null
-        ? 'Không mở được'
+        ? tr('Could not open')
         : entry['sensitive'] == true
-            ? 'Đã che'
+            ? tr('Hidden')
             : folder
                 ? (modified == null ? '' : when(fromSeconds(modified), daily: true))
                 : size(entry['size'] as num? ?? 0);
@@ -350,7 +351,7 @@ class _Entry extends StatelessWidget {
         radius: 16,
         child: Container(
             constraints: const BoxConstraints(minHeight: 50),
-            padding: const EdgeInsets.only(left: 12),
+            padding: const EdgeInsetsDirectional.only(start: 12),
             decoration:
                 BoxDecoration(color: chosen ? const Color(0x33ffffff) : null, borderRadius: BorderRadius.circular(16)),
             child: Row(children: [
@@ -366,7 +367,7 @@ class _Entry extends StatelessWidget {
               Text(end, style: small),
               Tap(
                   onTap: onMenu,
-                  label: 'Tùy chọn ${entry['name']}',
+                  label: tr('Options for {name}', {'name': entry['name']}),
                   child: const SizedBox(width: 40, height: 44, child: Center(child: Icn(Ico.more, size: 18, color: Tint.muted)))),
             ])));
   }
@@ -383,7 +384,7 @@ Future<void> download(BuildContext context, Api api, Json entry, void Function(S
     await state.device.publish(target.path, safe);
   });
   progress(null);
-  if (ok && context.mounted) say(context, 'Đã tải $name vào Downloads.');
+  if (ok && context.mounted) say(context, tr('Downloaded {name} to Downloads.', {'name': name}));
 }
 
 class FolderPicker extends StatefulWidget {
@@ -421,11 +422,11 @@ class _FolderPickerState extends State<FolderPicker> {
                 if (e['folder'] == true && e['blocked'] == null && e['sensitive'] != true) e
             ]..sort((a, b) => '${a['name']}'.toLowerCase().compareTo('${b['name']}'.toLowerCase()));
             return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Text(shortPath(path), maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
+              Text(shortPath(path), textDirection: TextDirection.ltr, maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
               const SizedBox(height: 6),
               Expanded(
                   child: ListView(children: [
-                if (parent != null) Item(icon: Ico.up, title: 'Lên thư mục trên', onTap: () => setState(() => _path = parent)),
+                if (parent != null) Item(icon: Ico.up, title: tr('Parent folder'), onTap: () => setState(() => _path = parent)),
                 if (parent == null && _drivePath(path))
                   for (final place in _places ?? const <String>[])
                     if (place.toLowerCase() != path.toLowerCase())
@@ -434,7 +435,7 @@ class _FolderPickerState extends State<FolderPicker> {
                   Item(icon: Ico.folder, title: '${f['name']}', onTap: () => setState(() => _path = f['path'] as String)),
               ])),
               const SizedBox(height: 10),
-              Act('Chọn ${baseName(path)}', primary: true, onTap: () => Navigator.pop(context, path)),
+              Act(tr('Choose {folder}', {'folder': baseName(path)}), primary: true, onTap: () => Navigator.pop(context, path)),
             ]);
           }));
 }
@@ -487,7 +488,7 @@ class _FileViewState extends State<FileView> {
   }
 
   Future<bool> _leave() async =>
-      !mounted || await confirm(context, 'Bỏ phần chưa lưu?', '$_name có thay đổi chưa lưu.', 'Bỏ');
+      !mounted || await confirm(context, tr('Discard unsaved changes?'), tr('{name} has unsaved changes.', {'name': _name}), tr('Discard'));
 
   Future<void> _load() async {
     setState(() => _error = null);
@@ -551,7 +552,7 @@ class _FileViewState extends State<FileView> {
         _nav.section = Section.ai;
         _nav.agentPane = null;
         _nav.folder = remoteParent(_path);
-        say(context, 'Đã chép đường dẫn file để dán cho AI.');
+        say(context, tr('File path copied. You can paste it into the AI session.'));
       });
 
   Future<void> _openCode() async {
@@ -574,7 +575,7 @@ class _FileViewState extends State<FileView> {
   Widget _content() {
     final error = _error;
     if (error != null) {
-      return Note('$error', icon: Ico.warning, action: 'Tải về máy này',
+      return Note('$error', icon: Ico.warning, action: tr('Download to this device'),
           onTap: () => download(context, _api, widget.entry, (text) => mounted ? setState(() => _progress = text) : null));
     }
     if (_picture != null) {
@@ -584,15 +585,17 @@ class _FileViewState extends State<FileView> {
               maxScale: 8,
               child: Center(
                   child: Image.file(_picture!,
-                      errorBuilder: (_, _, _) => const Note('Không đọc được ảnh này.', icon: Ico.image)))));
+                      errorBuilder: (_, _, _) => Note(tr('Could not read this image.'), icon: Ico.image)))));
     }
     if (_data == null) return const Busy();
     return switch (_tab) {
       1 => Container(
           decoration: BoxDecoration(color: Tint.well, borderRadius: BorderRadius.circular(24)),
-          child: ListView(padding: const EdgeInsets.all(18), children: [Changes(_saved, _text.text)])),
+          child: ListView(padding: const EdgeInsets.all(18), children: [Directionality(textDirection: TextDirection.ltr, child: Changes(_saved, _text.text))])),
       2 => Glass(radius: 24, child: ListView(padding: const EdgeInsets.all(20), children: markdown(_text.text))),
-      _ => CodeEditor(_text, undo: _undo, readOnly: !_canSave),
+      _ => Directionality(
+          textDirection: TextDirection.ltr,
+          child: CodeEditor(_text, undo: _undo, readOnly: !_canSave)),
     };
   }
 
@@ -602,24 +605,24 @@ class _FileViewState extends State<FileView> {
     final folder = shortPath(remoteParent(_path));
     final state = _progress ??
         (_saving
-            ? 'đang lưu'
+            ? tr('Saving')
             : _dirty
-                ? 'chưa lưu'
+                ? tr('Unsaved')
                 : _data?['cut'] == true
-                    ? 'chỉ xem phần đầu, file quá lớn để sửa'
-                    : 'đã lưu');
-    final save = Act('Lưu', primary: true, height: big ? 44 : 48, onTap: _dirty && _canSave && !_saving ? _save : null);
-    final tabs = Segments(['Sửa', 'Thay đổi', if (_markdown) 'Xem trước'],
+                    ? tr('Preview only, file too large to edit')
+                    : tr('Saved'));
+    final save = Act(tr('Save'), primary: true, height: big ? 44 : 48, onTap: _dirty && _canSave && !_saving ? _save : null);
+    final tabs = Segments([tr('Edit'), tr('Changes'), if (_markdown) tr('Preview')],
         index: _tab, onChange: (i) => setState(() => _tab = i));
-    final keys = Row(children: [
+    final keys = Row(textDirection: TextDirection.ltr, children: [
       for (final (i, key) in [
         KeyCap(text: 'Tab', onTap: () => _insert('  ')),
         KeyCap(text: ':', onTap: () => _insert(':')),
         KeyCap(text: '-', onTap: () => _insert('-')),
         KeyCap(text: '"', onTap: () => _insert('"')),
-        KeyCap(icon: Ico.left, label: 'Trái', onTap: () => _move(-1)),
-        KeyCap(icon: Ico.right, label: 'Phải', onTap: () => _move(1)),
-        KeyCap(icon: Ico.restart, label: 'Hoàn tác', onTap: _undo.undo),
+        KeyCap(icon: Ico.left, label: tr('Left'), onTap: () => _move(-1)),
+        KeyCap(icon: Ico.right, label: tr('Right'), onTap: () => _move(1)),
+        KeyCap(icon: Ico.restart, label: tr('Undo'), onTap: _undo.undo),
       ].indexed) ...[if (i > 0) const SizedBox(width: 7), Expanded(child: key)],
     ]);
     final content = CallbackShortcuts(
@@ -635,7 +638,7 @@ class _FileViewState extends State<FileView> {
           if (_data != null) SizedBox(width: _markdown ? 330 : 220, child: tabs),
           const SizedBox(width: 10),
           if (Platform.isWindows && !widget.live.windows) ...[
-            Round(Ico.code, size: 44, label: 'Mở bằng VS Code', onTap: _openCode),
+            Round(Ico.code, size: 44, label: tr('Open in VS Code'), onTap: _openCode),
             const SizedBox(width: 10),
           ],
           if (!_isPicture) save,
@@ -648,7 +651,7 @@ class _FileViewState extends State<FileView> {
       Padding(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
           child: Row(children: [
-            Round(Ico.back, label: 'Quay lại', onTap: _nav.back),
+            Round(Ico.back, label: tr('Back'), onTap: _nav.back),
             const SizedBox(width: 12),
             Expanded(child: words),
             const SizedBox(width: 10),
@@ -658,7 +661,7 @@ class _FileViewState extends State<FileView> {
       Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 14), child: content)),
       if (_canSave && _tab == 0) Padding(padding: const EdgeInsets.fromLTRB(20, 10, 20, 0), child: keys),
       if (!typing && sectionsOf(widget.live).contains(Section.ai))
-        Padding(padding: const EdgeInsets.fromLTRB(20, 10, 20, 0), child: Act('Hỏi AI về file này', icon: Ico.spark, onTap: _askAi)),
+        Padding(padding: const EdgeInsets.fromLTRB(20, 10, 20, 0), child: Act(tr('Ask AI about this file'), icon: Ico.spark, onTap: _askAi)),
       SizedBox(height: typing ? 8 : 100),
     ]);
   }

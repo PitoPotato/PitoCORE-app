@@ -1,5 +1,22 @@
 # Changes
 
+## 0.6.0
+
+- The app speaks 12 languages. New installations start in English; change it in Settings, Display. An app that was used in
+  Vietnamese stays in Vietnamese.
+- Setup starts in English when Windows is neither in English nor in Vietnamese.
+- Choose notifications for each machine on Android and Windows, catch up after a disconnect, hear when things are back to
+  normal and send a test. Android asks once about notifications while the app is closed and helps check permission,
+  battery limits and autostart.
+- The core adds recovery thresholds, temporary muting of resource alerts, power and battery alerts, Docker changes,
+  containers that must always run, machine starts and a daily 24-hour report. Needs this version of the core.
+- See the state of the monitoring, process IDs, container restart counts and logs of the last hour.
+
+## 0.5.0
+
+- One approval lets a new device use every machine, and one removal takes it off all of them. New machines appear on
+  your other devices. Needs this version of the core.
+
 ## 0.4.3
 
 - Windows: updating or removing the core no longer fails with "The recorded scheduled task changed". Cores up to 0.4.2

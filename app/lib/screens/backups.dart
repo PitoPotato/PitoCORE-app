@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/i18n.dart';
 import '../core/api.dart';
 import '../core/app_state.dart';
 import '../core/live.dart';
@@ -18,15 +19,14 @@ List<String> _strings(Json data, String key) => (data[key] as List? ?? const [])
 String _planPath(Json plan) => '/backups/plans/${segment(plan['id']!)}';
 String _repoPath(Json repo) => '/backups/repositories/${segment(repo['id']!)}';
 String _dated(num? seconds) =>
-    seconds == null ? 'Chưa có' : '${dayMonth(fromSeconds(seconds))}, ${clock(fromSeconds(seconds))}';
+    seconds == null ? tr('None yet') : '${dayMonth(fromSeconds(seconds))}, ${clock(fromSeconds(seconds))}';
 
-const _diskWarning = 'Kho và dữ liệu có thể nằm trên cùng một đĩa. Nếu đĩa hỏng, bạn có thể mất cả hai.';
-const _databaseWarning = 'File chép khi cơ sở dữ liệu đang chạy có thể không dùng được.';
-const _unknownDatabase = 'Chưa xác định được loại cơ sở dữ liệu hoặc không tìm được công cụ xuất.';
+String get _diskWarning => tr('The repository and your data may share a disk. If it fails, you could lose both.');
+String get _databaseWarning => tr('Files copied while a database is running may be unusable.');
+String get _unknownDatabase => tr('The database type is unknown or no export tool was found.');
 const _waiting = 'Waiting for the backup PC to come online';
-const _passwordWarning =
-    'Không có mật khẩu thì không ai mở được bản sao, kể cả chúng tôi. '
-    'Nếu máy chủ hỏng, bản mật khẩu trên đó cũng mất. Hãy cất mật khẩu trong trình quản lý mật khẩu hoặc ghi ra giấy.';
+String get _passwordWarning =>
+    tr('Keep the password in a password manager or write it down. No one can open the backup without it, including us. If the server fails, its copy of the password is lost.');
 
 class BackupsScreen extends StatelessWidget {
   const BackupsScreen(this.live, {super.key, this.initialContainer});
@@ -40,7 +40,7 @@ class BackupsScreen extends StatelessWidget {
     final receives = live.core?.has('backup_store') == true;
     if (live.core?.has('backups') != true) {
       return receives
-          ? Screen(title: 'Sao lưu', narrow: true, children: [BackupStorePanel(api)])
+          ? Screen(title: tr('Backups'), narrow: true, children: [BackupStorePanel(api)])
           : const SizedBox.shrink();
     }
     return Gate(
@@ -66,7 +66,7 @@ class BackupsScreen extends StatelessWidget {
     Future<void> addRepo() async {
       final result = await sheet<Json>(
         context,
-        title: 'Chọn nơi lưu',
+        title: tr('Choose backup destination'),
         builder: (_) => _RepositoryForm(api, places, canChooseMachine: live.core?.has('backup_store_client') == true),
       );
       if (result != null && context.mounted) {
@@ -78,7 +78,7 @@ class BackupsScreen extends StatelessWidget {
     Future<void> edit(Json repo, [Json? plan]) async {
       final saved = await sheet<bool>(
         context,
-        title: plan == null ? 'Chọn dữ liệu sao lưu' : 'Sửa lịch sao lưu',
+        title: plan == null ? tr('Choose what to back up') : tr('Edit backup schedule'),
         builder: (_) => _PlanForm(
           live,
           ready,
@@ -93,32 +93,32 @@ class BackupsScreen extends StatelessWidget {
     }
 
     return Screen(
-      title: 'Sao lưu',
+      title: tr('Backups'),
       narrow: true,
-      actions: [Round(Ico.restart, label: 'Tải lại sao lưu', onTap: reload)],
+      actions: [Round(Ico.restart, label: tr('Refresh backups'), onTap: reload)],
       onRefresh: reload,
       children: [
         if (live.core?.has('backup_store') == true) BackupStorePanel(api),
         if (!available)
-          const Block(
+          Block(
             children: [
-              Note('Máy chủ cần restic 0.17 trở lên. Trên Ubuntu, kiểm tra phiên bản sau khi cài:', icon: Ico.warning),
+              Note(tr('The server needs restic 0.17 or later. On Ubuntu, check the version after installing:'), icon: Ico.warning),
               Well('sudo apt install restic\nrestic version'),
             ],
           ),
         if (available && plans.isEmpty)
           Block(
             children: [
-              const Item(icon: Ico.backup, title: 'Bắt đầu sao lưu'),
+              Item(icon: Ico.backup, title: tr('Set up backups')),
               Item(
                 icon: Ico.folder,
-                title: 'Chọn nơi lưu',
+                title: tr('Choose backup destination'),
                 end: repos.isNotEmpty ? const Icn(Ico.check) : null,
                 onTap: write ? addRepo : null,
               ),
               Item(
                 icon: Ico.lock,
-                title: 'Cất và xác nhận mật khẩu',
+                title: tr('Save and confirm the password'),
                 end: ready.isNotEmpty ? const Icn(Ico.check) : null,
                 onTap: !write || repos.every((repo) => repo['ready'] == true)
                     ? null
@@ -130,16 +130,16 @@ class BackupsScreen extends StatelessWidget {
               ),
               Item(
                 icon: Ico.layers,
-                title: 'Chọn dữ liệu sao lưu',
+                title: tr('Choose what to back up'),
                 onTap: write && ready.isNotEmpty ? () => edit(ready.first) : null,
               ),
             ],
           ),
         if (plans.isNotEmpty)
           Block(
-            title: 'Lịch sao lưu',
+            title: tr('Backup schedules'),
             end: write && ready.isNotEmpty
-                ? Round(Ico.plus, label: 'Thêm lịch sao lưu', onTap: () => edit(ready.first))
+                ? Round(Ico.plus, label: tr('Add backup schedule'), onTap: () => edit(ready.first))
                 : null,
             children: ruled([
               for (final plan in plans)
@@ -156,8 +156,8 @@ class BackupsScreen extends StatelessWidget {
           ),
         if (repos.isNotEmpty)
           Block(
-            title: 'Kho sao lưu',
-            end: write ? Round(Ico.plus, label: 'Thêm kho sao lưu', onTap: addRepo) : null,
+            title: tr('Backup repository'),
+            end: write ? Round(Ico.plus, label: tr('Add backup repository'), onTap: addRepo) : null,
             children: ruled([
               for (final repo in repos)
                 Item(
@@ -168,7 +168,7 @@ class BackupsScreen extends StatelessWidget {
                   end: write
                       ? Round(
                           Ico.more,
-                          label: 'Tùy chọn kho ${repo['name']}',
+                          label: tr('Repository options for {name}', {'name': repo['name']}),
                           onTap: () async {
                             await _repositoryMenu(context, api, repo, places);
                             if (context.mounted) await reload();
@@ -224,21 +224,23 @@ class _PlanCard extends StatelessWidget {
           title: '${plan['name']}',
           detail: [
             if (plan['state'] == 'waiting')
-              'Đang chờ PC bật, bản sao gần nhất: ${_dated(last)}'
+              tr('Waiting for the PC to turn on. Latest backup: {date}', {'date': _dated(last)})
             else
-              'Lần gần nhất ${_dated(last)}${bytes == null ? '' : ' · ${size(bytes)}'}',
-            'Lần tới ${_dated(next)}',
+              bytes == null
+                  ? tr('Latest backup {date}', {'date': _dated(last)})
+                  : tr('Latest backup {date} · {size}', {'date': _dated(last), 'size': size(bytes)}),
+            tr('Next backup {date}', {'date': _dated(next)}),
             if (plan['warning'] == 'live_database_copy') _databaseWarning,
             if (plan['warning'] == 'unknown_database') _unknownDatabase,
           ].join('\n'),
           lines: 4,
           end: canChange && id == null
-              ? Round(Ico.more, label: 'Tùy chọn lịch ${plan['name']}', onTap: () => _menu(context))
+              ? Round(Ico.more, label: tr('Schedule options for {name}', {'name': plan['name']}), onTap: () => _menu(context))
               : null,
         ),
         if (canChange || id != null)
           Act(
-            id == null ? 'Sao lưu ngay' : 'Xem tiến độ',
+            id == null ? tr('Back up now') : tr('View progress'),
             primary: id == null,
             icon: Ico.backup,
             onTap: () async {
@@ -256,14 +258,14 @@ class _PlanCard extends StatelessWidget {
   }
 
   Future<void> _menu(BuildContext context) async {
-    final action = await choose(context, 'Lịch ${plan['name']}', const [
-      ('edit', 'Sửa lịch', Ico.edit),
-      ('remove', 'Xóa lịch', Ico.trash),
+    final action = await choose(context, tr('Schedule {name}', {'name': plan['name']}), [
+      ('edit', tr('Edit schedule'), Ico.edit),
+      ('remove', tr('Delete schedule'), Ico.trash),
     ]);
     if (!context.mounted) return;
     if (action == 'edit') edit();
     if (action == 'remove' &&
-        await confirm(context, 'Xóa lịch sao lưu?', 'Các bản sao đã lưu vẫn còn trong kho.', 'Xóa lịch') &&
+        await confirm(context, tr('Delete backup schedule?'), tr('Saved snapshots remain in the repository.'), tr('Delete schedule')) &&
         context.mounted) {
       await attempt(context, () async => api.call('DELETE', _planPath(plan)));
       if (context.mounted) await onDone();
@@ -284,7 +286,7 @@ Future<bool> backupBeforeUpdate(BuildContext context, Live live, String containe
   }
   final picked = plans.length == 1
       ? plans.single
-      : await choose(context, 'Chọn lịch sao lưu', [for (final p in plans) (p, '${p['name']}', Ico.backup)]);
+      : await choose(context, tr('Choose backup schedule'), [for (final p in plans) (p, '${p['name']}', Ico.backup)]);
   if (!context.mounted || picked == null) return false;
   final active = picked['job'] as String?;
   final machine =
@@ -312,7 +314,7 @@ Future<bool> _viewBackup(
 }) async =>
     await sheet<bool>(
       context,
-      title: 'Sao lưu ${plan['name']}',
+      title: tr('Back up {name}', {'name': plan['name']}),
       builder: (context) {
         final mac = backupPcMac(context, machineId);
         return UpgradeJob(
@@ -394,20 +396,20 @@ class _RepositoryFormState extends State<_RepositoryForm> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     spacing: 10,
     children: [
-      const Text('Tên kho', style: small),
+      Text(tr('Repository name'), style: small),
       Field(_name, onChange: (_) => setState(() {})),
       Item(
         icon: Ico.server,
-        title: 'Nơi lưu',
-        detail: _kind == 'folder' ? 'Thư mục trên máy chủ' : _receiver?.machine.name ?? _kind,
+        title: tr('Backup destination'),
+        detail: _kind == 'folder' ? tr('Folder on the server') : _receiver?.machine.name ?? _kind,
         onTap: _busy
             ? null
             : () async {
-                final kind = await choose(context, 'Nơi lưu', [
-                  ('folder', 'Thư mục trên máy chủ', Ico.folder),
-                  ('sftp', 'Máy khác qua SFTP', Ico.server),
-                  ('rclone', 'Kho rclone đã cấu hình', Ico.share),
-                  if (widget.canChooseMachine) ('pitocore', 'Chọn máy', Ico.server),
+                final kind = await choose(context, tr('Backup destination'), [
+                  ('folder', tr('Folder on the server'), Ico.folder),
+                  ('sftp', tr('Another machine over SFTP'), Ico.server),
+                  ('rclone', tr('Configured rclone remote'), Ico.share),
+                  if (widget.canChooseMachine) ('pitocore', tr('Choose machine'), Ico.server),
                 ]);
                 if (!mounted || kind == null) return;
                 if (kind == 'pitocore') {
@@ -427,10 +429,10 @@ class _RepositoryFormState extends State<_RepositoryForm> {
           api: receiver,
           from: (ask) => receiver.get('/backup-store', ask: false),
           builder: (context, data, _) =>
-              Item(icon: Ico.backup, title: receiver.machine.name, detail: 'Còn trống ${size(data['free'] as num)}'),
+              Item(icon: Ico.backup, title: receiver.machine.name, detail: tr('{size} free', {'size': size(data['free'] as num)})),
         ),
       if (_kind != 'pitocore') ...[
-        const Text('Đường dẫn kho', style: small),
+        Text(tr('Repository path'), style: small),
         Field(
           _location,
           hint: switch (_kind) {
@@ -442,7 +444,7 @@ class _RepositoryFormState extends State<_RepositoryForm> {
         ),
         if (_kind == 'folder' && widget.places.isNotEmpty)
           Act(
-            'Duyệt thư mục',
+            tr('Browse folders'),
             icon: Ico.folder,
             onTap: _busy
                 ? null
@@ -454,7 +456,7 @@ class _RepositoryFormState extends State<_RepositoryForm> {
                   },
           ),
         SwitchItem(
-          title: 'Dùng kho đã có',
+          title: tr('Use an existing repository'),
           on: _existing,
           onChange: _busy
               ? null
@@ -464,10 +466,10 @@ class _RepositoryFormState extends State<_RepositoryForm> {
                 }),
         ),
         if (_existing)
-          Field(_password, secret: true, hint: 'Mật khẩu kho đã có', onChange: (_) => setState(() {})),
+          Field(_password, secret: true, hint: tr('Existing repository password'), onChange: (_) => setState(() {})),
       ],
       Act(
-        'Tiếp tục',
+        tr('Continue'),
         primary: true,
         onTap:
             _busy ||
@@ -483,7 +485,7 @@ class _RepositoryFormState extends State<_RepositoryForm> {
 }
 
 Future<void> _confirmRepository(BuildContext context, Api api, Json repo, String? password) =>
-    sheet<void>(context, title: 'Cất mật khẩu kho', builder: (_) => _ConfirmPassword(api, repo, password));
+    sheet<void>(context, title: tr('Save the repository password'), builder: (_) => _ConfirmPassword(api, repo, password));
 
 class _ConfirmPassword extends StatefulWidget {
   const _ConfirmPassword(this.api, this.repo, this.password);
@@ -524,12 +526,12 @@ class _ConfirmPasswordState extends State<_ConfirmPassword> {
     spacing: 12,
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      const Text(_passwordWarning, style: small),
+      Text(_passwordWarning, style: small),
       if (widget.password != null) _Password(widget.password!),
-      if (widget.repo['same_disk'] == true) const Note(_diskWarning, icon: Ico.warning),
-      const Text('Gõ 4 ký tự cuối của mật khẩu', style: small),
+      if (widget.repo['same_disk'] == true) Note(_diskWarning, icon: Ico.warning),
+      Text(tr('Enter the last four characters of the password'), style: small),
       Field(_last, secret: true, onChange: (_) => setState(() {})),
-      Act('Xác nhận mật khẩu', primary: true, onTap: _busy || _last.text.runes.length != 4 ? null : _confirm),
+      Act(tr('Confirm password'), primary: true, onTap: _busy || _last.text.runes.length != 4 ? null : _confirm),
       if (_busy) const Busy(),
     ],
   );
@@ -554,7 +556,7 @@ class _PasswordState extends State<_Password> {
     children: [
       Well(widget.value),
       Act(
-        _copied ? 'Đã chép' : 'Chép mật khẩu',
+        _copied ? tr('Copied') : tr('Copy password'),
         icon: _copied ? Ico.check : Ico.clipboard,
         onTap: () async {
           await Clipboard.setData(ClipboardData(text: widget.value));
@@ -566,18 +568,18 @@ class _PasswordState extends State<_Password> {
 }
 
 Future<void> _repositoryMenu(BuildContext context, Api api, Json repo, List<String> places) async {
-  final action = await choose(context, 'Kho ${repo['name']}', [
-    if (repo['ready'] == true) ('snapshots', 'Xem bản sao và khôi phục', Ico.backup),
-    ('password', 'Xem lại mật khẩu', Ico.lock),
-    ('remove', 'Quên kho trên máy này', Ico.trash),
+  final action = await choose(context, tr('Repository {name}', {'name': repo['name']}), [
+    if (repo['ready'] == true) ('snapshots', tr('View and restore snapshots'), Ico.backup),
+    ('password', tr('Show password'), Ico.lock),
+    ('remove', tr('Forget repository on this machine'), Ico.trash),
   ]);
   if (action == null || !context.mounted) return;
   if (action == 'snapshots') return _showSnapshots(context, api, repo, places);
   final name = await askText(
     context,
-    'Gõ tên kho để xác nhận',
+    tr('Enter the repository name to confirm'),
     exact: repo['name'] as String,
-    note: action == 'remove' ? 'App sẽ quên kho này. Dữ liệu vẫn còn ở nơi lưu.' : _passwordWarning,
+    note: action == 'remove' ? tr('The app will forget this repository. Your data stays at the backup destination.') : _passwordWarning,
   );
   if (name == null || !context.mounted) return;
   if (action == 'remove') {
@@ -588,7 +590,7 @@ Future<void> _repositoryMenu(BuildContext context, Api api, Json repo, List<Stri
       result = await api.call('POST', '${_repoPath(repo)}/password', body: {'confirm': name}) as Json;
     });
     if (ok && context.mounted) {
-      await sheet<void>(context, title: 'Mật khẩu kho', builder: (_) => _Password(result!['password'] as String));
+      await sheet<void>(context, title: tr('Repository password'), builder: (_) => _Password(result!['password'] as String));
     }
   }
 }
@@ -617,8 +619,9 @@ class _PlanForm extends StatefulWidget {
 }
 
 class _PlanFormState extends State<_PlanForm> {
-  static const _week = ['Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy', 'Chủ nhật'];
-  late final _name = TextEditingController(text: widget.plan?['name'] as String? ?? 'Dữ liệu');
+  static List<String> get _week => [tr('Monday'), tr('Tuesday'), tr('Wednesday'), tr('Thursday'), tr('Friday'), tr('Saturday'), tr('Sunday')];
+  static const _defaultName = 'Data';
+  late final _name = TextEditingController(text: widget.plan?['name'] as String?);
   late final _schedule = widget.plan?['schedule'] as Json? ?? <String, dynamic>{};
   late final _time = TextEditingController(text: _schedule['time'] as String? ?? '02:30');
   late final _overdue = TextEditingController(text: '${widget.plan?['overdue_days'] ?? 3}');
@@ -654,13 +657,13 @@ class _PlanFormState extends State<_PlanForm> {
     final retention = {for (final entry in _retention.entries) entry.key: int.tryParse(entry.value.text)};
     final overdue = int.tryParse(_overdue.text);
     if (overdue == null || overdue < 1 || overdue > 30) {
-      say(context, 'Nhập số ngày báo quá hạn từ 1 đến 30.');
+      say(context, tr('Enter 1 to 30 days for the overdue alert.'));
       return;
     }
     if (!RegExp(r'^(?:[01][0-9]|2[0-3]):[0-5][0-9]$').hasMatch(_time.text) ||
         retention.values.any((n) => n == null || n < 0 || n > 365) ||
         retention.values.every((n) => n == 0)) {
-      say(context, 'Nhập giờ theo dạng 02:30 và số bản giữ lại từ 0 đến 365. Hãy giữ ít nhất một loại bản sao.');
+      say(context, tr('Enter a time like 02:30 and retention counts from 0 to 365. Keep at least one type of snapshot.'));
       return;
     }
     setState(() => _busy = true);
@@ -670,7 +673,7 @@ class _PlanFormState extends State<_PlanForm> {
         plan == null ? 'POST' : 'PUT',
         plan == null ? '/backups/plans' : _planPath(plan),
         body: {
-          'name': _name.text.trim(),
+          'name': plan == null && _name.text.trim().isEmpty ? _defaultName : _name.text.trim(),
           'repository': _repo['id'],
           'folders': _folders.toList(),
           'containers': _containers.toList(),
@@ -699,16 +702,16 @@ class _PlanFormState extends State<_PlanForm> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 10,
       children: [
-        const Text('Tên lịch', style: small),
-        Field(_name, onChange: (_) => setState(() {})),
+        Text(tr('Schedule name'), style: small),
+        Field(_name, hint: widget.plan == null ? tr('Data') : null, onChange: (_) => setState(() {})),
         Item(
           icon: Ico.backup,
-          title: 'Kho sao lưu',
+          title: tr('Backup repository'),
           detail: '${_repo['name']}',
           onTap: _busy || widget.repositories.length < 2
               ? null
               : () async {
-                  final repo = await choose(context, 'Chọn kho', [
+                  final repo = await choose(context, tr('Choose repository'), [
                     for (final item in widget.repositories) (item, '${item['name']}', Ico.backup),
                   ]);
                   if (repo != null && mounted) setState(() => _repo = repo);
@@ -720,12 +723,12 @@ class _PlanFormState extends State<_PlanForm> {
             title: folder,
             end: Round(
               Ico.close,
-              label: 'Bỏ $folder',
+              label: tr('Exclude {folder}', {'folder': folder}),
               onTap: _busy ? null : () => setState(() => _folders.remove(folder)),
             ),
           ),
         Act(
-          'Chọn thư mục',
+          tr('Choose folder'),
           icon: Ico.folder,
           onTap: _busy || widget.places.isEmpty
               ? null
@@ -753,43 +756,45 @@ class _PlanFormState extends State<_PlanForm> {
                     }),
             ),
         if (widget.defaultExcludes != null) ...[
-          const Text('Bỏ qua khi sao lưu (mỗi dòng một mẫu)', style: small),
+          Text(tr('Exclude from backups (one pattern per line)'), style: small),
           Field(_excludes, lines: 4),
         ],
         SwitchItem(
-          title: 'Đổi lịch và số bản giữ lại',
-          detail: '${_weekly ? '${_week[_day]} hằng tuần' : 'Hằng ngày'} lúc ${_time.text} theo giờ máy chủ',
+          title: tr('Change schedule and retention'),
+          detail: _weekly
+              ? tr('Every {day} at {time} (server time)', {'day': _week[_day], 'time': _time.text})
+              : tr('Daily at {time} (server time)', {'time': _time.text}),
           on: _options,
           onChange: (on) => setState(() => _options = on),
         ),
         if (_options) ...[
-          SwitchItem(title: 'Sao lưu hằng tuần', on: _weekly, onChange: (on) => setState(() => _weekly = on)),
+          SwitchItem(title: tr('Back up weekly'), on: _weekly, onChange: (on) => setState(() => _weekly = on)),
           if (_weekly)
             Item(
               icon: Ico.tune,
               title: _week[_day],
               onTap: () async {
-                final day = await choose(context, 'Ngày sao lưu', [
+                final day = await choose(context, tr('Backup day'), [
                   for (final (i, day) in _week.indexed) (i, day, Ico.tune),
                 ]);
                 if (day != null && mounted) setState(() => _day = day);
               },
             ),
-          const Text('Giờ trên máy chủ (HH:MM)', style: small),
+          Text(tr('Server time (HH:MM)'), style: small),
           Field(_time, onChange: (_) => setState(() {})),
-          if (widget.defaultExcludes != null) ...[const Text('Báo quá hạn sau số ngày', style: small), Field(_overdue)],
+          if (widget.defaultExcludes != null) ...[Text(tr('Days before an overdue alert'), style: small), Field(_overdue)],
           for (final (key, title) in [
-            ('daily', 'Bản theo ngày'),
-            ('weekly', 'Bản theo tuần'),
-            ('monthly', 'Bản theo tháng'),
+            ('daily', tr('Daily snapshots')),
+            ('weekly', tr('Weekly snapshots')),
+            ('monthly', tr('Monthly snapshots')),
           ]) ...[Text(title, style: small), Field(_retention[key]!)],
         ],
         Act(
-          'Lưu lịch',
+          tr('Save schedule'),
           primary: true,
           onTap:
               _busy ||
-                  _name.text.trim().isEmpty ||
+                  widget.plan != null && _name.text.trim().isEmpty ||
                   _folders.isEmpty && _containers.isEmpty ||
                   !canUseContainers && _containers.isNotEmpty
               ? null
@@ -802,7 +807,7 @@ class _PlanFormState extends State<_PlanForm> {
 }
 
 Future<String?> _pickFolder(BuildContext context, Api api, List<String> places) =>
-    sheet<String>(context, title: 'Chọn thư mục trên máy chủ', builder: (_) => _FolderPicker(api, places));
+    sheet<String>(context, title: tr('Choose a folder on the server'), builder: (_) => _FolderPicker(api, places));
 
 class _FolderPicker extends StatefulWidget {
   const _FolderPicker(this.api, this.places);
@@ -837,7 +842,7 @@ class _FolderPickerState extends State<_FolderPicker> {
         children: [
           Item(
             icon: Ico.back,
-            title: 'Lùi một thư mục',
+            title: tr('Go up one folder'),
             onTap: () => setState(() => _path = data['parent'] as String?),
           ),
           Text(path, style: small),
@@ -849,7 +854,7 @@ class _FolderPickerState extends State<_FolderPicker> {
                 onTap: () => setState(() => _path = folder['path'] as String),
               ),
           const SizedBox(height: 10),
-          Act('Chọn thư mục này', primary: true, onTap: () => Navigator.pop(context, path)),
+          Act(tr('Choose this folder'), primary: true, onTap: () => Navigator.pop(context, path)),
         ],
       ),
     );
@@ -858,7 +863,7 @@ class _FolderPickerState extends State<_FolderPicker> {
 
 Future<void> _showSnapshots(BuildContext context, Api api, Json repo, List<String> places) => sheet<void>(
   context,
-  title: 'Bản sao trong kho ${repo['name']}',
+  title: tr('Snapshots in {name}', {'name': repo['name']}),
   width: 650,
   builder: (_) => Load<Json>(
     api: api,
@@ -866,7 +871,7 @@ Future<void> _showSnapshots(BuildContext context, Api api, Json repo, List<Strin
     builder: (context, data, _) {
       final snapshots = _rows(data, 'snapshots');
       if (snapshots.isEmpty) {
-        return const Note('Kho này chưa có bản sao.', icon: Ico.backup);
+        return Note(tr('This repository has no snapshots yet.'), icon: Ico.backup);
       }
       return Column(
         children: [
@@ -878,7 +883,7 @@ Future<void> _showSnapshots(BuildContext context, Api api, Json repo, List<Strin
               end: const Icn(Ico.next),
               onTap: () => sheet<void>(
                 context,
-                title: 'Bản sao ${_snapshotDate(snapshot['time'])}',
+                title: tr('Snapshot {date}', {'date': _snapshotDate(snapshot['time'])}),
                 width: 650,
                 builder: (_) => _Snapshot(api, repo, snapshot, places),
               ),
@@ -891,14 +896,16 @@ Future<void> _showSnapshots(BuildContext context, Api api, Json repo, List<Strin
 
 String _snapshotDate(Object? raw) {
   final date = DateTime.tryParse('$raw')?.toLocal();
-  return date == null ? 'Bản sao' : '${dayMonth(date)}, ${clock(date)}';
+  return date == null ? tr('Snapshot') : '${dayMonth(date)}, ${clock(date)}';
 }
 
 String _snapshotDescription(Json snapshot) => switch (snapshot['archive']) {
-  'postgresql.sql' => 'Bản xuất PostgreSQL',
-  'mysql.sql' => 'Bản xuất MySQL',
-  'mariadb.sql' => 'Bản xuất MariaDB',
-  final String name => 'Tệp nén volume $name${snapshot['mount'] == null ? '' : ' · ${snapshot['mount']}'}',
+  'postgresql.sql' => tr('PostgreSQL export'),
+  'mysql.sql' => tr('MySQL export'),
+  'mariadb.sql' => tr('MariaDB export'),
+  final String name => snapshot['mount'] == null
+    ? tr('Volume archive {name}', {'name': name})
+    : tr('Volume archive {name} · {mount}', {'name': name, 'mount': snapshot['mount']}),
   _ => _strings(snapshot, 'paths').join(', '),
 };
 
@@ -923,9 +930,9 @@ class _SnapshotState extends State<_Snapshot> {
     if (folder == null || !mounted) return;
     if (!await confirm(
           context,
-          'Khôi phục vào $folder?',
-          'Máy chủ sẽ tạo thư mục mới cho các file. Bạn có thể xem và nạp chúng sau.',
-          'Khôi phục',
+          tr('Restore to {folder}?', {'folder': folder}),
+          tr('The server will create a new folder for the files. You can review and import them later.'),
+          tr('Restore'),
         ) ||
         !mounted) {
       return;
@@ -940,7 +947,7 @@ class _SnapshotState extends State<_Snapshot> {
     if (ok) {
       await sheet<bool>(
         context,
-        title: 'Khôi phục file',
+        title: tr('Restore files'),
         builder: (_) => UpgradeJob(widget.api, '/jobs/${segment(job!['id']!)}', restored: true),
       );
     }
@@ -961,10 +968,10 @@ class _SnapshotState extends State<_Snapshot> {
       spacing: 10,
       children: [
         Text(_snapshotDescription(widget.snapshot), style: small),
-        if (widget.snapshot['warning'] == 'live_database_copy') const Note(_databaseWarning, icon: Ico.warning),
-        if (widget.snapshot['warning'] == 'unknown_database') const Note(_unknownDatabase, icon: Ico.warning),
+        if (widget.snapshot['warning'] == 'live_database_copy') Note(_databaseWarning, icon: Ico.warning),
+        if (widget.snapshot['warning'] == 'unknown_database') Note(_unknownDatabase, icon: Ico.warning),
         if (widget.snapshot['warning'] == 'backup_unverified')
-          const Note('Bản sao này chưa hoàn tất hoặc chưa được xác nhận. Dữ liệu có thể thiếu.', icon: Ico.warning),
+          Note(tr('This snapshot is incomplete or unverified. Some data may be missing.'), icon: Ico.warning),
         if (_path != '/')
           Item(
             icon: Ico.back,
@@ -980,7 +987,7 @@ class _SnapshotState extends State<_Snapshot> {
           from: (ask) => widget.api.get('$_apiPath/files', query: {'path': _path}, ask: ask),
           builder: (context, data, _) => Column(
             children: [
-              if (_rows(data, 'files').isEmpty) const Note('Thư mục trống.', icon: Ico.folder),
+              if (_rows(data, 'files').isEmpty) Note(tr('This folder is empty.'), icon: Ico.folder),
               for (final entry in _rows(data, 'files'))
                 Item(
                   icon: entry['type'] == 'dir' ? Ico.folder : Ico.file,
@@ -992,10 +999,10 @@ class _SnapshotState extends State<_Snapshot> {
           ),
         ),
         if (widget.api.can('control') && widget.places.isNotEmpty)
-          Act('Khôi phục bản sao', icon: Ico.down, primary: true, onTap: _busy ? null : _restore),
+          Act(tr('Restore snapshot'), icon: Ico.down, primary: true, onTap: _busy ? null : _restore),
         if (command != null) ...[
-          const Text(
-            'Sau khi khôi phục, chạy lệnh này từ thư mục chứa file. Kiểm tra dữ liệu đích trước khi nạp.',
+          Text(
+            tr('After restoring, run this command from the folder containing the file. Check the target data before importing.'),
             style: small,
           ),
           Well(command),
@@ -1054,63 +1061,64 @@ class _UpgradeJobState extends State<UpgradeJob> {
     super.dispose();
   }
 
-  static const _steps = {
-    'Validating Compose': 'Kiểm tra cấu hình Compose',
-    'Saving rollback image': 'Giữ lại image cũ',
-    'Pulling the service image': 'Tải image của dịch vụ',
-    'Recreating the service': 'Tạo lại container',
-    'Checking the new container': 'Kiểm tra container mới',
-    'Restoring the previous image': 'Đưa image cũ trở lại',
-    'Checking the previous container': 'Kiểm tra container cũ',
-    'The image is unchanged. The container was not recreated.': 'Image vẫn như cũ. Container được giữ nguyên.',
-    'The container passed its health check.': 'Container đã qua kiểm tra sức khỏe.',
-    'The container ran for 30 seconds without restarting.': 'Container đã chạy 30 giây liền.',
-    'Docker did not answer before the health deadline.': 'Docker chưa trả lời khi hết thời gian kiểm tra.',
-    'Docker reported that the expected container was missing or changed.': 'Docker báo container đã mất hoặc thay đổi.',
-    'Docker reported that the container had stopped.': 'Docker báo container đã dừng.',
-    'Docker reported that the container had restarted.': 'Docker báo container đã chạy lại.',
-    'Docker reported no passing health check by the deadline.': 'Khi hết giờ, Docker báo container chưa qua kiểm tra sức khỏe.',
-    'Compose could not recreate the service.': 'Compose không tạo lại được dịch vụ.',
-    'The previous image is running again': 'Image cũ đã chạy lại.',
-    'The previous image could not be restored': 'Không đưa được image cũ trở lại.',
-    'The previous image could not be restored.': 'Không đưa được image cũ trở lại.',
-    'Image check finished': 'Đã kiểm tra image.',
-    'Some Docker sources could not be checked': 'Một số nguồn Docker chưa kiểm tra được.',
-    'Saving folders': 'Đang sao lưu thư mục',
-    'Saving a database dump': 'Đang xuất cơ sở dữ liệu',
-    'Saving a container mount': 'Đang sao lưu volume hoặc thư mục gắn vào container',
-    'Warning: files copied from a running database may be unusable': _databaseWarning,
-    'Warning: the database type or dump tool could not be verified': _unknownDatabase,
-    'The database type or dump tool could not be verified': _unknownDatabase,
-    'Applying the retention policy': 'Áp dụng số bản giữ lại',
-    'Cleaning unused backup data': 'Dọn dữ liệu sao lưu cũ',
-    'Checking backup data': 'Kiểm tra dữ liệu sao lưu',
-    'Backup finished': 'Đã sao lưu.',
-    'Backup finished with live database copy warnings': 'Đã sao lưu. $_databaseWarning',
-    'Backup finished with database copy warnings': 'Đã sao lưu. Kiểm tra cảnh báo cơ sở dữ liệu.',
-    'The backup PC identity could not be verified': 'Không xác minh được đúng PC nhận sao lưu.',
-    'The backup PC refused access': 'PC nhận sao lưu từ chối kết nối.',
-    'The backup PC is out of space': 'PC nhận sao lưu không còn đủ chỗ trống.',
-    'Restic reported a partial backup': 'Chỉ sao lưu được một phần dữ liệu.',
-    'Restic could not complete the operation': 'Restic không hoàn tất thao tác.',
-    'There is not enough free space to restore this snapshot': 'Không đủ chỗ trống để khôi phục.',
-    'Checking restore size and free space': 'Kiểm tra dung lượng trống',
-    'Restoring files to a new folder': 'Đang khôi phục file vào thư mục mới',
-    'The job was cancelled': 'Đã yêu cầu dừng.',
-    'The core stopped': 'Lõi đã dừng.',
-    'The service image could not be pulled': 'Không tải được image của dịch vụ.',
-    'Services with multiple replicas cannot be updated here': 'Hãy cập nhật các bản chạy của dịch vụ qua Compose.',
-    'The Compose service no longer uses this image tag':
-        'Image trong cấu hình Compose đã đổi. Hãy kiểm tra lại cấu hình.',
-    'The backup operation timed out': 'Thao tác sao lưu đã quá giờ.',
-    'The job timed out': 'Thao tác đã quá giờ.',
-    'The Docker job timed out': 'Thao tác Docker đã quá giờ.',
+  static String? _step(String line) => switch (line) {
+    'Validating Compose' => tr('Validating Compose'),
+    'Saving rollback image' => tr('Saving rollback image'),
+    'Pulling the service image' => tr('Pulling the service image'),
+    'Recreating the service' => tr('Recreating the service'),
+    'Checking the new container' => tr('Checking the new container'),
+    'Restoring the previous image' => tr('Restoring the previous image'),
+    'Checking the previous container' => tr('Checking the previous container'),
+    'The image is unchanged. The container was not recreated.' => tr('The image is unchanged. The container was not recreated.'),
+    'The container passed its health check.' => tr('The container passed its health check.'),
+    'The container ran for 30 seconds without restarting.' => tr('The container ran for 30 seconds without restarting.'),
+    'Docker did not answer before the health deadline.' => tr('Docker did not answer before the health deadline.'),
+    'Docker reported that the expected container was missing or changed.' => tr('Docker reported that the expected container was missing or changed.'),
+    'Docker reported that the container had stopped.' => tr('Docker reported that the container had stopped.'),
+    'Docker reported that the container had restarted.' => tr('Docker reported that the container had restarted.'),
+    'Docker reported no passing health check by the deadline.' => tr('Docker reported no passing health check by the deadline.'),
+    'Compose could not recreate the service.' => tr('Compose could not recreate the service.'),
+    'The previous image is running again' => tr('The previous image is running again'),
+    'The previous image could not be restored' => tr('The previous image could not be restored'),
+    'The previous image could not be restored.' => tr('The previous image could not be restored.'),
+    'Image check finished' => tr('Image check finished'),
+    'Some Docker sources could not be checked' => tr('Some Docker sources could not be checked'),
+    'Saving folders' => tr('Saving folders'),
+    'Saving a database dump' => tr('Saving a database dump'),
+    'Saving a container mount' => tr('Saving a container mount'),
+    'Warning: files copied from a running database may be unusable' => _databaseWarning,
+    'Warning: the database type or dump tool could not be verified' => _unknownDatabase,
+    'The database type or dump tool could not be verified' => _unknownDatabase,
+    'Applying the retention policy' => tr('Applying the retention policy'),
+    'Cleaning unused backup data' => tr('Cleaning unused backup data'),
+    'Checking backup data' => tr('Checking backup data'),
+    'Backup finished' => tr('Backup finished'),
+    'Backup finished with live database copy warnings' => tr('Backup finished with live database copy warnings'),
+    'Backup finished with database copy warnings' => tr('Backup finished with database copy warnings'),
+    'The backup PC identity could not be verified' => tr('The backup PC identity could not be verified'),
+    'The backup PC refused access' => tr('The backup PC refused access'),
+    'The backup PC is out of space' => tr('The backup PC is out of space'),
+    'Restic reported a partial backup' => tr('Restic reported a partial backup'),
+    'Restic could not complete the operation' => tr('Restic could not complete the operation'),
+    'There is not enough free space to restore this snapshot' => tr('There is not enough free space to restore this snapshot'),
+    'Checking restore size and free space' => tr('Checking restore size and free space'),
+    'Restoring files to a new folder' => tr('Restoring files to a new folder'),
+    'The job was cancelled' => tr('The job was cancelled'),
+    'The core stopped' => tr('The core stopped'),
+    'The service image could not be pulled' => tr('The service image could not be pulled'),
+    'Services with multiple replicas cannot be updated here' => tr('Services with multiple replicas cannot be updated here'),
+    'The Compose service no longer uses this image tag' => tr('The Compose service no longer uses this image tag'),
+    'The backup operation timed out' => tr('The backup operation timed out'),
+    'The job timed out' => tr('The job timed out'),
+    'The Docker job timed out' => tr('The Docker job timed out'),
+    _ when line.startsWith('The previous image is running again.') => tr('The previous image is running again'),
+    _ => null,
   };
 
   @override
   Widget build(BuildContext context) {
     if (_error != null) {
-      return Note('$_error', icon: Ico.warning, action: 'Thử lại', onTap: _fetch);
+      return Note('$_error', icon: Ico.warning, action: tr('Try again'), onTap: _fetch);
     }
     if (_job == null) return const Busy();
     final state = _job!['state'], output = '${_job!['output'] ?? ''}'.trim();
@@ -1120,10 +1128,7 @@ class _UpgradeJobState extends State<UpgradeJob> {
     final done = state == 'done' && !cancelled && !waiting, running = state == 'running';
     final progress = [
       for (final line in lines)
-        if (_steps[line] != null)
-          _steps[line]!
-        else if (line.startsWith('The previous image is running again.'))
-          _steps['The previous image is running again']!,
+        ?_step(line),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1139,21 +1144,21 @@ class _UpgradeJobState extends State<UpgradeJob> {
               : Ico.warning,
           lit: running,
           title: cancelled
-              ? 'Đã dừng'
+              ? tr('Job stopped')
               : done
-              ? 'Đã xong'
+              ? tr('Finished')
               : waiting
-              ? 'Đang chờ PC bật'
+              ? tr('Waiting for the PC to turn on')
               : running
-              ? 'Đang làm…'
-              : 'Không thành công',
-          detail: running ? 'Đóng cửa sổ này thì máy chủ vẫn làm tiếp.' : null,
+              ? tr('Working…')
+              : tr('Operation failed'),
+          detail: running ? tr('The server keeps working if you close this window.') : null,
         ),
         if (progress.isNotEmpty) Well(progress.join('\n')),
         if (done && widget.restored && lines.isNotEmpty) Well(lines.last),
         if (waiting && widget.wake != null)
           Act(
-            'Bật PC',
+            tr('Wake PC'),
             onTap: _waking
                 ? null
                 : () async {
@@ -1163,18 +1168,18 @@ class _UpgradeJobState extends State<UpgradeJob> {
                   },
           ),
         if (waiting && widget.wake == null)
-          const Note('Chưa biết cách bật PC này. Hãy bật máy để lịch sao lưu chạy tiếp.', icon: Ico.warning),
+          Note(tr('This PC cannot be woken yet. Turn it on to resume scheduled backups.'), icon: Ico.warning),
         if (running && widget.cancel != null)
           Act(
-            _cancelling ? 'Đang dừng…' : 'Dừng sao lưu',
+            _cancelling ? tr('Stopping…') : tr('Stop backup'),
             onTap: _cancelling
                 ? null
                 : () async {
                     if (!await confirm(
                           context,
-                          'Dừng sao lưu?',
-                          'Các bản sao đã hoàn tất vẫn còn trong kho.',
-                          'Dừng sao lưu',
+                          tr('Stop backup?'),
+                          tr('Completed snapshots remain in the repository.'),
+                          tr('Stop backup'),
                         ) ||
                         !mounted) {
                       return;
@@ -1184,7 +1189,7 @@ class _UpgradeJobState extends State<UpgradeJob> {
                     if (!ok && mounted) setState(() => _cancelling = false);
                   },
           ),
-        if (!running) Act('Đóng', primary: true, onTap: () => Navigator.pop(context, done)),
+        if (!running) Act(tr('Close'), primary: true, onTap: () => Navigator.pop(context, done)),
       ],
     );
   }

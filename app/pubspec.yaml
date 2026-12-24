@@ -1,7 +1,7 @@
 name: pitocore
-description: "Điều khiển homeserver từ Android và Windows."
+description: "Control a home server from Android and Windows."
 publish_to: 'none'
-version: 0.4.3+8
+version: 0.6.0+10
 
 environment:
   sdk: ^3.14.4
@@ -22,6 +22,7 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
+    - assets/i18n/
     - assets/logo.png
     - assets/legal/LICENSE.txt
     - assets/legal/NOTICE.txt

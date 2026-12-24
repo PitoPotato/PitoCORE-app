@@ -77,6 +77,27 @@ Ghép thêm thiết bị với máy Linux sau này:
 Chỉ ghi những quyền bạn muốn cho. `terminal` nghĩa là thiết bị đó làm được mọi việc tài khoản Linux này làm được. Xem và
 thu hồi thiết bị bằng `pitocore devices` và `pitocore revoke MÃ`.
 
+### Thêm thiết bị vào mọi máy cùng lúc
+
+Khi đã có một thiết bị ghép với các máy, thiết bị mới chỉ cần được đồng ý một lần là dùng được tất cả:
+
+- **Thêm điện thoại:** trên thiết bị đã ghép, mở **Thiết bị của tôi**, **Thêm thiết bị**, **Hiện mã QR**. Quét mã bằng điện
+  thoại mới rồi bấm **Đồng ý** trên thiết bị đã ghép.
+- **Thêm PC:** trên PC mới, chọn **Dùng các máy đã ghép** để hiện mã. Dùng điện thoại đã ghép quét mã rồi bấm **Đồng ý**.
+- **Thêm máy:** ghép máy mới với một thiết bị như ở trên. Các thiết bị khác của bạn tự thấy máy đó.
+
+Các thiết bị ghép từ trước cần làm bước này với nhau một lần. Các máy đã ghép vẫn được giữ. Mọi lõi phải là bản có tính
+năng này; máy chạy lõi cũ hơn hiện **Cần cập nhật lõi**.
+
+**Mất thiết bị:** mở **Thiết bị của tôi** trên thiết bị khác và bấm **Gỡ**. Máy đang tắt chỉ biết việc này khi một thiết bị của
+bạn kết nối lại với nó. Trước lúc đó, thiết bị bị mất vẫn có thể đăng nhập vào máy ấy. Trên Android, mở file và terminal
+còn cần vân tay hoặc mã khóa màn hình. Trên Windows, app không hỏi gì.
+
+App đã có máy ghép không nhận liên kết thêm thiết bị mở từ trình duyệt hay tin nhắn. Hãy mở **Ghép máy mới** rồi tự quét
+hoặc dán mã. Nhờ vậy một trang web lạ không thể đưa thiết bị của người khác vào nhóm của bạn.
+
+Thiết bị có quyền terminal thêm và gỡ được các thiết bị khác, nên chỉ đồng ý với thiết bị của bạn.
+
 ## 5. Cập nhật
 
 - **App**: khi có bản mới, app hiện thông báo. Bấm **Cập nhật ngay**, app tải, kiểm chữ ký, cài rồi mở lại. Trên Android

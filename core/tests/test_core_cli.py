@@ -71,6 +71,8 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(main(['devices']), 0)
             self.assertEqual(main(['revoke', device['id']]), 0)
         self.assertEqual(state.devices(), [])
+        for key in keys:
+            self.assertIsNotNone(state.one('SELECT 1 FROM revoked_keys WHERE key=?', key_text(key)))
 
     def app_pairing(self, answers, during=None, claim=True):
         """Runs `pair --app` with a pipe on each side; answers are given once the code is shown."""
@@ -83,6 +85,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(source.close)
         self.addCleanup(writer.close)
         messages, test = [], self
+        keys = [key_text(ec.generate_private_key(ec.SECP256R1())) for _ in range(2)]
 
         class Sink:
             def write(self, text):
@@ -95,7 +98,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
                         during(state, writer)
                     if claim:
                         hashed = digest(dict(parse_qsl(urlsplit(message['link']).query))['secret'])
-                        test.assertTrue(state.claim_pairing(hashed, 'Fixture', 'key', 'unlock', '123456'))
+                        test.assertTrue(state.claim_pairing(hashed, 'Fixture', *keys, '123456'))
                 if 'code' in message:
                     test.assertEqual(state.devices(), [])
                     if answers is None:

@@ -246,7 +246,7 @@ listener and Tailscale Serve HTTPS origin. The same optional Tailscale login che
 to the sender as to other callers. Restic only needs to be installed on the Linux sender.
 
 Pair the app with both machines and grant it `control` and `files` for setup. On the sender,
-go to **Sao lưu → Chọn nơi lưu → Chọn máy**, pick the receiving PC and confirm the repository
+go to **Backups → Choose backup destination → Choose machine**, pick the receiving PC and confirm the repository
 password. The app shows the free space and passes the issued store credential directly to
 the sender. Keep the repository password in a separate safe place.
 
@@ -259,7 +259,7 @@ while interrupted prune or check work is retried.
 
 The receiving PC keeps deleted repository blobs in `<client>/holding/<UTC-date>/<type>/`
 for at least 30 days and checks for expiry daily. A held file begins with its original SHA-256
-name. For recovery after a compromise, revoke the sender in the PC's **Kho nhận sao lưu**
+name. For recovery after a compromise, revoke the sender in the PC's **Backup storage**
 panel and preserve the live repository and its holding folder. Work in a separate recovery
 copy and verify it with `restic check` before restoring. Held data still uses disk space.
 
@@ -443,9 +443,9 @@ for the operator. Rollback keeps the live database, including pairing, settings
 and audit entries. Core updates should therefore preserve the previous version's
 ability to read data it may encounter during a rollback.
 
-On Android, enable background notifications in **Cài đặt > Thông báo** if you
+On Android, enable background notifications in **Settings > Notifications** if you
 want updates, alerts and AI requests with the app closed. Android must allow
-notifications. The app keeps one quiet notification with a **Tắt** action and
+notifications. The app keeps one quiet notification with a **Turn off** action and
 provides a shortcut to system battery settings. Android controls restart after a
 reboot or an app update, and a system force-stop can require opening the app
 again. Windows continues to use the tray when enabled. Install the Windows app

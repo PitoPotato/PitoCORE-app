@@ -7,15 +7,19 @@ import 'package:flutter/widgets.dart';
 import 'api.dart';
 import 'app_updates.dart';
 import 'device.dart';
+import 'group.dart';
 import 'journal.dart';
 import 'live.dart';
 import 'tunnel.dart';
+import 'i18n.dart';
 
 /// The choices of the settings page.
 class Prefs {
   /// Multiplies the text size of the system.
   double text = 1;
   double terminal = 14;
+
+  String language = 'en';
 
   /// One colour for the whole app, or null for a colour in each area.
   String? hue;
@@ -47,6 +51,7 @@ class Prefs {
   Json toJson() => {
         'text': text,
         'terminal': terminal,
+        'language': language,
         'hue': hue,
         'motion': motion,
         'compact': compact,
@@ -61,6 +66,7 @@ class Prefs {
   void read(Json json) {
     text = ((json['text'] as num?)?.toDouble() ?? text).clamp(.8, 1.4);
     terminal = ((json['terminal'] as num?)?.toDouble() ?? terminal).clamp(9, 24);
+    language = json['language'] as String? ?? 'vi';
     hue = json['hue'] as String?;
     motion = (json['motion'] as int? ?? motion).clamp(0, 2);
     compact = json['compact'] as bool? ?? compact;
@@ -75,18 +81,29 @@ class Prefs {
 
 /// The paired machines and the choices kept on this device. No secret is written here: keys stay with the system.
 class AppState extends ChangeNotifier {
-  AppState(this.device, this._file, this.cache, {this.connect = Api.new});
+  AppState(this.device, this._file, this.cache, {this.connect = Api.new, File? groupFile}) {
+    group = DeviceGroup(this, groupFile);
+  }
 
   static Future<AppState> load(Device device) async {
     final info = await device.info();
-    final state = AppState(device, File('${info.dir}${Platform.pathSeparator}app.json'), info.cache);
+    final folder = Directory(info.dir);
+    final state = AppState(device, File.fromUri(folder.uri.resolve('app.json')), info.cache,
+        groupFile: File.fromUri(folder.uri.resolve('group.json')));
     await state._read();
+    await loadLanguage(state.prefs.language);
+    state.prefs.language = language;
+    if (device is NativeDevice) await device.setLanguage();
+    await state.group.load();
     return state;
   }
 
   final Device device;
   final File _file;
   final String cache;
+  late final DeviceGroup group;
+  bool _disposed = false;
+  bool get disposed => _disposed;
 
   String get folder => _file.parent.path;
 
@@ -96,6 +113,12 @@ class AppState extends ChangeNotifier {
   final machines = <Machine>[];
   final alerts = <Alert>[];
   final alertKinds = {...AlertKind.values};
+  final _books = <String, NotificationBook>{};
+  NotificationBook noticesFor(String id) => _books.putIfAbsent(id, () => NotificationBook(alertKinds));
+  bool notificationDecided = false;
+  bool canNotify = true;
+  (String, String)? pendingNotice;
+  void Function(String machine, String place)? openNotice;
   final commands = <String>[];
   final prefs = Prefs();
   final tunnels = <(String, int), Tunnel>{};
@@ -104,6 +127,7 @@ class AppState extends ChangeNotifier {
   final _notifying = <String, Future<void>>{};
   String? _selected;
   Future<void> _writing = Future.value();
+  Future<void> _languageChange = Future.value();
   var _active = true;
   bool background = false;
   Future<bool> Function()? mayInstall;
@@ -121,7 +145,12 @@ class AppState extends ChangeNotifier {
   int get unseen => alerts.where((a) => !a.seen).length;
 
   Live liveOf(Machine machine) => _live.putIfAbsent(machine.id, () {
-        final live = Live(connect(machine, device), onAlert: addAlert, onNotifications: _syncNotifications);
+        final api = connect(machine, device);
+        final live = Live(api, onAlert: addAlert, onNotifications: _syncNotifications,
+            onConnected: (fresh) => group.connected(api, fresh: fresh), onUnlock: () => group.connected(api, unlocked: true),
+            onSignInFailed: () => group.lost(api));
+        final removed = group.removed(machine);
+        if (removed) live.deviceRemoved();
         live.addListener(() {
           if (machine.rememberNetwork(live.machine?['network'])) {
             _changed();
@@ -130,7 +159,9 @@ class AppState extends ChangeNotifier {
           }
           updates.announce();
         });
-        if (_active || background) live.start(polling: _active);
+        if (!removed && (_active || background)) {
+          live.start(polling: _active);
+        }
         return live;
       });
 
@@ -155,15 +186,61 @@ class AppState extends ChangeNotifier {
     _changed();
   }
 
+  bool hasMachine(Machine machine) => !_disposed && machines.contains(machine);
+
+  void attachGroupMachine(Machine machine) {
+    final old = machineOf(machine.id);
+    if (old != null) {
+      final index = machines.indexOf(old);
+      machine
+        ..name = old.name
+        ..color = old.color
+        ..network = old.network
+        ..wakeRelay = old.wakeRelay;
+      machines[index] = machine;
+      _live.remove(old.id)?.dispose();
+    } else {
+      machines.add(machine);
+    }
+    _changed();
+  }
+
+  void markDeviceRemoved(Machine machine) {
+    _live[machine.id]?.deviceRemoved();
+    for (final key in tunnels.keys.where((k) => k.$1 == machine.id).toList()) {
+      unawaited(closeTunnel(key));
+    }
+    _sendNotifications(machine.id, const []);
+  }
+
+  void resumeDevice(Machine machine) {
+    if (!hasMachine(machine)) return;
+    final live = liveOf(machine)..deviceRestored();
+    if (_active || background) live.start(polling: _active);
+  }
+
+  void groupChanged() {
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> saveMachines() {
+    if (!_disposed) notifyListeners();
+    final writing = _writing.then((_) => _write());
+    _writing = writing.catchError((Object _) => Journal.add('Saving machines failed'));
+    return writing;
+  }
+
   Future<void> remove(Machine machine) async {
     machines.remove(machine);
+    group.machineListChanged();
     for (final key in [...tunnels.keys.where((k) => k.$1 == machine.id)]) {
       await closeTunnel(key);
     }
     _live.remove(machine.id)?.dispose();
     _sendNotifications(machine.id, const []);
     _delivered.remove(machine.id);
-    for (final key in [machine.sessionKey, machine.unlockKey]) {
+    _books.remove(machine.id);
+    for (final key in [if (!group.keepKeys(machine.keyId)) ...[machine.sessionKey, machine.unlockKey]]) {
       try {
         await device.deleteKey(key);
       } on Exception {
@@ -180,6 +257,7 @@ class AppState extends ChangeNotifier {
 
   void rename(Machine machine, String name) {
     machine.name = name;
+    group.machineListChanged();
     _changed();
   }
 
@@ -202,38 +280,48 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void addAlert(Alert alert) {
+  bool _remember(Alert alert) {
     final machine = alert.machine, id = alert.id;
     if (machine != null && id != null) {
       final ids = _delivered.putIfAbsent(machine, () => <String>{});
       if (!ids.add(id)) {
         final index = alerts.indexWhere((item) => item.machine == machine && item.id == id);
-        if (index < 0 || !alertKinds.contains(alert.kind)) return;
+        if (index < 0) return false;
         final before = alerts[index];
-        if (before.title == alert.title && before.detail == alert.detail) return;
+        if (before.kind == alert.kind && before.detail == alert.detail && before.place == alert.place) return false;
         alerts[index] = alert..seen = before.seen;
-        _notify(alert);
-        _changed();
-        return;
+        return true;
       }
       if (ids.length > 2000) ids.remove(ids.first);
     }
-    if (!alertKinds.contains(alert.kind)) return;
     alerts.insert(0, alert);
-    if (alerts.length > 100) alerts.removeLast();
-    _notify(alert);
+    if (alerts.length > 500) alerts.removeLast();
+    return true;
+  }
+
+  void addAlert(Alert alert) {
+    if (!_remember(alert)) return;
     _changed();
+    final id = alert.machine;
+    final category = switch (alert.kind) {
+      AlertKind.error => 'faults',
+      AlertKind.limit => alert.resource ?? 'updates',
+      _ => alert.kind.name,
+    };
+    if (id != null && !noticesFor(id).choices.contains(category)) return;
+    if (alert.id == null && (Platform.isAndroid || prefs.notify)) {
+      unawaited(device.notify(alert.title, alert.detail, machine: id,
+          place: alert.kind == AlertKind.agent ? 'ai' : 'overview').catchError((_) {}));
+    }
   }
 
-  void _notify(Alert alert) {
-    // Android already shows what the core sends through syncNotifications.
-    if (!prefs.notify || Platform.isAndroid && alert.id != null) return;
-    unawaited(device.notify(alert.title, alert.detail).catchError((_) {}));
-  }
-
-  void _sendNotifications(String machine, List<Json> items) {
+  void _sendNotifications(String machine, List<Json> items, {bool persist = false}) {
     final previous = _notifying[machine] ?? Future<void>.value();
-    final next = previous.then((_) => device.syncNotifications(machine, items)).catchError((_) {});
+    final saved = _writing;
+    final next = previous.then((_) async {
+      if (persist) await saved;
+      await device.syncNotifications(machine, items);
+    }).catchError((_) {});
     _notifying[machine] = next;
     unawaited(next.whenComplete(() {
       if (_notifying[machine] == next) _notifying.remove(machine);
@@ -242,23 +330,64 @@ class AppState extends ChangeNotifier {
 
   void _syncNotifications(Live live) {
     final machine = live.api.machine;
-    final active = [for (final row in live.coreAlerts ?? const <Json>[]) serverAlert(row, machine)];
-    final recent = live.recentAlerts.map((row) => serverAlert(row, machine));
-    for (final alert in [...active.reversed, ...recent.toList().reversed]) {
-      addAlert(alert);
+    if (!hasMachine(machine) || !live.noticesKnown && live.coreAlerts == null) return;
+    final book = noticesFor(machine.id), active = live.coreAlerts;
+    final allowed = Platform.isAndroid ? canNotify : prefs.notify;
+    final items = <Json>[];
+    var changed = false;
+    if (live.fetchingEvents) {
+      // The first frame is the baseline. An event arriving during the first GET is already new.
+      if (book.cursor == null) {
+        book.cursor = live.latestEnded ?? 0;
+        changed = true;
+      }
+      for (final entry in book.open.entries) {
+        items.add({'id': entry.value['summary'] ?? entry.key, 'keep': true});
+      }
+    } else if (active != null) {
+      for (final row in [...live.recentAlerts.reversed, ...active.reversed]) {
+        changed = _remember(serverAlert(row, machine)) || changed;
+      }
+      final before = book.cursor, count = book.open.length;
+      items.addAll(book.apply(machine, active, live.recentAlerts, muted: live.muteUntil != null,
+          complete: live.caughtUp, now: DateTime.now().millisecondsSinceEpoch ~/ 1000, allowed: allowed));
+      changed |= before != book.cursor || count != book.open.length || items.any((item) => item['keep'] != true);
     }
-    if (!live.noticesKnown && live.coreAlerts == null) return;
+    if (changed) _changed();
     _sendNotifications(machine.id, [
-      for (final alert in active)
-        if (alertKinds.contains(alert.kind)) {'id': alert.id, 'title': alert.title, 'text': alert.detail},
-      if (alertKinds.contains(AlertKind.agent))
+      ...items,
+      if (allowed && book.choices.contains('agent'))
         for (final notice in live.notices) requestNotification(notice, machine, deny: live.core?.has('updates') ?? true),
-    ]);
+    ], persist: changed && items.isNotEmpty);
+  }
+
+  void chooseNotice(Machine machine, String kind, bool on) {
+    final choices = noticesFor(machine.id).choices;
+    on ? choices.add(kind) : choices.remove(kind);
+    _changed();
+    final live = _live[machine.id];
+    if (live != null) _syncNotifications(live);
+  }
+
+  void permissionChanged(bool allowed) {
+    if (canNotify == allowed) return;
+    canNotify = allowed;
+    for (final live in _live.values) {
+      _syncNotifications(live);
+    }
   }
 
   Future<void> initRuntime({required bool active}) async {
     _active = active;
     background = await device.backgroundEnabled();
+    if (Platform.isAndroid) {
+      final status = await device.notificationStatus();
+      notificationDecided |= status['decided'] == true;
+      canNotify = status['permission'] == true;
+    }
+    for (final machine in machines.where(group.refused)) {
+      unawaited(group.retry(machine).catchError((Object _) {}));
+    }
     device.onRuntime = (event) async {
       switch (event['type']) {
         case 'network':
@@ -291,6 +420,15 @@ class AppState extends ChangeNotifier {
             }
           }
         case 'alerts':
+          if (event case {'machine': final String machine, 'place': final String place}) {
+            final open = openNotice;
+            if (open == null) {
+              pendingNotice = (machine, place);
+            } else {
+              open(machine, place);
+            }
+            break;
+          }
           final open = openAlerts;
           if (open == null) {
             pendingAlerts = true;
@@ -299,11 +437,18 @@ class AppState extends ChangeNotifier {
           }
       }
     };
-    if (background) _background(true);
+    if (_active || background) {
+      for (final machine in machines) {
+        liveOf(machine);
+      }
+    }
   }
 
   Future<void> setBackground(bool on) async {
+    notificationDecided = true;
+    _changed();
     await device.setBackground(on);
+    if (on) permissionChanged(true);
     _background(on);
   }
 
@@ -336,8 +481,29 @@ class AppState extends ChangeNotifier {
   }
 
   void setPrefs(void Function(Prefs prefs) change) {
+    final notify = prefs.notify;
     change(prefs);
+    if (prefs.notify != notify) {
+      for (final live in _live.values) {
+        _syncNotifications(live);
+      }
+    }
     _changed();
+  }
+
+  Future<void> setLanguage(String code) {
+    final change = _languageChange.then((_) async {
+      if (_disposed || code == prefs.language) return;
+      await loadLanguage(code);
+      prefs.language = language;
+      final writing = _writing.then((_) => _write());
+      _writing = writing.catchError((Object _) => Journal.add('Saving language failed'));
+      if (!_disposed) notifyListeners();
+      final native = device;
+      await Future.wait([writing, if (native is NativeDevice) native.setLanguage()]);
+    });
+    _languageChange = change.catchError((Object _) {});
+    return change;
   }
 
   void toggleAlert(AlertKind kind) {
@@ -363,6 +529,11 @@ class AppState extends ChangeNotifier {
   void setActive(bool active) {
     if (_active == active) return;
     _active = active;
+    if (active) {
+      for (final machine in machines) {
+        liveOf(machine);
+      }
+    }
     for (final live in _live.values) {
       if (active || background) {
         live.start(polling: active);
@@ -373,7 +544,11 @@ class AppState extends ChangeNotifier {
   }
 
   /// Completes once everything changed so far is on disk.
-  Future<void> get saved => _writing;
+  Future<void> get saved async {
+    await group.saved;
+    await _languageChange;
+    await _writing;
+  }
 
   /// Something outside the saved choices changed.
   void refreshed() {
@@ -392,6 +567,8 @@ class AppState extends ChangeNotifier {
       'selected': _selected,
       'alerts': alerts,
       'alert_kinds': [for (final kind in alertKinds) kind.name],
+      'notification_decided': notificationDecided,
+      'notifications': {for (final m in machines) m.id: noticesFor(m.id)},
       'commands': commands,
       'prefs': prefs,
       'delivered': {for (final entry in _delivered.entries) entry.key: entry.value.toList()},
@@ -406,17 +583,24 @@ class AppState extends ChangeNotifier {
     if (!await _file.exists()) return;
     try {
       final data = jsonDecode(await _file.readAsString()) as Json;
-      machines.addAll((data['machines'] as List).cast<Json>().map(Machine.fromJson));
+      machines.addAll((data['machines'] as List? ?? const []).cast<Json>().map(Machine.fromJson));
       _selected = data['selected'] as String?;
-      alerts.addAll((data['alerts'] as List).cast<Json>().map(Alert.fromJson));
-      commands.addAll((data['commands'] as List).cast<String>());
+      alerts.addAll((data['alerts'] as List? ?? const []).cast<Json>().map(Alert.fromJson));
+      commands.addAll((data['commands'] as List? ?? const []).cast<String>());
       prefs.read(data['prefs'] as Json? ?? const {});
       for (final entry in (data['delivered'] as Json? ?? const {}).entries) {
         _delivered[entry.key] = (entry.value as List).cast<String>().toSet();
       }
-      alertKinds
-        ..clear()
-        ..addAll((data['alert_kinds'] as List).cast<String>().map(AlertKind.values.byName));
+      final kinds = data['alert_kinds'] as List?;
+      if (kinds != null) {
+        alertKinds
+          ..clear()
+          ..addAll(kinds.cast<String>().map(AlertKind.values.byName));
+      }
+      notificationDecided = data['notification_decided'] == true;
+      for (final machine in machines) {
+        _books[machine.id] = NotificationBook(alertKinds, data['notifications']?[machine.id] as Json?);
+      }
     } on Object {
       // Keep a damaged file for a person to look at, and start empty.
       machines.clear();
@@ -427,6 +611,8 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    group.dispose();
     updates.stop();
     for (final tunnel in tunnels.values) {
       unawaited(tunnel.close());

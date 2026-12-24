@@ -1,33 +1,51 @@
+import '../core/i18n.dart';
+
 String two(int n) => n.toString().padLeft(2, '0');
 
 String clock(DateTime t) => '${two(t.hour)}:${two(t.minute)}';
-String dayMonth(DateTime t) => '${t.day}/${t.month}';
+String dayMonth(DateTime t) => switch (language) {
+      'en' || 'zh' || 'ja' => '${t.month}/${t.day}',
+      'de' || 'ru' => '${t.day}.${t.month}.',
+      _ => '${t.day}/${t.month}',
+    };
+
+String decimal(num value, int digits, {bool trimZero = false}) {
+  var text = value.toStringAsFixed(digits);
+  if (trimZero && text.contains('.')) text = text.replaceFirst(RegExp(r'\.?0+$'), '');
+  return const {'de', 'es', 'fr', 'id', 'pt', 'ru', 'vi'}.contains(language) ? text.replaceFirst('.', ',') : text;
+}
 
 DateTime fromSeconds(num seconds) => DateTime.fromMillisecondsSinceEpoch((seconds * 1000).round());
 
-/// "17:32" today, "Hôm qua", then the date.
+/// The time today, yesterday, or the date.
 String when(DateTime t, {DateTime? now, bool daily = false}) {
   now ??= DateTime.now();
   final days = DateTime.utc(now.year, now.month, now.day).difference(DateTime.utc(t.year, t.month, t.day)).inDays;
-  if (days == 0) return daily ? 'Hôm nay' : clock(t);
-  if (days == 1) return 'Hôm qua';
-  return t.year == now.year ? dayMonth(t) : '${dayMonth(t)}/${t.year}';
+  if (days == 0) return daily ? tr('Today') : clock(t);
+  if (days == 1) return tr('Yesterday');
+  final date = dayMonth(t);
+  if (t.year == now.year) return date;
+  return switch (language) {
+    'zh' || 'ja' => '${t.year}/$date',
+    'de' || 'ru' => '$date${t.year}',
+    _ => '$date/${t.year}',
+  };
 }
 
 String span(num seconds) {
   final minutes = seconds ~/ 60;
-  if (minutes < 1) return 'vài giây';
-  if (minutes < 60) return '$minutes phút';
-  if (minutes < 60 * 24) return '${minutes ~/ 60} giờ';
-  return '${minutes ~/ (60 * 24)} ngày';
+  if (minutes < 1) return tr('A few seconds');
+  if (minutes < 60) return trn(minutes, '{n} minute', '{n} minutes');
+  if (minutes < 60 * 24) return trn(minutes ~/ 60, '{n} hour', '{n} hours');
+  return trn(minutes ~/ (60 * 24), '{n} day', '{n} days');
 }
 
 String size(num bytes) {
   var value = bytes.toDouble();
   for (final unit in ['B', 'KB', 'MB', 'GB', 'TB']) {
     if (value < 1024 || unit == 'TB') {
-      final text = value >= 10 || unit == 'B' ? value.toStringAsFixed(0) : value.toStringAsFixed(1);
-      return '${text.replaceAll('.', ',').replaceAll(',0', '')} $unit';
+      final digits = value >= 10 || unit == 'B' ? 0 : 1;
+      return '${decimal(value, digits, trimZero: true)} $unit';
     }
     value /= 1024;
   }
@@ -60,5 +78,5 @@ final _bare = {
     for (final letter in value.split('')) letter: key
 };
 
-/// Lower case without Vietnamese marks, so that "dich vu" finds "Dịch vụ".
+/// Lower case without Vietnamese marks for search.
 String plain(String text) => text.toLowerCase().split('').map((c) => _bare[c] ?? c).join();

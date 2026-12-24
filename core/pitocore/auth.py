@@ -35,7 +35,7 @@ def message(purpose, machine_id, nonce):
 
 def load_key(text):
     try:
-        if len(text) > 256:
+        if not isinstance(text, str) or len(text) > 256:
             raise ValueError
         key = serialization.load_der_public_key(base64.b64decode(text, validate=True))
     except (ValueError, binascii.Error, TypeError, UnsupportedAlgorithm):
@@ -43,6 +43,11 @@ def load_key(text):
     if not isinstance(key, ec.EllipticCurvePublicKey) or not isinstance(key.curve, ec.SECP256R1):
         raise bad('The key must be ECDSA P-256', 'bad_key')
     return key
+
+
+def key_id(key):
+    der = key.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    return base64.b64encode(der).decode('ascii')
 
 
 def verify(key, signature, data):
@@ -118,15 +123,18 @@ class Auth:
     def open(self, device_id, nonce, signature):
         device = self._spend(nonce) and self.state.device(device_id)
         if not device or not verify(load_key(device['public_key']), signature,
-                                    message('session', self.state.machine_id, nonce)) or not self.state.seen(device_id):
+                                    message('session', self.state.machine_id, nonce)):
             raise ApiError(401, 'sign_in_failed', 'This device could not sign in')
         with self.lock:
+            if not self.state.seen(device):
+                raise ApiError(401, 'sign_in_failed', 'This device could not sign in')
             now = self.clock()
             self.sessions = {t: s for t, s in self.sessions.items() if not self._over(s, now)}
             if len(self.sessions) >= 4096:
                 raise ApiError(429, 'busy', 'Too many sessions')
             token = secrets.token_urlsafe(32)
             self.sessions[digest(token)] = {'device_id': device_id, 'start': now, 'used': now,
+                                            'keys': (device['public_key'], device['unlock_key']),
                                             'unlocked': None, 'locks': 0, 'terminal_drops': {}}
         return token, device
 
@@ -136,7 +144,7 @@ class Auth:
     def _session(self, key):
         session, now = self.sessions.get(key), self.clock()
         device = session and not self._over(session, now) and self.state.device(session['device_id'])
-        if not device:
+        if not device or session['keys'] != (device['public_key'], device['unlock_key']):
             self.sessions.pop(key, None)
             raise ApiError(401, 'signed_out', 'Sign in again')
         return session, device, now
@@ -149,6 +157,24 @@ class Auth:
             session, _, now = self._session(key)
             session['unlocked'] = now
         self.access_changed()
+
+    def rekey(self, key, public_key, unlock_key, signature, unlock_signature):
+        public, unlock = load_key(public_key), load_key(unlock_key)
+        if key_id(public) == key_id(unlock):
+            raise bad('The two keys must differ', 'bad_key')
+        with self.lock:
+            session, device, now = self._session(key)
+            if not self._unlocked(session, now):
+                raise ApiError(403, 'locked', 'Unlock with your fingerprint or PIN first')
+            data = message('rekey', self.state.machine_id, device['id'])
+            if not verify(public, signature, data) or not verify(unlock, unlock_signature, data):
+                raise ApiError(403, 'bad_signature', 'The device could not prove its keys')
+            if self.state.rekey(device, public_key, unlock_key):
+                for token, active in tuple(self.sessions.items()):
+                    if active['device_id'] == device['id']:
+                        del self.sessions[token]
+            else:
+                session['unlocked'] = now
 
     def lock_session(self, key):
         with self.lock:

@@ -2,26 +2,40 @@ import 'package:flutter/widgets.dart';
 
 import '../core/api.dart';
 import '../core/app_state.dart';
+import '../core/i18n.dart';
 import '../core/live.dart';
 import 'icons.dart';
 import 'look.dart';
 
 /// The first three belong to the whole app. The others show one machine.
 enum Section {
-  main('Trang chính', Ico.home, Hue.orange),
-  alerts('Cảnh báo', Ico.bell, Hue.rose),
-  settings('Cài đặt', Ico.gear, Hue.slate),
-  overview('Tổng quan', Ico.chart, Hue.blue),
-  docker('Docker', Ico.layers, Hue.cyan),
-  files('File', Ico.folder, Hue.teal),
-  terminal('Terminal', Ico.terminal, Hue.violet),
-  ai('AI', Ico.spark, Hue.fuchsia),
-  system('Hệ thống', Ico.chip, Hue.indigo),
-  backups('Sao lưu', Ico.backup, Hue.teal);
+  main(Ico.home, Hue.orange),
+  alerts(Ico.bell, Hue.rose),
+  settings(Ico.gear, Hue.slate),
+  overview(Ico.chart, Hue.blue),
+  docker(Ico.layers, Hue.cyan),
+  files(Ico.folder, Hue.teal),
+  terminal(Ico.terminal, Hue.violet),
+  ai(Ico.spark, Hue.fuchsia),
+  system(Ico.chip, Hue.indigo),
+  backups(Ico.backup, Hue.teal);
 
-  const Section(this.title, this.icon, this.hue);
+  const Section(this.icon, this.hue);
 
-  final String title;
+  String get title => name;
+
+  String get name => switch (this) {
+      main => tr('Home'),
+      alerts => tr('Alerts'),
+      settings => tr('Settings'),
+      overview => tr('Overview'),
+      docker => tr('Docker'),
+      files => tr('Files'),
+      terminal => tr('Terminal'),
+      ai => tr('AI'),
+      system => tr('System'),
+      backups => tr('Backups'),
+    };
   final Ico icon;
   final Hue hue;
 

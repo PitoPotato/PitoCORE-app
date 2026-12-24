@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/i18n.dart';
 import '../core/api.dart';
 import '../core/live.dart';
 import '../ui/chart.dart';
@@ -11,6 +12,7 @@ import '../ui/words.dart';
 import 'machines.dart';
 import 'services.dart';
 import 'terminal.dart';
+import 'notices.dart';
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen(this.live, {super.key});
@@ -19,8 +21,8 @@ class HomeScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (wide(context)) return _Wide(live);
-    return NavScope.of(context).history ? HistoryScreen(live) : _Phone(live);
+    if (NavScope.of(context).history) return HistoryScreen(live);
+    return wide(context) ? _Wide(live) : _Phone(live);
   }
 }
 
@@ -28,8 +30,10 @@ String uptime(Live live) {
   if (live.problem != null) return '${live.problem}';
   final seconds = live.machine?['uptime_seconds'] as num?;
   return seconds == null
-      ? 'Đang kết nối…'
-      : 'Chạy ổn suốt ${span(seconds)}${live.core == null ? ', PitoCORE cũ' : ''}';
+      ? tr('Connecting…')
+      : live.core == null
+          ? tr('Up for {duration}, older PitoCORE', {'duration': span(seconds)})
+          : tr('Up for {duration}', {'duration': span(seconds)});
 }
 
 class Levels extends StatelessWidget {
@@ -53,10 +57,10 @@ class Levels extends StatelessWidget {
         opacity: live.problem == null ? 1 : .5,
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           for (final (i, level) in [
-            Level(name: 'CPU', color: Tint.cpu, hue: Hue.orange, value: now?.cpu, height: height),
-            Level(name: 'RAM', color: Tint.ram, hue: Hue.blue, value: now?.ram, height: height, detail: pair(ram)),
-            Level(name: 'Ổ đĩa', color: Tint.disk, hue: Hue.teal, value: now?.diskPercent, height: height, detail: pair(now?.disk)),
-            Level(name: 'Nhiệt', color: Tint.heat, hue: Hue.rose, value: now?.temperature, unit: '°', height: height),
+            Level(name: tr('CPU'), color: Tint.cpu, hue: Hue.orange, value: now?.cpu, height: height),
+            Level(name: tr('RAM'), color: Tint.ram, hue: Hue.blue, value: now?.ram, height: height, detail: pair(ram)),
+            Level(name: tr('Disk'), color: Tint.disk, hue: Hue.teal, value: now?.diskPercent, height: height, detail: pair(now?.disk)),
+            Level(name: tr('Temp.'), color: Tint.heat, hue: Hue.rose, value: now?.temperature, unit: '°', height: height),
           ].indexed) ...[if (i > 0) const SizedBox(width: 12), Expanded(child: level)],
         ]));
   }
@@ -72,16 +76,18 @@ class WaitingCard extends StatelessWidget {
     final nav = NavScope.read(context);
     final first = live.notices.firstOrNull ?? live.waitingAgents.first;
     final more = live.waitingCount - 1;
+    final question = first['kind'] == 'question' || first['state'] == 'waiting_answer';
     return Block(hue: Hue.fuchsia, edge: Tint.edge, children: [
       Item(
           icon: Ico.spark,
           lit: true,
           beat: true,
-          title: '${agentName(first['agent'])} đang chờ bạn',
-          detail: '${first['kind'] == 'question' || first['state'] == 'waiting_answer' ? 'Có câu hỏi cần trả lời' : 'Xin phép chạy một việc'}'
-              '${more > 0 ? ', và $more việc khác' : ''}'),
+          title: tr('{agent} is waiting for you', {'agent': agentName(first['agent'])}),
+          detail: more == 0
+              ? (question ? tr('Has a question') : tr('Requests permission'))
+              : tr('{request}, {more}', {'request': question ? tr('Has a question') : tr('Requests permission'), 'more': trn(more, 'and {n} more item', 'and {n} more items')})),
       const SizedBox(height: 6),
-      Act('Xem và trả lời', primary: true, onTap: () => nav.open(Section.ai)),
+      Act(tr('Review and respond'), primary: true, onTap: () => nav.open(Section.ai)),
     ]);
   }
 }
@@ -96,21 +102,22 @@ class _Phone extends StatelessWidget {
     final nav = NavScope.read(context);
     final sections = sectionsOf(live);
     return Screen(
-        title: 'Tổng quan',
+        title: tr('Overview'),
         detail: uptime(live),
         onRefresh: live.refresh,
         children: [
           Levels(live),
+          NoticeSummary(live),
           if (live.problem?.code == 'offline') WakeButton(live),
           if (live.core?.has('remote_screen') == true) RemoteScreenButton(live),
           if (sections.contains(Section.ai) && live.waitingCount > 0) WaitingCard(live),
           Block(
-              title: '30 ngày qua',
-              end: _More('Chi tiết', () => nav.go(() => nav.history = true)),
+              title: tr('Past 30 days'),
+              end: _More(tr('View details'), () => nav.go(() => nav.history = true)),
               children: [SizedBox(height: 130, child: HistoryLoad(live, days: 30, small: true)), const SizedBox(height: 8), const Legend()]),
           if (sections.contains(Section.docker) && live.containers.isNotEmpty)
             Block(hue: Hue.cyan, children: [
-              const Padding(padding: EdgeInsets.fromLTRB(3, 0, 3, 8), child: Text('Docker', style: heading)),
+              Padding(padding: EdgeInsetsDirectional.fromSTEB(3, 0, 3, 8), child: Text(tr('Docker'), style: heading)),
               ServiceGrid(live, live.containers, limit: 4, onPick: (s) => nav.go(() {
                     nav.section = Section.docker;
                     nav.service = s['id'] as String;
@@ -119,8 +126,8 @@ class _Phone extends StatelessWidget {
           Block(hue: Hue.indigo, children: [
             Item(
                 icon: Section.system.icon,
-                title: 'Hệ thống',
-                detail: live.windows ? 'Tiến trình, nhật ký' : 'Dịch vụ hệ thống, tiến trình, cổng, nhật ký',
+                title: tr('System'),
+                detail: live.windows ? tr('Processes and logs') : tr('System services, processes, ports and logs'),
                 end: const Icn(Ico.next),
                 onTap: () => nav.open(Section.system)),
           ]),
@@ -146,7 +153,7 @@ class _More extends StatelessWidget {
           ])));
 }
 
-const _ranges = [('24 giờ', 1), ('7 ngày', 7), ('30 ngày', 30), ('1 năm', 365)];
+List<(String, int)> get _ranges => [(tr('24 hours'), 1), (tr('7 days'), 7), (tr('30 days'), 30), (tr('1 year'), 365)];
 
 class HistoryLoad extends StatelessWidget {
   const HistoryLoad(this.live, {super.key, required this.days, this.small = false, this.table = false});
@@ -175,7 +182,7 @@ class HistoryLoad extends StatelessWidget {
           Block(children: [
             SizedBox(height: 290, child: chart),
             const SizedBox(height: 6),
-            const Text('Trục đứng: % với CPU, RAM, ổ đĩa và °C với nhiệt độ', textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, color: Tint.muted)),
+            Text(tr('Vertical axis: % for CPU, RAM and disk, °C for temperature'), textAlign: TextAlign.center, style: TextStyle(fontSize: 12.5, color: Tint.muted)),
           ]),
           const SizedBox(height: 14),
           Block(children: [_Table(history, live)]),
@@ -199,16 +206,16 @@ class _Table extends StatelessWidget {
           for (final cell in cells) Padding(padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 3), child: cell)
         ]);
     Text number(double? value, String unit) =>
-        Text(value == null ? '–' : '${value.round()}$unit', textAlign: TextAlign.right, style: strong);
+        Text(value == null ? '–' : '${value.round()}$unit', textAlign: TextAlign.end, style: strong);
     return Table(
         columnWidths: const {0: FlexColumnWidth(1.5), 1: FlexColumnWidth(), 2: FlexColumnWidth(1.2), 3: FlexColumnWidth(1.1)},
         defaultVerticalAlignment: TableCellVerticalAlignment.middle,
         children: [
-          row(first: true, const [
-            Text('Thông số', style: small),
-            Text('TB', textAlign: TextAlign.right, style: small),
-            Text('Cao nhất', textAlign: TextAlign.right, style: small),
-            Text('Lúc này', textAlign: TextAlign.right, style: small),
+          row(first: true, [
+            Text(tr('Metric'), style: small),
+            Text(tr('Avg.'), textAlign: TextAlign.end, style: small),
+            Text(tr('Peak'), textAlign: TextAlign.end, style: small),
+            Text(tr('Now'), textAlign: TextAlign.end, style: small),
           ]),
           for (final (i, s) in history.series.indexed)
             row([
@@ -231,18 +238,19 @@ class HistoryScreen extends StatefulWidget {
 }
 
 class _HistoryScreenState extends State<HistoryScreen> {
-  var _range = 2;
+  var _range = 0;
 
   @override
   Widget build(BuildContext context) {
     final nav = NavScope.read(context);
-    final now = DateTime.now(), days = _ranges[_range].$2;
+    final ranges = _ranges;
+    final now = DateTime.now(), days = ranges[_range].$2;
     return Screen(
-        title: 'Theo dõi',
-        detail: '${widget.live.api.machine.name}, ${dayMonth(now.subtract(Duration(days: days)))} đến ${dayMonth(now)}',
+        title: tr('Monitoring'),
+        detail: tr('{machine}, {start} to {end}', {'machine': widget.live.api.machine.name, 'start': dayMonth(now.subtract(Duration(days: days))), 'end': dayMonth(now)}),
         onBack: nav.back,
         children: [
-          Segments([for (final r in _ranges) r.$1], index: _range, onChange: (i) => setState(() => _range = i)),
+          Segments([for (final r in ranges) r.$1], index: _range, onChange: (i) => setState(() => _range = i)),
           HistoryLoad(widget.live, days: days, table: true),
         ]);
   }
@@ -275,16 +283,19 @@ class _WideState extends State<_Wide> {
               SizedBox(
                   width: left,
                   child: Panel(
-                      title: 'Tổng quan',
+                      title: tr('Overview'),
                       detail: uptime(live),
-                      end: Round(Ico.restart, size: 44, label: 'Tải lại', onTap: live.refresh),
+                      end: Round(Ico.restart, size: 44, label: tr('Refresh'), onTap: live.refresh),
                       child: LayoutBuilder(
                           builder: (context, box) => SingleChildScrollView(
-                              child: Levels(live, height: (box.maxHeight - 82).clamp(90, 260), details: true))))),
+                              child: Column(children: [
+                                Levels(live, height: (box.maxHeight - 82).clamp(90, 260), details: true),
+                                NoticeSummary(live),
+                              ]))))),
               const SizedBox(width: 16),
               Expanded(
                   child: Panel(
-                      title: 'Theo dõi dài hạn',
+                      title: tr('Long-term monitoring'),
                       end: SizedBox(
                           width: 360,
                           child: Segments([for (final r in _ranges) r.$1],
@@ -299,9 +310,9 @@ class _WideState extends State<_Wide> {
                 width: left,
                 child: Panel(
                     hue: Hue.cyan,
-                    title: 'Docker',
+                    title: tr('Docker'),
                     end: live.containers.length > 8
-                        ? Act('Tất cả', height: 44, onTap: () => nav.open(Section.docker))
+                        ? Act(tr('All'), height: 44, onTap: () => nav.open(Section.docker))
                         : null,
                     child: SingleChildScrollView(
                         child: ServiceGrid(live, live.containers, limit: 8, onPick: (s) => nav.go(() {
@@ -318,8 +329,8 @@ class _WideState extends State<_Wide> {
                 child: LayoutBuilder(builder: (context, box) => box.maxHeight < 130 ? const SizedBox.shrink() : Panel(
                     hue: Hue.violet,
                     dark: true,
-                    title: session == null ? 'Terminal' : 'Terminal, ${session['name']}',
-                    end: Act('Mở lớn',
+                    title: session == null ? tr('Terminal') : tr('Terminal, {name}', {'name': session['name']}),
+                    end: Act(tr('Expand'),
                         height: 44,
                         onTap: () => nav.go(() {
                               nav.section = Section.terminal;
@@ -330,8 +341,8 @@ class _WideState extends State<_Wide> {
                         permission: 'terminal',
                         ask: false,
                         builder: (context) => session == null
-                            ? Note('Chưa có phiên nào.',
-                                icon: Ico.terminal, action: 'Terminal mới', onTap: () => newSession(context, live))
+                            ? Note(tr('No sessions yet.'),
+                                icon: Ico.terminal, action: tr('New terminal'), onTap: () => newSession(context, live))
                             : SessionTerm(live, session['id'] as String, key: ValueKey(session['id']))))))
           ])),
         ])),

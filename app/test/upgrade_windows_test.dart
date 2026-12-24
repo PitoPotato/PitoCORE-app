@@ -25,7 +25,7 @@ void main() {
   });
 
   test('old cores retain existing sections and Windows selects C as the main disk', () {
-    final api = FakeApi(fixture('old', 'Máy thử'), FakeDevice());
+    final api = FakeApi(fixture('old', 'Orchard PC'), FakeDevice());
     final live = Live(api, onAlert: (_) {});
     addTearDown(live.dispose);
     expect(live.terminalWindows, isTrue);
@@ -49,7 +49,7 @@ void main() {
       ..physicalSize = const Size(390, 844)
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final sleeping = fixture('pc', 'Máy Windows')
+    final sleeping = fixture('pc', 'Harbor PC')
       ..rememberNetwork([
         {'name': 'Ethernet', 'mac': '02:00:00:00:00:10', 'wired': true, 'up': true},
       ])
@@ -58,8 +58,8 @@ void main() {
     expect(restored.network, sleeping.network);
     expect(restored.wakeRelay, 'preferred');
     final device = FakeDevice();
-    final other = FakeApi(fixture('other', 'Máy gửi khác'), device);
-    final preferred = FakeApi(fixture('preferred', 'Máy gửi đã dùng'), device);
+    final other = FakeApi(fixture('other', 'Orchard Server'), device);
+    final preferred = FakeApi(fixture('preferred', 'Cedar Server'), device);
     final target = SleepingApi(restored, device);
     for (final relay in [other, preferred]) {
       (relay.answers['/machine'] as Json)['core'] = {
@@ -82,19 +82,19 @@ void main() {
     await tester.pumpWidget(PitoApp(state, nav: nav));
     await tester.pump();
     expect(live.problem?.code, 'offline');
-    await tester.tap(find.widgetWithText(WakeButton, 'Bật máy'));
+    await tester.tap(find.widgetWithText(WakeButton, 'Wake this machine'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Gửi tín hiệu bật máy'));
+    await tester.tap(find.text('Send wake signal'));
     await tester.pump();
     final call = preferred.calls.singleWhere((call) => call.$2 == '/wake');
     expect(call.$1, 'POST');
     expect(call.$3, {'mac': '02:00:00:00:00:10'});
     expect(other.calls.where((call) => call.$2 == '/wake'), isEmpty);
-    expect(find.textContaining('Đang chờ máy'), findsOneWidget);
+    expect(find.textContaining('Waiting for the machine'), findsOneWidget);
     target.sleeping = false;
     await tester.pump(const Duration(seconds: 4));
     await tester.pump();
-    expect(find.text('Máy đã kết nối.'), findsOneWidget);
+    expect(find.text('The machine is connected.'), findsOneWidget);
   });
 
   testWidgets('Windows file browser follows crumbs and preserves the requested drive path', (tester) async {
@@ -103,7 +103,7 @@ void main() {
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final device = FakeDevice();
-    final api = DriveApi(fixture('drive-pc', 'Máy Windows'), device);
+    final api = DriveApi(fixture('drive-pc', 'Harbor PC'), device);
     (api.answers['/machine'] as Json)['core'] = {
       'platform': 'windows', 'version': '0.3.0', 'features': ['wake', 'remote_screen'],
     };
@@ -133,7 +133,7 @@ void main() {
         ..devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       final device = FakeDevice();
-      final api = DriveApi(fixture('windows', 'Máy Windows'), device);
+      final api = DriveApi(fixture('windows', 'Harbor PC'), device);
       (api.answers['/machine'] as Json)['core'] = {
         'platform': 'windows', 'version': '0.3.0', 'features': ['wake', 'remote_screen'],
       };
@@ -147,31 +147,31 @@ void main() {
       });
       await tester.pumpWidget(PitoApp(state, nav: nav));
       await tester.pumpAndSettle();
-      await tester.tap(find.bySemanticsLabel('Tùy chọn Tài liệu'));
+      await tester.tap(find.bySemanticsLabel('Options for Tài liệu'));
       await tester.pumpAndSettle();
-      expect(find.text('Đổi tên'), findsOneWidget);
-      expect(find.text('Bỏ vào thùng rác'), findsNothing);
-      Navigator.of(tester.element(find.text('Đổi tên'))).pop();
+      expect(find.text('Rename'), findsOneWidget);
+      expect(find.text('Move to trash'), findsNothing);
+      Navigator.of(tester.element(find.text('Rename'))).pop();
       await tester.pumpAndSettle();
       await nav.open(Section.system);
       await tester.pumpAndSettle();
-      expect(find.text('Tiến trình'), findsOneWidget);
-      expect(find.text('Cổng'), findsNothing);
-      expect(find.text('Cổng đang mở'), findsNothing);
+      expect(find.text('Processes'), findsOneWidget);
+      expect(find.text('Ports'), findsNothing);
+      expect(find.text('Open ports'), findsNothing);
       await nav.go(() {
         nav.section = Section.terminal;
         nav.session = r'$1';
       });
       await tester.pumpAndSettle();
       expect(find.text('claude'), findsWidgets);
-      expect(find.text('Chia ô'), findsNothing);
-      expect(find.bySemanticsLabel('Ô trong cửa sổ'), findsNothing);
-      expect(find.bySemanticsLabel('Gửi file'), findsNothing);
-      expect(find.text('Gửi file'), findsNothing);
+      expect(find.text('Split pane'), findsNothing);
+      expect(find.bySemanticsLabel('Panes in this window'), findsNothing);
+      expect(find.bySemanticsLabel('Send file'), findsNothing);
+      expect(find.text('Send file'), findsNothing);
       expect(api.calls.where((c) => c.$2.contains('/windows') || c.$2 == '/ports'), isEmpty);
       await api.terminal.end(4005);
       await tester.pumpAndSettle();
-      expect(find.text('Thiết bị khác đã mở phiên terminal này.'), findsOneWidget);
+      expect(find.text('Another device opened this terminal session.'), findsOneWidget);
       await tester.pump(const Duration(seconds: 8));
       expect(api.attachments, 1);
     });
@@ -217,7 +217,7 @@ class DriveApi extends FakeApi {
         'parent': folder == r'C:\data' ? null : r'C:\data',
         'entries': [
           if (folder == r'C:\data') <String, dynamic>{
-            'name': 'Tài liệu', 'path': r'C:\data\Tài liệu', 'folder': true,
+        'name': 'Tài liệu', 'path': r'C:\data\Tài liệu', 'folder': true,
           },
         ],
       };

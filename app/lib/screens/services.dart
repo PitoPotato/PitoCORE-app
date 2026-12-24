@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/api.dart';
 import '../core/app_state.dart';
+import '../core/i18n.dart';
 import '../core/live.dart';
 import '../ui/common.dart';
 import '../ui/glass.dart';
@@ -29,13 +30,13 @@ import '../ui/icons.dart';
 bool isUp(Json service) => const {'running', 'active', 'restarting', 'activating', 'reloading'}.contains(service['state']);
 
 String serviceState(Json service) {
-  if (service['health'] == 'unhealthy') return 'Không khỏe';
+  if (service['health'] == 'unhealthy') return tr('Unhealthy');
   return switch (service['state']) {
-    'running' || 'active' => 'Đang chạy',
-    'restarting' || 'activating' || 'reloading' => 'Đang mở',
-    'paused' => 'Tạm dừng',
-    'failed' || 'dead' => 'Bị lỗi',
-    _ => service['ok'] == false && service['kind'] == 'systemd' ? 'Bị lỗi' : 'Đang dừng',
+    'running' || 'active' => tr('Running'),
+    'restarting' || 'activating' || 'reloading' => tr('Starting'),
+    'paused' => tr('Paused'),
+    'failed' || 'dead' => tr('Error'),
+    _ => service['ok'] == false && service['kind'] == 'systemd' ? tr('Error') : tr('Not running'),
   };
 }
 
@@ -55,7 +56,7 @@ class ServiceGrid extends StatelessWidget {
       ..sort((a, b) => rank(a) != rank(b) ? rank(a) - rank(b) : '${a['name']}'.compareTo('${b['name']}'));
     if (limit != null) rows = rows.take(limit!).toList();
     if (rows.isEmpty) {
-      return Note(live.machine == null ? '${live.problem ?? 'Đang tải…'}' : 'Chưa có gì ở đây.');
+      return Note(live.machine == null ? live.problem?.toString() ?? tr('Loading…') : tr('Nothing here yet.'));
     }
     return LayoutBuilder(builder: (context, box) {
       final columns = (box.maxWidth / 78).floor().clamp(3, 10);
@@ -75,11 +76,11 @@ class ServiceGrid extends StatelessWidget {
 
 /// A service of the system itself, over whatever page is open.
 Future<void> showUnit(BuildContext context, Live live, String id) =>
-    sheet<void>(context, title: 'Dịch vụ hệ thống', width: 640, builder: (context) {
+    sheet<void>(context, title: tr('System services'), width: 640, builder: (context) {
       // Follows the state while it is open.
       Scope.of(context);
       final unit = live.units.where((s) => s['id'] == id).firstOrNull;
-      return unit == null ? const Note('Dịch vụ này không còn.') : ServiceDetail(live, unit);
+      return unit == null ? Note(tr('This service is no longer available.')) : ServiceDetail(live, unit);
     });
 
 class ServiceDetail extends StatefulWidget {
@@ -100,13 +101,13 @@ class _ServiceDetailState extends State<ServiceDetail> {
     final service = widget.service, name = service['name'] as String;
     String? typed;
     if (service['protected'] == true && action != 'start') {
-      typed = await askText(context, action == 'stop' ? 'Dừng $name?' : 'Chạy lại $name?',
-          note: 'Đây là dịch vụ được bảo vệ. Gõ đúng tên $name để tiếp tục.',
+      typed = await askText(context, action == 'stop' ? tr('Stop {name}?', {'name': name}) : tr('Restart {name}?', {'name': name}),
+          note: tr('This service is protected. Enter the exact name {name} to continue.', {'name': name}),
           exact: name,
-          action: action == 'stop' ? 'Dừng' : 'Chạy lại');
+          action: action == 'stop' ? tr('Stop') : tr('Restart'));
       if (typed == null) return;
     } else if (action == 'stop') {
-      if (!await confirm(context, 'Dừng $name?', 'Dịch vụ sẽ ngừng cho tới khi bạn chạy lại.', 'Dừng')) return;
+      if (!await confirm(context, tr('Stop {name}?', {'name': name}), tr('The service will stop until you start it again.'), tr('Stop'))) return;
     }
     if (!mounted) return;
     setState(() => _doing = action);
@@ -118,7 +119,7 @@ class _ServiceDetailState extends State<ServiceDetail> {
     if (mounted) setState(() => _doing = null);
   }
 
-  Widget _log(String text, double height) => Well(text.trimRight().isEmpty ? 'Log trống.' : text.trimRight(), maxHeight: height, end: true);
+  Widget _log(String text, double height) => Well(text.trimRight().isEmpty ? tr('The log is empty.') : text.trimRight(), maxHeight: height, end: true);
 
   @override
   Widget build(BuildContext context) {
@@ -126,8 +127,8 @@ class _ServiceDetailState extends State<ServiceDetail> {
     final allowed = service['can_control'] == true && (api.permissions.value == null || api.can('control'));
     final detail = [
       '${service['detail'] ?? ''}',
-      if (service['project'] != null) 'dự án ${service['project']}',
-      if (service['protected'] == true) 'được bảo vệ',
+      if (service['project'] != null) tr('project {project}', {'project': service['project']}),
+      if (service['protected'] == true) tr('protected'),
     ].where((t) => t.isNotEmpty).join(', ');
     final log = Load<Json>(
         api: api,
@@ -144,7 +145,7 @@ class _ServiceDetailState extends State<ServiceDetail> {
           Text(detail, maxLines: 2, overflow: TextOverflow.ellipsis, style: small),
         ])),
         const SizedBox(width: 10),
-        Text(service['health'] == 'healthy' ? 'Khỏe' : serviceState(service),
+        Text(service['health'] == 'healthy' ? tr('Healthy') : serviceState(service),
             style: strong.copyWith(color: service['ok'] == false ? Tint.removed : isUp(service) ? Tint.added : Tint.muted)),
       ]),
       const SizedBox(height: 12),
@@ -153,21 +154,21 @@ class _ServiceDetailState extends State<ServiceDetail> {
       Row(children: [
         if (allowed) ...[
           Expanded(
-              child: Act(_doing != null ? 'Đang làm…' : (up ? 'Chạy lại' : 'Chạy'),
+              child: Act(_doing != null ? tr('Working…') : (up ? tr('Restart') : tr('Start')),
                   icon: up && !widget.tall ? null : (up ? Ico.restart : Ico.power),
                   primary: true,
                   onTap: _doing != null ? null : () => _act(up ? 'restart' : 'start'))),
           if (up) ...[
             const SizedBox(width: 10),
-            Expanded(child: Act('Dừng', onTap: _doing != null ? null : () => _act('stop'))),
+            Expanded(child: Act(tr('Stop'), onTap: _doing != null ? null : () => _act('stop'))),
           ],
         ],
         if (!widget.tall) ...[
           if (allowed) const SizedBox(width: 10),
           Expanded(
-              child: Act('Xem log',
+              child: Act(tr('View log'),
                   onTap: () => sheet<void>(context,
-                      title: 'Log ${service['name']}',
+                      title: tr('Log for {name}', {'name': service['name']}),
                       width: 900,
                       builder: (context) => Load<Json>(
                           api: api,
@@ -179,7 +180,7 @@ class _ServiceDetailState extends State<ServiceDetail> {
       ]),
       if (service['can_control'] != true) ...[
         const SizedBox(height: 10),
-        const Text('Dịch vụ này chỉ được xem, theo cài đặt trên máy chủ.', style: small),
+        Text(tr('Server settings allow read-only access to this service.'), style: small),
       ],
     ]);
   }

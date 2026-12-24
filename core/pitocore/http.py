@@ -14,7 +14,7 @@ from urllib.parse import quote
 
 from aiohttp import WSCloseCode, web
 
-from . import API_VERSION, FEATURES, PLATFORM, VERSION, ports, wake
+from . import API_VERSION, FEATURES, PLATFORM, VERSION, group, ports, wake
 from .agents import Agents
 from .alerts import Alerts
 from .backup_store import CLIENT as STORE_CLIENT, KIND as STORE_KIND, NAME as STORE_NAME, BackupStore
@@ -68,9 +68,10 @@ def string(data, key, limit=4096, optional=False):
     return value
 
 
-async def body(request):
+async def body(request, *, strict=False):
     try:
-        data = json.loads((await request.read()).decode('utf-8'))
+        raw = (await request.read()).decode('utf-8')
+        data = group.json_object(raw) if strict else json.loads(raw)
     except (ValueError, UnicodeError, RecursionError):
         raise bad('Expected a JSON object') from None
     if not isinstance(data, dict):
@@ -146,6 +147,7 @@ class Core:
         self.terminal = terminal if terminal is not None else (
             TerminalWindows(self.files) if PLATFORM == 'windows' else Terminal(self.files))
         self.events = Events(auth)
+        self.mailboxes = group.Mailboxes(auth.clock)
         self.wake = wake.Wake()
         self.alerts = Alerts(state, self.events, state.clock)
         self.jobs = Jobs(state, self.events)
@@ -176,6 +178,7 @@ class Core:
                 if request.content_length is not None and request.content_length > JSON_LIMIT:
                     raise ApiError(413, 'too_large', 'The JSON body exceeds 64 KiB')
                 if request.can_read_body and name not in ('pair', 'pair_status', 'session', 'unlock',
+                                                          'group_submit', 'device_rekey', 'join_put', 'join_post',
                                                           'service_action', 'mkdir', 'file_save', 'file_move',
                                                           'terminal_create',
                                                           'terminal_rename', 'terminal_end', 'terminal_new_window',
@@ -280,6 +283,44 @@ class Core:
         await asyncio.to_thread(self.auth.close, request[AUTH_KEY])
         return web.Response(status=204)
 
+    async def group_list(self, request):
+        return web.json_response(await asyncio.to_thread(self.state.group))
+
+    async def group_submit(self, request):
+        try:
+            envelope = await body(request, strict=True)
+        except ApiError as error:
+            await asyncio.to_thread(self.state.audit, None, 'group.statement', None, error.code)
+            raise
+        await asyncio.to_thread(self.state.apply_statement, envelope)
+        return web.Response(status=204)
+
+    async def device_rekey(self, request):
+        async with self.audit(request, 'device.rekey', request[DEVICE]['id']):
+            data = await body(request, strict=True)
+            group.fields(data, 'public_key', 'unlock_key', 'signature', 'unlock_signature')
+            await asyncio.to_thread(self.auth.rekey, request[AUTH_KEY], string(data, 'public_key', 256),
+                                    string(data, 'unlock_key', 256), string(data, 'signature', 128),
+                                    string(data, 'unlock_signature', 128))
+        return web.json_response({'device_id': request[DEVICE]['id']})
+
+    async def device_revoke(self, request):
+        if not await asyncio.to_thread(self.state.revoke, request.match_info['id'], request[DEVICE]):
+            raise ApiError(404, 'not_found', 'Device not found')
+        return web.Response(status=204)
+
+    async def join_put(self, request):
+        data = await body(request, strict=True) if request.can_read_body else {}
+        self.mailboxes.put(request.match_info['id'], request[DEVICE]['id'], data)
+        return web.Response(status=204)
+
+    async def join_post(self, request):
+        self.mailboxes.post(request.match_info['id'], await body(request, strict=True))
+        return web.Response(status=204)
+
+    async def join_get(self, request):
+        return web.json_response(self.mailboxes.get(request.match_info['id']), headers={'Cache-Control': 'no-store'})
+
     async def machine(self, request):
         features = FEATURES + (('backup_store',) if self.config.backup_store is not None else ())
         core = dict(version=VERSION, platform=PLATFORM, features=sorted(features))
@@ -295,8 +336,16 @@ class Core:
             raise ApiError(409, 'unsupported', 'Screen access is unavailable on this machine')
         return web.json_response(await wake.screen())
 
+    async def monitor(self, request):
+        return web.json_response(self.watch.monitor(self.metrics.seconds))
+
     async def alert_list(self, request):
         return web.json_response(await self.alerts.snapshot())
+
+    async def alert_test(self, request):
+        identifier = await self.alerts.event('test', 'machine', 'info', 'Test notification', {},
+                                             device=request[DEVICE]['id'])
+        return web.json_response({'id': identifier})
 
     async def alert_settings(self, request):
         return web.json_response(await self.watch.settings())
@@ -358,8 +407,12 @@ class Core:
         return web.json_response(services)
 
     async def service_logs(self, request):
-        return web.json_response({'text': await self.services.logs(request.match_info['id'],
-                                                                  number(request, 'lines', 200))})
+        timestamps = request.query.get('timestamps', 'true')
+        since = number(request, 'since', 0) if 'since' in request.query else None
+        if timestamps not in ('true', 'false') or since is not None and not 0 <= since <= 2**31 - 1:
+            raise bad('Expected boolean timestamps and nonnegative seconds for since')
+        return web.json_response({'text': await self.services.logs(
+            request.match_info['id'], number(request, 'lines', 200), timestamps == 'true', since)})
 
     async def service_action(self, request):
         service_id, action = request.match_info['id'], request.match_info['action']
@@ -1022,18 +1075,12 @@ class Core:
         return ws
 
     async def monitor_events(self, kind, interval):
-        version = None
         while True:
             await self.events.interest.wait()
             try:
                 if kind == 'services':
                     self.publish_services(await (self.services.list() if self.services.cache is None else self.services.event_list()))
                 else:
-                    # The CLI pushes revokes. data_version also detects other processes writing the database.
-                    current = (await asyncio.to_thread(self.state.one, 'PRAGMA data_version'))[0]
-                    if version is not None and current != version:
-                        self.events.access_changed()
-                    version = current
                     if PLATFORM == 'windows':
                         terminals = await self.terminal.sessions()
                         self.events.publish('terminal', {'sessions': terminals[:TERMINAL_LIMIT]},
@@ -1051,6 +1098,18 @@ class Core:
                 log_failure('Event snapshot failed', error)
             await asyncio.sleep(interval)
 
+    async def monitor_access(self, version):
+        while True:
+            await asyncio.sleep(2 if PLATFORM == 'windows' else 5)
+            # The Linux CLI also signals the service through the hook socket.
+            try:
+                current = (await asyncio.to_thread(self.state.one, 'PRAGMA data_version'))[0]
+                if current != version:
+                    self.events.access_changed()
+                version = current
+            except Exception as error:
+                log_failure('Device access check failed', error)
+
 ROUTES = (
     ('GET', '/hello', None, 'hello'),
     ('POST', '/pair', None, 'pair'),
@@ -1060,12 +1119,21 @@ ROUTES = (
     ('POST', '/auth/unlock', 'session', 'unlock'),
     ('POST', '/auth/lock', 'session', 'lock'),
     ('DELETE', '/auth/session', 'session', 'sign_out'),
+    ('GET', '/group', 'view', 'group_list'),
+    ('POST', '/group', 'view', 'group_submit'),
+    ('PUT', '/devices/me/keys', 'session', 'device_rekey'),
+    ('DELETE', '/devices/{id}', 'terminal', 'device_revoke'),
+    ('PUT', '/join/{id}', 'terminal', 'join_put'),
+    ('POST', '/join/{id}', None, 'join_post'),
+    ('GET', '/join/{id}', None, 'join_get'),
     ('GET', '/machine', 'view', 'machine'),
     ('GET', '/machine/screen', 'control', 'machine_screen'),
     ('GET', '/machine/history', 'view', 'machine_history'),
     ('GET', '/machine/processes', 'view', 'machine_processes'),
     ('POST', '/wake', 'control', 'wake_machine'),
+    ('GET', '/monitor', 'view', 'monitor'),
     ('GET', '/alerts', 'view', 'alert_list'),
+    ('POST', '/alerts/test', 'view', 'alert_test'),
     ('GET', '/alerts/settings', 'view', 'alert_settings'),
     ('PUT', '/alerts/settings', 'control', 'alert_configure'),
     ('GET', '/updates', 'view', 'update_list'),
@@ -1173,8 +1241,10 @@ async def collect_metrics(app):
 
     async def observe(sample):
         try:
-            await core.watch.sample(sample)
+            await core.watch.sample(sample, history)
+            core.watch.problem = None
         except Exception as error:
+            core.watch.problem = 'sample_failed'
             log_failure('Alert sampling failed', error)
 
     metrics.on_sample = observe
@@ -1221,10 +1291,12 @@ async def collect_events(app):
     core.auth.on_access_change = core.state.on_revoke = notify
     try:
         async with core.agents.listen():
-            tasks = [asyncio.create_task(core.monitor_events('tmux', 5))]
+            version = (await asyncio.to_thread(core.state.one, 'PRAGMA data_version'))[0]
+            tasks = [asyncio.create_task(core.monitor_events('tmux', 5)), asyncio.create_task(core.monitor_access(version))]
             if PLATFORM != 'windows':
                 tasks.append(asyncio.create_task(core.monitor_events('services', 15)))
             tasks.append(asyncio.create_task(core.watch.run(core.publish_services, core.events.interest)))
+            tasks.append(asyncio.create_task(core.watch.expire_mute()))
             tasks.append(asyncio.create_task(maintain_updates()))
             try:
                 yield

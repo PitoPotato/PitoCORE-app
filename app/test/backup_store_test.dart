@@ -15,7 +15,7 @@ final _pc = Machine(
   url: 'https://fixture-pc.fixture-tailnet.ts.net',
   deviceId: 'fixture-device',
   keyId: 'fixture-key',
-  name: 'PC này',
+  name: 'Harbor PC',
 );
 const _client = 'fixture-client';
 const _secret = 'synthetic-store-secret';
@@ -38,7 +38,7 @@ class StoreApi extends fixtures.FakeApi {
     'kind': 'pitocore',
     'location': _pc.url,
     'machine_id': _pc.id,
-    'name': 'Kho PC',
+    'name': 'Harbor repository',
     'ready': waiting,
   };
 
@@ -59,7 +59,7 @@ class StoreApi extends fixtures.FakeApi {
           'free': 2048,
           'size': 1024,
           'clients': [
-            {'id': _client, 'name': 'Máy gửi thử', 'last_contact': null, 'revoked': false},
+            {'id': _client, 'name': 'Orchard Server', 'last_contact': null, 'revoked': false},
           ],
         };
       case ('POST', '/backup-store/clients'):
@@ -72,7 +72,7 @@ class StoreApi extends fixtures.FakeApi {
           'repositories': [if (waiting) repository],
           'places': <String>[],
           'plans': [
-            if (waiting) {'id': 'plan', 'name': 'Lịch PC', 'repository': 'repo', 'state': 'waiting'},
+            if (waiting) {'id': 'plan', 'name': 'Harbor backup schedule', 'repository': 'repo', 'state': 'waiting'},
           ],
         };
       case ('POST', '/backups/repositories'):
@@ -128,20 +128,20 @@ void main() {
     final record = <(String, String, Object?)>[];
     final api = StoreApi(fixtures.machine, fixtures.FakeDevice(), record: record);
     await render(tester, api);
-    await tap(tester, 'Chọn nơi lưu');
-    await tester.enterText(find.byType(TextField).first, 'Kho PC');
-    await tap(tester, 'Nơi lưu');
-    await tester.tap(find.text('Chọn máy').hitTestable().first);
+    await tap(tester, 'Choose backup destination');
+    await tester.enterText(find.byType(TextField).first, 'Harbor repository');
+    await tap(tester, 'Backup destination');
+    await tester.tap(find.text('Choose machine').hitTestable().first);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    await tap(tester, 'PC này');
-    expect(find.text('Còn trống 2 KB'), findsOneWidget);
-    await tap(tester, 'Tiếp tục');
-    expect(find.text('Cất mật khẩu kho'), findsOneWidget);
+    await tap(tester, 'Harbor PC');
+    expect(find.text('2 KB free'), findsOneWidget);
+    await tap(tester, 'Continue');
+    expect(find.text('Save the repository password'), findsOneWidget);
     expect(find.text(_secret), findsNothing);
     final sent = record.singleWhere((call) => call.$1 == 'POST' && call.$2 == '/backups/repositories').$3 as Json;
     expect(sent, {
-      'name': 'Kho PC',
+      'name': 'Harbor repository',
       'kind': 'pitocore',
       'location': _pc.url,
       'machine_id': _pc.id,
@@ -156,19 +156,19 @@ void main() {
     expect(sectionsOf(live), contains(Section.backups));
     live.dispose();
     await render(tester, api);
-    expect(find.text('Kho nhận sao lưu'), findsOneWidget);
-    expect(find.text('Máy gửi thử'), findsOneWidget);
-    expect(find.text('Chưa kết nối'), findsOneWidget);
+    expect(find.text('Backup storage'), findsOneWidget);
+    expect(find.text('Orchard Server'), findsOneWidget);
+    expect(find.text('Never connected'), findsOneWidget);
     expect(api.record.where((row) => row.$2 == '/backups'), isEmpty);
   });
 
   testWidgets('a waiting run offers Wake-on-LAN without reporting success', (tester) async {
     final api = StoreApi(fixtures.machine, fixtures.FakeDevice(), record: [], waiting: true);
     await render(tester, api);
-    expect(find.textContaining('Đang chờ PC bật, bản sao gần nhất'), findsOneWidget);
-    await tap(tester, 'Sao lưu ngay');
-    expect(find.text('Đã xong'), findsNothing);
-    await tap(tester, 'Bật PC');
+    expect(find.textContaining('Waiting for the PC to turn on. Latest backup:'), findsOneWidget);
+    await tap(tester, 'Back up now');
+    expect(find.text('Finished'), findsNothing);
+    await tap(tester, 'Wake PC');
     expect(api.record.singleWhere((row) => row.$2 == '/wake').$3, {'mac': '02:00:00:00:00:01'});
   });
 
@@ -179,8 +179,8 @@ void main() {
     final receiver = StoreApi(_pc, device, record: calls);
     addTearDown(sender.close);
     addTearDown(receiver.close);
-    await expectLater(provisionBackupStore(sender, receiver, 'Kho PC'), throwsA(isA<ApiError>()));
+    await expectLater(provisionBackupStore(sender, receiver, 'Harbor repository'), throwsA(isA<ApiError>()));
     expect((calls.last.$1, calls.last.$2), ('DELETE', '/backup-store/clients/$_client'));
-    expect(calls.last.$3, {'confirm': 'homeserver · Kho PC'});
+    expect(calls.last.$3, {'confirm': 'homeserver · Harbor repository'});
   });
 }

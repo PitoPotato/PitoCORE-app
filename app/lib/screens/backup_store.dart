@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../core/i18n.dart';
 import '../core/api.dart';
 import '../core/app_state.dart';
 import '../ui/common.dart';
@@ -19,33 +20,32 @@ class BackupStorePanel extends StatelessWidget {
     api: api,
     from: (ask) => api.get('/backup-store', ask: ask),
     builder: (context, data, reload) => Block(
-      title: 'Kho nhận sao lưu',
-      end: Round(Ico.restart, label: 'Tải lại kho nhận sao lưu', onTap: reload),
+      title: tr('Backup storage'),
+      end: Round(Ico.restart, label: tr('Refresh backup storage'), onTap: reload),
       children: [
         Item(
           icon: Ico.backup,
-          title: 'Đã lưu ${size(data['size'] as num)}',
-          detail: 'Còn trống ${size(data['free'] as num)}',
+          title: tr('{size} stored', {'size': size(data['size'] as num)}),
+          detail: tr('{size} free', {'size': size(data['free'] as num)}),
         ),
         for (final client in (data['clients'] as List).cast<Json>())
           Item(
             title: client['name'] as String,
             detail: client['revoked'] == true
-                ? 'Đã thu hồi quyền'
+                ? tr('Access revoked')
                 : client['last_contact'] == null
-                ? 'Chưa kết nối'
-                : 'Lần cuối ${dayMonth(fromSeconds(client['last_contact'] as num))}, '
-                      '${clock(fromSeconds(client['last_contact'] as num))}',
+                ? tr('Never connected')
+                : tr('Last seen {date}, {time}', {'date': dayMonth(fromSeconds(client['last_contact'] as num)), 'time': clock(fromSeconds(client['last_contact'] as num))}),
             end: client['revoked'] != true && api.can('control') && api.can('files')
                 ? Round(
                     Ico.lock,
-                    label: 'Thu hồi quyền ${client['name']}',
+                    label: tr('Revoke access for {name}', {'name': client['name']}),
                     onTap: () async {
                       final name = await askText(
                         context,
-                        'Gõ tên máy để thu hồi quyền',
+                        tr('Enter the machine name to revoke access'),
                         exact: client['name'] as String,
-                        note: 'Các bản sao đã lưu vẫn còn trên máy này.',
+                        note: tr('Saved backups remain on this machine.'),
                       );
                       if (name == null || !context.mounted) return;
                       final ok = await attempt(context, () async {
@@ -87,12 +87,12 @@ Future<Machine?> pickBackupStore(BuildContext context, Api sender) async {
   if (!context.mounted) return null;
   final choices = candidates.whereType<Machine>().toList();
   if (choices.isEmpty) {
-    say(context, 'Chưa có máy đang bật có kho nhận sao lưu. Hãy ghép PC và cấp quyền điều khiển, file.');
+    say(context, tr('No online machine has backup storage. Pair a PC and grant control and file access.'));
     return null;
   }
-  return choose(context, 'Chọn máy', [
+  return choose(context, tr('Choose machine'), [
     for (final machine in choices)
-      (machine, _isThisPc(machine) ? 'PC này · ${machine.name}' : machine.name, Ico.server),
+      (machine, _isThisPc(machine) ? tr('This PC · {machine}', {'machine': machine.name}) : machine.name, Ico.server),
   ]);
 }
 
@@ -181,9 +181,9 @@ Future<void> wakeBackupPc(BuildContext context, Api sender, String? machineId, S
     if (!context.mounted) return;
     final relay = chosen;
     if (relay == null) {
-      say(context, 'Chưa có máy nào có thể gửi lệnh bật PC. Hãy bật máy để lịch sao lưu chạy tiếp.');
+      say(context, tr('No machine can wake this PC. Turn it on to resume scheduled backups.'));
     } else if (await attempt(context, () async => relay.call('POST', '/wake', body: {'mac': mac})) && context.mounted) {
-      say(context, 'Đã gửi lệnh bật PC. Lịch sao lưu sẽ thử lại khi máy sẵn sàng.');
+      say(context, tr('Wake signal sent. Scheduled backups will retry when the PC is ready.'));
     }
   } finally {
     if (chosen != sender) chosen?.close();

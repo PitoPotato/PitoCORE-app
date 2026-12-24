@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/api.dart';
 import '../core/app_state.dart';
+import '../core/i18n.dart';
 import '../core/live.dart';
 import '../core/terminal_link.dart';
 import '../ui/common.dart';
@@ -16,7 +17,7 @@ import '../ui/term_view.dart';
 import '../ui/words.dart';
 
 final _names = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
-const _nameHint = 'chữ không dấu, số, - và _';
+String get _nameHint => tr('Use unaccented letters, numbers, hyphens, and underscores');
 
 Json? newest(Live live) => live.sessions.isEmpty
     ? null
@@ -33,17 +34,17 @@ Future<void> newSession(BuildContext context, Live live, {String? folder}) async
   String? shell;
   if (live.windows) {
     if (!live.api.can('terminal') || !live.api.can('control') || !live.api.can('files')) {
-      say(context, 'Mở phiên Windows cần quyền terminal, đọc file và điều khiển.');
+      say(context, tr('Opening a Windows session requires terminal, file read, and control permissions.'));
       return;
     }
-    shell = await choose(context, 'Chọn trình dòng lệnh', const [
+    shell = await choose(context, tr('Choose a shell'), const [
       ('powershell', 'PowerShell', Ico.terminal),
       ('cmd', 'Command Prompt', Ico.terminal),
     ]);
     if (shell == null || !context.mounted) return;
   }
   final start = folder == null ? null : baseName(folder).replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '-');
-  final name = await askText(context, 'Terminal mới', hint: _nameHint, initial: start ?? '', action: 'Mở', allow: _names);
+  final name = await askText(context, tr('New terminal'), hint: _nameHint, initial: start ?? '', action: tr('Open session'), allow: _names);
   if (name == null || !context.mounted) return;
   await attempt(context, () async {
     final row = await live.api.call('POST', '/terminal/sessions',
@@ -57,14 +58,14 @@ Future<void> newSession(BuildContext context, Live live, {String? folder}) async
 }
 
 Future<void> savedCommands(BuildContext context, TermControl? control) => sheet<void>(context,
-    title: 'Lệnh đã lưu',
+    title: tr('Saved commands'),
     builder: (context) {
       final state = Scope.of(context);
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (state.commands.isEmpty)
-          const Padding(
-              padding: EdgeInsets.only(bottom: 14),
-              child: Text('Lưu những lệnh hay dùng để dán lại vào terminal.', style: TextStyle(color: Tint.muted))),
+          Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: Text(tr('Save frequently used commands to paste into the terminal.'), style: const TextStyle(color: Tint.muted))),
         for (final command in state.commands)
           Row(children: [
             Expanded(
@@ -77,12 +78,12 @@ Future<void> savedCommands(BuildContext context, TermControl? control) => sheet<
                       }
                       Navigator.pop(context);
                     },
-                    child: Padding(padding: const EdgeInsets.symmetric(vertical: 12), child: Text(command, style: mono)))),
-            Round(Ico.trash, label: 'Xóa lệnh', size: 40, onTap: () => state.removeCommand(command)),
+                    child: Padding(padding: const EdgeInsets.symmetric(vertical: 12), child: Text(command, textDirection: TextDirection.ltr, style: mono)))),
+            Round(Ico.trash, label: tr('Delete command'), size: 40, onTap: () => state.removeCommand(command)),
           ]),
         const SizedBox(height: 10),
-        Act('Thêm lệnh', icon: Ico.plus, onTap: () async {
-          final command = await askText(context, 'Thêm lệnh', hint: 'docker compose ps', action: 'Lưu');
+        Act(tr('Add command'), icon: Ico.plus, onTap: () async {
+          final command = await askText(context, tr('Add command'), hint: 'docker compose ps', action: tr('Save'));
           if (command != null) state.addCommand(command);
         }),
       ]);
@@ -90,29 +91,29 @@ Future<void> savedCommands(BuildContext context, TermControl? control) => sheet<
 
 Future<void> _sessionMenu(BuildContext context, Live live, Json session) async {
   if (live.windows && !live.api.can('control')) {
-    say(context, 'Thiết bị này chưa được cấp quyền điều khiển.');
+    say(context, tr('This device hasn’t been granted control permission.'));
     return;
   }
   final nav = NavScope.read(context), id = session['id'] as String, name = session['name'] as String;
-  final picked = await choose(context, name, const [
-    ('rename', 'Đổi tên', Ico.edit),
-    ('end', 'Kết thúc phiên', Ico.power),
+  final picked = await choose(context, name, [
+    ('rename', tr('Rename'), Ico.edit),
+    ('end', tr('End session'), Ico.power),
   ]);
   if (picked == null || !context.mounted) return;
   if (picked == 'rename') {
-    final next = await askText(context, 'Đổi tên phiên', initial: name, hint: _nameHint, allow: _names);
+    final next = await askText(context, tr('Rename session'), initial: name, hint: _nameHint, allow: _names);
     if (next == null || !context.mounted) return;
     await attempt(context, () => live.api.call('PATCH', '/terminal/sessions/${segment(id)}', body: {'name': next}));
   } else {
-    final sure = await confirm(context, 'Kết thúc $name?', 'Mọi chương trình trong phiên sẽ dừng.', 'Kết thúc');
+    final sure = await confirm(context, tr('End {name}?', {'name': name}), tr('All programs in the session will stop.'), tr('End'));
     if (!sure || !context.mounted) return;
     await attempt(context, () async {
       try {
         await live.api.call('DELETE', '/terminal/sessions/${segment(id)}');
       } on ApiError catch (error) {
         if (error.code != 'confirm_name' || !context.mounted) rethrow;
-        final typed = await askText(context, 'Phiên còn chương trình đang chạy',
-            note: 'Gõ đúng tên $name để vẫn kết thúc.', exact: name, action: 'Kết thúc');
+        final typed = await askText(context, tr('Programs are still running in this session'),
+            note: tr('Enter the exact name {name} to end the session anyway.', {'name': name}), exact: name, action: tr('End'));
         if (typed == null) return;
         await live.api.call('DELETE', '/terminal/sessions/${segment(id)}', body: {'confirm': typed});
       }
@@ -124,25 +125,25 @@ Future<void> _sessionMenu(BuildContext context, Live live, Json session) async {
 
 (Ico, String, String, bool) _describe(Live live, Json session) {
   final agent = agentIn(live, session['id']), attention = session['attention'] as Json?;
-  final count = live.terminalWindows ? '${session['windows']} cửa sổ' : 'Phiên terminal';
+  final count = live.terminalWindows ? trn((session['windows'] as num?)?.toInt() ?? 0, '{n} window', '{n} windows') : tr('Terminal session');
   if (agent != null) {
     final icon = agent['agent'] == 'claude' ? Ico.spark : Ico.code;
     return waiting(agent['state'])
-        ? (icon, '${agentName(agent['agent'])}, đang chờ bạn', 'Chờ bạn', true)
+        ? (icon, tr('{agent}, waiting for you', {'agent': agentName(agent['agent'])}), tr('Waiting for you'), true)
         : (icon, '${agentName(agent['agent'])}, ${shortPath(agent['folder'] as String?)}',
-            agent['state'] == 'working' ? 'Đang chạy' : 'Nghỉ', false);
+            agent['state'] == 'working' ? tr('Running') : tr('Idle'), false);
   }
   return switch (attention?['kind']) {
-    'waiting' => (Ico.terminal, '$count, đang chờ bạn', 'Chờ bạn', true),
-    'finished' => (Ico.check, '$count, lệnh vừa xong', 'Đã xong', false),
-    'bell' => (Ico.bell, '$count, có chuông báo', 'Có báo', false),
+    'waiting' => (Ico.terminal, tr('{session}, waiting for you', {'session': count}), tr('Waiting for you'), true),
+    'finished' => (Ico.check, tr('{session}, command finished', {'session': count}), tr('Finished'), false),
+    'bell' => (Ico.bell, tr('{session}, terminal bell', {'session': count}), tr('Bell'), false),
     _ => (
         Ico.terminal,
         count,
         (session['attached'] as num? ?? 0) > 0
-            ? 'Đang mở'
+            ? tr('Open now')
             : session['activity'] == null
-                ? 'Nghỉ'
+                ? tr('Idle')
                 : when(fromSeconds(session['activity'] as num)),
         false
       ),
@@ -191,17 +192,17 @@ class _TerminalScreenState extends State<TerminalScreen> {
               SizedBox(
                   width: 250,
                   child: Panel(
-                      title: 'Phiên',
+                      title: tr('Sessions'),
                       end: Round(Ico.plus,
-                          label: 'Terminal mới', size: 44, on: true, onTap: () => newSession(context, live)),
+                          label: tr('New terminal'), size: 44, on: true, onTap: () => newSession(context, live)),
                       child: ListView(children: _rows(context, live.sessions, compact: true)))),
               const SizedBox(width: 16),
               Expanded(
                   child: chosen == null
                       ? Glass(
                           dark: true,
-                          child: Note('Chưa có phiên nào.\nPhiên vẫn chạy trên máy chủ khi bạn tắt app.',
-                              icon: Ico.terminal, action: 'Terminal mới', onTap: () => newSession(context, live)))
+                          child: Note(tr('No sessions yet.\nSessions keep running on the server when you close the app.'),
+                              icon: Ico.terminal, action: tr('New terminal'), onTap: () => newSession(context, live)))
                       : SessionScreen(live, chosen, key: ValueKey(chosen))),
             ]);
           });
@@ -217,31 +218,33 @@ class _TerminalScreenState extends State<TerminalScreen> {
     ];
     final waitingNow = live.sessions.where((s) => _describe(live, s).$4).length;
     return Screen(
-        title: 'Phiên đang mở',
-        detail: !live.api.unlocked.value ? live.api.machine.name : '${live.sessions.length} phiên${waitingNow > 0 ? ', $waitingNow phiên chờ bạn' : ''}',
-        actions: [Round(Ico.plus, label: 'Terminal mới', onTap: () => newSession(context, live))],
+        title: tr('Open sessions'),
+        detail: !live.api.unlocked.value ? live.api.machine.name : waitingNow == 0
+            ? trn(live.sessions.length, '{n} session', '{n} sessions')
+            : tr('{sessions}, {waiting}', {'sessions': trn(live.sessions.length, '{n} session', '{n} sessions'), 'waiting': trn(waitingNow, '{n} session waiting for you', '{n} sessions waiting for you')}),
+        actions: [Round(Ico.plus, label: tr('New terminal'), onTap: () => newSession(context, live))],
         body: Gate(
             api: live.api,
             permission: 'terminal',
             builder: (context) => ListView(padding: const EdgeInsets.fromLTRB(20, 0, 20, 112), children: [
-                  Segments(const ['Tất cả', 'Chờ bạn', 'Đã xong'],
+                  Segments([tr('All'), tr('Waiting for you'), tr('Finished')],
                       index: _filter, onChange: (i) => setState(() => _filter = i)),
                   const SizedBox(height: 14),
                   Block(
                       children: sessions.isEmpty
                           ? [
                               Note(_filter == 0
-                                  ? 'Chưa có phiên nào.\nPhiên vẫn chạy trên máy chủ khi bạn tắt app.'
-                                  : 'Không có phiên nào ở mục này.')
+                                  ? tr('No sessions yet.\nSessions keep running on the server when you close the app.')
+                                  : tr('No sessions in this view.'))
                             ]
                           : ruled(_rows(context, sessions))),
                   const SizedBox(height: 14),
                   Row(children: [
                     Expanded(
-                        child: Act('Terminal mới',
+                        child: Act(tr('New terminal'),
                             icon: Ico.plus, primary: true, onTap: () => newSession(context, live))),
                     const SizedBox(width: 10),
-                    Expanded(child: Act('Lệnh đã lưu', icon: Ico.layers, onTap: () => savedCommands(context, null))),
+                    Expanded(child: Act(tr('Saved commands'), icon: Ico.layers, onTap: () => savedCommands(context, null))),
                   ]),
                 ])));
   }
@@ -274,8 +277,11 @@ class _SessionTermState extends State<SessionTerm> {
 
   @override
   Widget build(BuildContext context) =>
-      TermView(_link, widget.control ?? _own!, 
-          autofocus: widget.autofocus, fontSize: Scope.of(context).prefs.terminal - (wide(context) ? 0 : 1.5));
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: TermView(_link, widget.control ?? _own!,
+            autofocus: widget.autofocus, fontSize: Scope.of(context).prefs.terminal - (wide(context) ? 0 : 1.5)),
+      );
 }
 
 /// A session with its windows, panes and helper keys.
@@ -337,22 +343,22 @@ class _SessionScreenState extends State<SessionScreen> {
   Future<String> _folder() async => _window?['folder'] as String? ?? await firstPlace(_api);
 
   Future<void> _addWindow() async {
-    final name = await askText(context, 'Cửa sổ mới', hint: _nameHint, action: 'Mở', allow: _names);
+    final name = await askText(context, tr('New window'), hint: _nameHint, action: tr('Open new window'), allow: _names);
     if (name == null || !mounted) return;
     await attempt(context, () async => _do('POST', _path, {'name': name, 'path': await _folder()}));
   }
 
   Future<void> _windowMenu(Json window) async {
     final path = '$_path/${segment(window['id'] as String)}';
-    final picked = await choose(context, '${window['title']}', const [
-      ('rename', 'Đổi tên', Ico.edit),
-      ('close', 'Đóng cửa sổ', Ico.close),
+    final picked = await choose(context, '${window['title']}', [
+      ('rename', tr('Rename'), Ico.edit),
+      ('close', tr('Close window'), Ico.close),
     ]);
     if (picked == null || !mounted) return;
     if (picked == 'rename') {
-      final name = await askText(context, 'Đổi tên cửa sổ', initial: '${window['title']}', hint: _nameHint, allow: _names);
+      final name = await askText(context, tr('Rename window'), initial: '${window['title']}', hint: _nameHint, allow: _names);
       if (name != null) await _do('PATCH', path, {'name': name});
-    } else if (await confirm(context, 'Đóng ${window['title']}?', 'Chương trình trong cửa sổ sẽ dừng.', 'Đóng')) {
+    } else if (await confirm(context, tr('Close {name}?', {'name': window['title']}), tr('The program in this window will stop.'), tr('Close'))) {
       await _do('DELETE', path);
     }
   }
@@ -370,17 +376,17 @@ class _SessionScreenState extends State<SessionScreen> {
     var panes = const <Json>[];
     if (!await attempt(context, () async => panes = await _panes()) || !mounted || panes.isEmpty) return;
     final active = panes.where((p) => p['active'] == true).firstOrNull ?? panes.first;
-    final picked = await choose<(String, Json)>(context, 'Ô trong cửa sổ', [
-      (('right', active), 'Chia ô sang phải', Ico.split),
-      (('below', active), 'Chia ô xuống dưới', Ico.split),
+    final picked = await choose<(String, Json)>(context, tr('Panes in this window'), [
+      (('right', active), tr('Split right'), Ico.split),
+      (('below', active), tr('Split below'), Ico.split),
       if (panes.length > 1) ...[
-        (('zoom', active), _window!['zoomed'] == true ? 'Thu ô lại' : 'Phóng to ô đang gõ', Ico.search),
+        (('zoom', active), _window!['zoomed'] == true ? tr('Restore pane size') : tr('Zoom active pane'), Ico.search),
         for (final p in panes)
-          if (p != active) (('select', p), 'Sang ô ${p['index']}: ${p['title'] ?? p['program']}', Ico.terminal),
-        (('close', active), 'Đóng ô đang gõ', Ico.close),
+          if (p != active) (('select', p), tr('Switch to pane {index}: {name}', {'index': p['index'], 'name': p['title'] ?? p['program']}), Ico.terminal),
+        (('close', active), tr('Close active pane'), Ico.close),
       ],
-      (('name', active), 'Đặt tên ô', Ico.edit),
-      (('history', active), 'Xem lại và chép chữ', Ico.file),
+      (('name', active), tr('Name pane'), Ico.edit),
+      (('history', active), tr('Review and copy text'), Ico.file),
     ]);
     if (picked == null || !mounted) return;
     final (action, pane) = picked;
@@ -392,21 +398,22 @@ class _SessionScreenState extends State<SessionScreen> {
       case 'zoom' || 'select':
         await _do('POST', '$path/$action');
       case 'close':
-        if (await confirm(context, 'Đóng ô này?', 'Chương trình ${pane['program']} trong ô sẽ dừng.', 'Đóng')) {
+        if (await confirm(context, tr('Close this pane?'), tr('The program {program} in this pane will stop.', {'program': pane['program']}), tr('Close'))) {
           await _do('DELETE', path);
         }
       case 'name':
-        final title = await askText(context, 'Đặt tên ô', initial: '${pane['title'] ?? ''}');
+        final title = await askText(context, tr('Name pane'), initial: '${pane['title'] ?? ''}');
         if (title != null) await _do('POST', '$path/rename', {'title': title});
       case 'history':
         await sheet<void>(context,
-            title: 'Nội dung đã qua',
+            title: tr('Scrollback'),
             width: 1000,
             builder: (context) => Load<Json>(
                 api: _api,
                 from: (ask) => _api.get('$path/scrollback', ask: ask),
-                builder: (context, data, _) => Well(data['text'] as String,
-                    end: true, maxHeight: MediaQuery.sizeOf(context).height * .7)));
+                builder: (context, data, _) => Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: Well(data['text'] as String, end: true, maxHeight: MediaQuery.sizeOf(context).height * .7))));
     }
   }
 
@@ -421,7 +428,7 @@ class _SessionScreenState extends State<SessionScreen> {
         final name = baseName(path);
         final entry = await _api.upload(File(path), name, {'pane': pane['id'] as String},
             progress: (part) => mounted ? setState(() => _sending = '$name ${(part * 100).round()}%') : null);
-        if (entry['pasted'] != true && mounted) say(context, 'Đã gửi vào ${shortPath(entry['path'] as String)}');
+        if (entry['pasted'] != true && mounted) say(context, tr('Sent to {path}', {'path': shortPath(entry['path'] as String)}));
       }
     });
     if (mounted) setState(() => _sending = null);
@@ -435,8 +442,8 @@ class _SessionScreenState extends State<SessionScreen> {
   void _copy() {
     if (!_control.copy()) {
       say(context, widget.live.terminalWindows
-          ? 'Bôi đen chữ trước, hoặc mở "Xem lại và chép chữ" trong menu ô.'
-          : 'Bôi đen chữ trước khi chép.');
+          ? tr('Select text first, or open “Review and copy text” from the pane menu.')
+          : tr('Select text before copying.'));
     }
   }
 
@@ -460,14 +467,14 @@ class _SessionScreenState extends State<SessionScreen> {
       return Column(children: [
         Row(children: [
           if (live.terminalWindows) ...[
-            Flexible(child: Align(alignment: Alignment.centerLeft, child: _tabs())),
+            Flexible(child: Align(alignment: AlignmentDirectional.centerStart, child: _tabs())),
             const SizedBox(width: 12),
-            Act('Chia ô', icon: Ico.split, height: 44, onTap: _paneMenu),
+            Act(tr('Split pane'), icon: Ico.split, height: 44, onTap: _paneMenu),
             const SizedBox(width: 10),
-            Act(_sending ?? 'Gửi file', icon: Ico.clip, height: 44, onTap: _sending == null ? _attach : null),
+            Act(_sending ?? tr('Send file'), icon: Ico.clip, height: 44, onTap: _sending == null ? _attach : null),
             const SizedBox(width: 10),
           ],
-          Act('Lệnh đã lưu', icon: Ico.layers, height: 44, onTap: () => savedCommands(context, _control)),
+          Act(tr('Saved commands'), icon: Ico.layers, height: 44, onTap: () => savedCommands(context, _control)),
         ]),
         const SizedBox(height: 14),
         Expanded(
@@ -475,13 +482,13 @@ class _SessionScreenState extends State<SessionScreen> {
                 dark: true,
                 edge: Look.hueOf(context).light,
                 title: name,
-                detail: _window?['folder'] == null ? null : shortPath(_window!['folder'] as String),
+                detail: _window?['folder'] == null ? null : '\u2066${shortPath(_window!['folder'] as String)}\u2069',
                 end: Row(children: [
-                  Round(Ico.clipboard, size: 40, label: 'Chép chữ đang chọn', onTap: _copy),
+                  Round(Ico.clipboard, size: 40, label: tr('Copy selected text'), onTap: _copy),
                   const SizedBox(width: 8),
                   Round(Ico.more,
                       size: 40,
-                      label: 'Tùy chọn phiên',
+                      label: tr('Session options'),
                       onTap: session == null ? null : () => _sessionMenu(context, live, session)),
                 ]),
                 child: term)),
@@ -492,19 +499,19 @@ class _SessionScreenState extends State<SessionScreen> {
       Padding(
           padding: EdgeInsets.fromLTRB(20, 12, 20, typing ? 8 : 12),
           child: Row(children: [
-            Round(Ico.back, label: 'Quay lại', onTap: nav.back),
+            Round(Ico.back, label: tr('Back'), onTap: nav.back),
             const SizedBox(width: 12),
             Expanded(
                 child: Tap(
                     onTap: session == null ? null : () => _sessionMenu(context, live, session),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: heading.copyWith(fontSize: 19)),
-                      Text(_sending ?? '${live.api.machine.name}, phiên giữ khi rớt mạng',
+                      Text(_sending ?? tr('{machine}, session stays open if the connection drops', {'machine': live.api.machine.name}),
                           maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
                     ]))),
             if (live.terminalWindows) ...[
               const SizedBox(width: 10),
-              Round(Ico.split, label: 'Ô trong cửa sổ', onTap: _paneMenu),
+              Round(Ico.split, label: tr('Panes in this window'), onTap: _paneMenu),
             ],
           ])),
       if (!typing && live.terminalWindows)
@@ -542,20 +549,20 @@ class KeyRows extends StatelessWidget {
               KeyCap(text: '^C', label: 'Ctrl C', onTap: () => control.type('\x03')),
               KeyCap(text: '/', onTap: () => control.type('/')),
               KeyCap(text: '|', onTap: () => control.type('|')),
-              KeyCap(icon: Ico.layers, label: 'Lệnh đã lưu', onTap: onCommands),
+              KeyCap(icon: Ico.layers, label: tr('Saved commands'), onTap: onCommands),
             ]),
             const SizedBox(height: 8),
             _row([
-              KeyCap(icon: Ico.left, label: 'Trái', onTap: () => control.press(TermKey.left)),
-              KeyCap(icon: Ico.up, label: 'Lên', onTap: () => control.press(TermKey.up)),
-              KeyCap(icon: Ico.down, label: 'Xuống', onTap: () => control.press(TermKey.down)),
-              KeyCap(icon: Ico.right, label: 'Phải', onTap: () => control.press(TermKey.right)),
-              KeyCap(icon: Ico.keyboard, label: 'Bàn phím', onTap: () {
+              KeyCap(icon: Ico.left, label: tr('Left'), onTap: () => control.press(TermKey.left)),
+              KeyCap(icon: Ico.up, label: tr('Up'), onTap: () => control.press(TermKey.up)),
+              KeyCap(icon: Ico.down, label: tr('Down'), onTap: () => control.press(TermKey.down)),
+              KeyCap(icon: Ico.right, label: tr('Right'), onTap: () => control.press(TermKey.right)),
+              KeyCap(icon: Ico.keyboard, label: tr('Keyboard'), onTap: () {
                 control.focus.hasFocus ? control.focus.unfocus() : control.focus.requestFocus();
               }),
-              KeyCap(icon: Ico.clipboard, label: 'Dán', onTap: onPaste),
-              KeyCap(icon: Ico.file, label: 'Chép', onTap: onCopy),
-              if (onAttach != null) KeyCap(icon: Ico.clip, label: 'Gửi file', onTap: onAttach!),
+              KeyCap(icon: Ico.clipboard, label: tr('Paste'), onTap: onPaste),
+              KeyCap(icon: Ico.file, label: tr('Copy'), onTap: onCopy),
+              if (onAttach != null) KeyCap(icon: Ico.clip, label: tr('Send file'), onTap: onAttach!),
             ]),
           ]));
 
@@ -584,19 +591,19 @@ class AgentKeys extends StatelessWidget {
               (48.0, KeyCap(text: 'Tab', onTap: () => control.press(TermKey.tab))),
               // Claude Code changes its mode with this one.
               (86.0, KeyCap(text: 'Shift+Tab', onTap: () => control.press(TermKey.backtab))),
-              (44.0, KeyCap(icon: Ico.up, label: 'Lên', onTap: () => control.press(TermKey.up))),
-              (44.0, KeyCap(icon: Ico.down, label: 'Xuống', onTap: () => control.press(TermKey.down))),
+              (44.0, KeyCap(icon: Ico.up, label: tr('Up'), onTap: () => control.press(TermKey.up))),
+              (44.0, KeyCap(icon: Ico.down, label: tr('Down'), onTap: () => control.press(TermKey.down))),
               (58.0, KeyCap(text: 'Enter', onTap: () => control.press(TermKey.enter))),
               (44.0, KeyCap(text: '^C', label: 'Ctrl C', onTap: () => control.type('\x03'))),
-              (44.0, KeyCap(icon: Ico.left, label: 'Trái', onTap: () => control.press(TermKey.left))),
-              (44.0, KeyCap(icon: Ico.right, label: 'Phải', onTap: () => control.press(TermKey.right))),
+              (44.0, KeyCap(icon: Ico.left, label: tr('Left'), onTap: () => control.press(TermKey.left))),
+              (44.0, KeyCap(icon: Ico.right, label: tr('Right'), onTap: () => control.press(TermKey.right))),
               (48.0, KeyCap(text: 'Ctrl', on: control.ctrl, onTap: control.toggleCtrl)),
               (48.0, KeyCap(text: 'Alt', on: control.alt, onTap: control.toggleAlt)),
               (44.0, KeyCap(text: '/', onTap: () => control.type('/'))),
-              (44.0, KeyCap(icon: Ico.keyboard, label: 'Gõ thẳng vào terminal', onTap: () {
+              (44.0, KeyCap(icon: Ico.keyboard, label: tr('Type directly in the terminal'), onTap: () {
                 control.focus.hasFocus ? control.focus.unfocus() : control.focus.requestFocus();
               })),
-              (44.0, KeyCap(icon: Ico.clipboard, label: 'Dán', onTap: onPaste)),
+              (44.0, KeyCap(icon: Ico.clipboard, label: tr('Paste'), onTap: onPaste)),
             ])
               SizedBox(width: width * MediaQuery.textScalerOf(context).scale(14) / 14, child: key),
           ])));

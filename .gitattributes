@@ -7,4 +7,5 @@
 /docs/*-brief.md export-ignore
 /docs/core-review-*.md export-ignore
 /docs/*-contract.md export-ignore
+/docs/*-report.md export-ignore
 /docs/terminal-spike.md export-ignore

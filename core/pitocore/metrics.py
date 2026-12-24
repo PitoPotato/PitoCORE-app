@@ -180,7 +180,7 @@ class Metrics:
             ticks[key] = cpu
             before = self.previous_processes.get(key, ticks[key])
             percent = max(0, (ticks[key] - before) * 100 / elapsed) if elapsed > 0 else 0
-            processes.append({'name': name, 'cpu': round(percent, 1), 'ram': memory,
+            processes.append({'pid': key[0], 'name': name, 'cpu': round(percent, 1), 'ram': memory,
                               'ram_percent': round(memory * 100 / ram_total, 1) if ram_total else 0})
         self.previous_at, self.previous_processes = now, ticks
         return now, current, processes
@@ -193,13 +193,13 @@ class Metrics:
 
     async def collect(self):
         self.record(*await asyncio.to_thread(self.measure))
-        if self.on_sample is not None:
-            await self.on_sample(self.current)
         if self.history_log is not None:
             try:
                 await disk_work(self.history_log.add, self.current)
             except sqlite3.Error as error:
                 logging.getLogger(__name__).warning('Host history write failed: %s', type(error).__name__)
+        if self.on_sample is not None:
+            await self.on_sample(self.current)
 
     async def run(self):
         while True:

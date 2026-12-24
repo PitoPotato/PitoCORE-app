@@ -33,7 +33,7 @@ $pcPython = "$env:LOCALAPPDATA\PitoCORE\windows-setup\venv\Scripts\python.exe"
 ```
 
 Press Ctrl+C in that PowerShell window to stop the core. The Windows app pairs a phone with
-**Cho điện thoại điều khiển PC này** on its main page. To pair from a second window instead,
+**Let a phone control this PC** on its main page. To pair from a second window instead,
 run the following command. Scan the QR code or paste the pairing link into the app. Check
 the six digits on both screens, then type `yes` in PowerShell. The link expires after five
 minutes. Use fewer permissions if the phone only needs to view the machine.
@@ -70,7 +70,7 @@ If another device opens the same terminal session, it takes over the connection.
 The previous device shows a message and waits for you to reconnect manually.
 
 Install RustDesk on Windows and open it until its ID appears. Install RustDesk on the
-Android phone too. On the machine overview in PitoCORE, tap **Xem màn hình**. Finish
+Android phone too. On the machine overview in PitoCORE, tap **View screen**. Finish
 authorization in RustDesk itself. [RustDesk client setup](https://rustdesk.com/docs/en/client/)
 
 ## Wake-on-LAN
@@ -84,7 +84,7 @@ authorization in RustDesk itself. [RustDesk client setup](https://rustdesk.com/d
    **Power Management**, allow that network adapter to wake the computer. Availability
    depends on the adapter and driver. Start by trying sleep before testing a full shutdown.
 4. Open the PC in PitoCORE once while it is awake, so the app remembers its wired adapter.
-   Put the PC to sleep. When it is unreachable, tap **Bật máy**. The app asks the other
+   Put the PC to sleep. When it is unreachable, tap **Wake this machine**. The app asks the other
    paired machine to send the wake packet and waits up to three minutes for the PC's core
    to respond. If Windows boots to a sign-in screen, sign in to start the per-user core.
 

@@ -21,8 +21,8 @@ class UpgradeRoutesTests(CoreTest):
         before = dict(core.metrics.current)
         view = await self.sign_in(await self.register(('view',)))
         platform = 'windows' if sys.platform == 'win32' else 'linux'
-        features = ['alert_settings', 'alerts', 'jobs', 'remote_screen', 'updates', 'wake'] if platform == 'windows' else [
-            'agents', 'alert_settings', 'alerts', 'backup_store_client', 'backups', 'docker', 'image_updates', 'jobs',
+        features = ['alert_events', 'alert_settings', 'alerts', 'group', 'jobs', 'remote_screen', 'updates', 'wake'] if platform == 'windows' else [
+            'agents', 'alert_events', 'alert_settings', 'alerts', 'backup_store_client', 'backups', 'docker', 'group', 'image_updates', 'jobs',
             'terminal_windows', 'updates', 'wake']
         network = [{'name': 'Ethernet', 'mac': '02:00:00:00:00:01', 'wired': True, 'up': True}]
         with patch('pitocore.wake.inventory', return_value=(network, [])):
@@ -101,19 +101,19 @@ class UpgradeRoutesTests(CoreTest):
         core = self.client.server.app[CORE]
         view = await self.sign_in(await self.register(('view',)))
         await self.request('GET', '/alerts', 401)
-        self.assertEqual(await self.request('GET', '/alerts', headers=view), {'active': [], 'recent': []})
+        self.assertEqual(await self.request('GET', '/alerts', headers=view), {'active': [], 'recent': [], 'latest': None, 'mute_until': None})
         async with self.client.ws_connect('/api/v1/events', headers=view) as socket:
             reset = await socket.receive_json(timeout=2)
-            self.assertEqual(reset['data']['alerts'], {'active': []})
+            self.assertEqual(reset['data']['alerts'], {'active': [], 'latest': None, 'mute_until': None})
             await core.alerts.set('cpu', 'machine', 'warning', 'CPU usage is high', {'percent': 91})
             alert = (await core.alerts.active())[0]
             async with asyncio.timeout(2):
                 while (frame := await socket.receive_json())['type'] != 'alerts':
                     pass
-            self.assertEqual(frame['data'], {'active': [alert]})
+            self.assertEqual(frame['data'], {'active': [alert], 'latest': None, 'mute_until': None})
         await core.alerts.clear('cpu', 'machine')
         self.assertEqual(await self.request('GET', '/alerts', headers=view), {
-            'active': [], 'recent': [alert | {'ended': self.now}]})
+            'active': [], 'latest': alert['id'], 'mute_until': None, 'recent': [alert | {'ended': self.now}]})
 
 
 class AlertStorageTests(IsolatedAsyncioTestCase):
@@ -159,12 +159,12 @@ class AlertStorageTests(IsolatedAsyncioTestCase):
             state = State(Path(folder))
             try:
                 alerts = Alerts(state, Events(None))
-                for index in range(201):
+                for index in range(501):
                     await alerts.set('disk', str(index), 'info', 'Disk usage changed', {})
                     await alerts.clear('disk', str(index))
-                recent = await alerts.recent(201)
-                self.assertEqual([row['target'] for row in recent], [str(i) for i in range(200, 0, -1)])
+                recent = await alerts.recent(501)
+                self.assertEqual([row['target'] for row in recent], [str(i) for i in range(500, 0, -1)])
                 snapshot = await alerts.snapshot()
-                self.assertEqual(snapshot, {'active': [], 'recent': recent[:100]})
+                self.assertEqual(snapshot, {'active': [], 'recent': recent[:200], 'latest': recent[0]['id'], 'mute_until': None})
             finally:
                 state.close()

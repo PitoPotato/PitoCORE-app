@@ -6,7 +6,12 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
@@ -17,6 +22,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.widget.Toast
 import io.flutter.embedding.engine.FlutterEngine
@@ -35,10 +42,13 @@ import kotlin.concurrent.thread
 
 private const val ENGINE = "pito"
 private const val CONNECTION = "connection"
-private const val ALERTS = "alerts"
+private const val ALERTS = "warnings_v2"
+private const val EVENTS = "events_v2"
+private const val CONNECTION_JOB = 18
 private const val APPROVALS = "approvals"
 internal const val REVIEW = "dev.pito.pitocore.REVIEW"
 internal const val OPEN_ALERTS = "dev.pito.pitocore.ALERTS"
+internal const val SHARED_KEY_SECONDS = 30
 private const val DENY = "dev.pito.pitocore.DENY"
 private const val STOP = "dev.pito.pitocore.STOP"
 private const val INSTALL = "dev.pito.pitocore.INSTALL"
@@ -58,22 +68,25 @@ class PitoApplication : Application() {
     private val manager get() = getSystemService(NotificationManager::class.java)
     private val prefs get() = getSharedPreferences("runtime", MODE_PRIVATE)
     private val posted get() = getSharedPreferences("notifications", MODE_PRIVATE)
+    private var words = JSONObject()
+    private fun text(english: String) = words.optString(english, english)
     private var ready = false
     private val pending = mutableListOf<Pair<Map<String, Any?>, MethodChannel.Result?>>()
     private lateinit var channel: MethodChannel
     internal var activity: MainActivity? = null
     internal var initialLink: String? = null
+    internal var connected = false
+    private var sharedKeyUntil = 0L
+
+    internal fun authorizeSharedKey() {
+        sharedKeyUntil = SystemClock.elapsedRealtime() + SHARED_KEY_SECONDS * 1000L
+    }
 
     override fun onCreate() {
         super.onCreate()
-        manager.createNotificationChannels(listOf(
-            NotificationChannel(APPROVALS, "Cần duyệt", NotificationManager.IMPORTANCE_HIGH),
-            NotificationChannel(ALERTS, "Cảnh báo", NotificationManager.IMPORTANCE_DEFAULT),
-            NotificationChannel(CONNECTION, "Đang kết nối", NotificationManager.IMPORTANCE_MIN).apply {
-                setShowBadge(false)
-                setSound(null, null)
-            },
-        ))
+        manager.deleteNotificationChannel("alerts")
+        words = JSONObject(prefs.getString("language_words", "{}") ?: "{}")
+        updateChannelNames()
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(
             object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
@@ -81,6 +94,18 @@ class PitoApplication : Application() {
                 }
             },
         )
+    }
+
+    private fun updateChannelNames() {
+        manager.createNotificationChannels(listOf(
+            NotificationChannel(APPROVALS, text("Approval requests"), NotificationManager.IMPORTANCE_HIGH),
+            NotificationChannel(ALERTS, text("Warnings and errors"), NotificationManager.IMPORTANCE_HIGH),
+            NotificationChannel(EVENTS, text("Events and reports"), NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(CONNECTION, text("Background connection"), NotificationManager.IMPORTANCE_MIN).apply {
+                setShowBadge(false)
+                setSound(null, null)
+            },
+        ))
     }
 
     internal fun engine(): FlutterEngine {
@@ -116,13 +141,55 @@ class PitoApplication : Application() {
             "info" -> result.success(mapOf("dir" to filesDir.path, "cache" to cacheDir.path,
                 "name" to (Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL)))
             "link" -> result.success(initialLink).also { initialLink = null }
+            "setLanguage" -> {
+                words = JSONObject(call.arguments as Map<*, *>)
+                prefs.edit().putString("language_words", words.toString()).apply()
+                updateChannelNames()
+                if (enabled() && manager.activeNotifications.any { it.id == CONNECTION_ID && it.tag == null }) {
+                    manager.notify(CONNECTION_ID, connectionNotification())
+                }
+                result.success(null)
+            }
             "notificationReady" -> {
                 ready = true
                 for ((event, reply) in pending) channel.invokeMethod("runtime", event, reply)
                 pending.clear()
                 result.success(null)
             }
+            "publicKey" -> {
+                val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                result.success(keys.getCertificate(call.argument<String>("name")!!)?.publicKey?.encoded)
+            }
             "backgroundEnabled" -> result.success(enabled())
+            "notificationStatus" -> result.success(mapOf(
+                "decided" to prefs.contains("background"),
+                "permission" to canNotify(),
+                "unrestricted" to getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName),
+                "xiaomi" to (Build.MANUFACTURER.equals("Xiaomi", true) ||
+                    Build.BRAND.lowercase() in setOf("xiaomi", "redmi", "poco")),
+                "blocked" to manager.notificationChannels.filter {
+                    it.importance == NotificationManager.IMPORTANCE_NONE
+                }.associate { it.id to it.name.toString() },
+            ))
+            "notificationSettings" -> {
+                val host = activity ?: return result.error("cancelled", null, null)
+                val setting = call.arguments as String
+                val screen = when (setting) {
+                    "permission" -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                    "autostart" -> Intent().setClassName("com.miui.securitycenter",
+                        "com.miui.permcenter.autostart.AutoStartManagementActivity")
+                    else -> Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                        .putExtra(Settings.EXTRA_CHANNEL_ID, setting)
+                }
+                try {
+                    host.startActivity(screen)
+                } catch (_: RuntimeException) {
+                    host.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                }
+                result.success(null)
+            }
             "setBackground" -> {
                 if (call.argument<Boolean>("on") != true) {
                     disable()
@@ -135,14 +202,20 @@ class PitoApplication : Application() {
                 }
             }
             "sign" -> if (call.argument<String>("reason") == null) {
-                val signature = signer(call.argument<String>("name")!!)
+                val name = call.argument<String>("name")!!
+                // Older shared keys can have a longer Keystore authorization.
+                if (name.startsWith("identity-") && name.endsWith(".unlock") && SystemClock.elapsedRealtime() >= sharedKeyUntil) {
+                    return result.error("locked", null, null)
+                }
+                val signature = signer(name)
                 signature.update(call.argument<ByteArray>("data")!!)
                 result.success(signature.sign())
             } else {
                 (activity ?: return result.error("cancelled", null, null)).handle(call, result)
             }
             "notify" -> {
-                notice(call.argument<String>("title")!!, call.argument<String>("text")!!)
+                notice(call.argument<String>("title")!!, call.argument<String>("text")!!,
+                    call.argument<String>("machine"), call.argument<String>("place"))
                 result.success(null)
             }
             "syncNotifications" -> {
@@ -175,7 +248,8 @@ class PitoApplication : Application() {
             }
             "batterySettings" -> {
                 val host = activity ?: return result.error("cancelled", null, null)
-                host.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                host.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:$packageName")))
                 result.success(null)
             }
             else -> (activity ?: return result.error("cancelled", null, null)).handle(call, result)
@@ -187,12 +261,29 @@ class PitoApplication : Application() {
     internal fun enabled() = prefs.getBoolean("background", false)
 
     internal fun enable() {
-        startForegroundService(Intent(this, ConnectionService::class.java))
         prefs.edit().putBoolean("background", true).commit()
+        val jobs = getSystemService(JobScheduler::class.java)
+        if (jobs.getPendingJob(CONNECTION_JOB) == null) {
+            jobs.schedule(JobInfo.Builder(CONNECTION_JOB, ComponentName(this, ConnectionJob::class.java))
+                .setPeriodic(15 * 60 * 1000L).setPersisted(true).build())
+        }
+        reconnect()
+    }
+
+    internal fun reconnect() {
+        if (connected || !enabled() || !canNotify()) return
+        try {
+            startForegroundService(Intent(this, ConnectionService::class.java))
+        } catch (_: IllegalStateException) {
+            // Android may forbid a foreground start until the next user interaction.
+        } catch (_: SecurityException) {
+            // Keep the job scheduled if the system temporarily restricts the app.
+        }
     }
 
     internal fun disable() {
         prefs.edit().putBoolean("background", false).commit()
+        getSystemService(JobScheduler::class.java).cancel(CONNECTION_JOB)
         stopService(Intent(this, ConnectionService::class.java))
         if (::channel.isInitialized) event(mapOf("type" to "background", "on" to false))
     }
@@ -211,16 +302,16 @@ class PitoApplication : Application() {
     }
 
     internal fun connectionNotification(): Notification = Notification.Builder(this, CONNECTION)
-        .setSmallIcon(R.drawable.ic_status).setContentTitle("PitoCORE đang kết nối").setOngoing(true)
+        .setSmallIcon(R.drawable.ic_status).setContentTitle(text("PitoCORE is connecting")).setOngoing(true)
         .setOnlyAlertOnce(true).setContentIntent(activityIntent())
-        .addAction(Notification.Action.Builder(null, "Tắt", receiverIntent(STOP)).build()).build()
+        .addAction(Notification.Action.Builder(null, text("Turn off"), receiverIntent(STOP)).build()).build()
 
     /** Something the app itself noticed. While it is on screen, its own alert list says it. */
-    private fun notice(title: String, text: String) {
+    private fun notice(title: String, text: String, machine: String?, place: String?) {
         if (!canNotify() || activity?.visible == true) return
         manager.notify("app/$title/$text", ITEM_ID, Notification.Builder(this, ALERTS)
             .setSmallIcon(R.drawable.ic_status).setContentTitle(title).setContentText(text)
-            .setContentIntent(activityIntent(OPEN_ALERTS)).setAutoCancel(true).build())
+            .setContentIntent(activityIntent(OPEN_ALERTS, machine, place)).setAutoCancel(true).build())
     }
 
     private fun sync(machine: String, items: List<Map<String, Any?>>) {
@@ -232,30 +323,39 @@ class PitoApplication : Application() {
         for (item in items) {
             val id = item["id"] as? String ?: continue
             val tag = prefix + id
-            val data = JSONObject(item).toString()
             remaining.remove(tag)
+            if (item["keep"] == true) continue
+            val data = JSONObject(item).toString()
             if (previous[tag] == data) continue
             val request = item["request"] as? String
-            val builder = Notification.Builder(this, if (request == null) ALERTS else APPROVALS)
+            val channelId = if (request != null) APPROVALS else if (item["high"] == true) ALERTS else EVENTS
+            val builder = Notification.Builder(this, channelId)
                 .setSmallIcon(R.drawable.ic_status).setContentTitle(item["title"] as? String)
                 .setContentText(item["text"] as? String).setOnlyAlertOnce(true)
             if (request == null) {
-                builder.setContentIntent(activityIntent(OPEN_ALERTS)).setAutoCancel(true)
+                builder.setContentIntent(activityIntent(OPEN_ALERTS, machine, item["place"] as? String))
+                    .setStyle(Notification.BigTextStyle().bigText(item["text"] as? String)).setAutoCancel(true)
             } else {
                 val review = activityIntent(REVIEW, machine, request)
                 val public = Notification.Builder(this, APPROVALS).setSmallIcon(R.drawable.ic_status)
                     .setContentTitle(item["public"] as? String).setContentIntent(review)
                 if (item["deny"] == true) {
-                    val deny = Notification.Action.Builder(null, "Từ chối", receiverIntent(DENY, machine, request)).build()
+                    val deny = Notification.Action.Builder(null, text("Deny"), receiverIntent(DENY, machine, request)).build()
                     builder.addAction(deny)
                     public.addAction(deny)
                 }
-                val allow = Notification.Action.Builder(null, "Cho phép", review).build()
+                val allow = Notification.Action.Builder(null, text("Allow"), review).build()
                 builder.setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(public.addAction(allow).build())
                     .setContentIntent(review).addAction(allow)
             }
+            if (item["once"] == true) {
+                // A recovery replaces the active warning on the event channel.
+                if (tag in previous) manager.cancel(tag, ITEM_ID)
+                edit.remove(tag)
+            } else {
+                edit.putString(tag, data)
+            }
             manager.notify(tag, ITEM_ID, builder.build())
-            edit.putString(tag, data)
         }
         for (tag in remaining) {
             manager.cancel(tag, ITEM_ID)
@@ -300,22 +400,36 @@ class PitoApplication : Application() {
                 if (activity?.visible == true) activity?.startActivity(prompt) else {
                     val open = PendingIntent.getActivity(this, 3, prompt, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                     manager.notify(3, Notification.Builder(this, ALERTS).setSmallIcon(R.drawable.ic_status)
-                        .setContentTitle("Xác nhận cài đặt PitoCORE").setContentIntent(open).setAutoCancel(true).build())
+                        .setContentTitle(text("Confirm PitoCORE installation")).setContentIntent(open).setAutoCancel(true).build())
                 }
             }
             PackageInstaller.STATUS_SUCCESS, PackageInstaller.STATUS_FAILURE_ABORTED -> {
                 manager.cancel(3)
                 // Android reports a refusal by Play Protect the same way as a press on Cancel.
                 if (intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)?.contains("VERIFICATION") == true) {
-                    Toast.makeText(this, "Play Protect chưa cho cài. Bấm cập nhật lại và cho phép khi được hỏi.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, text("Play Protect blocked the installation. Try updating again and allow it when prompted."), Toast.LENGTH_LONG).show()
                 }
             }
-            else -> Toast.makeText(this, "Android không cài được bản cập nhật PitoCORE.", Toast.LENGTH_LONG).show()
+            else -> Toast.makeText(this, text("Android couldn't install the PitoCORE update."), Toast.LENGTH_LONG).show()
         }
     }
 }
 
+class ConnectionJob : JobService() {
+    override fun onStartJob(params: JobParameters): Boolean {
+        (application as PitoApplication).reconnect()
+        return false
+    }
+
+    override fun onStopJob(params: JobParameters) = false
+}
+
 class ConnectionService : Service() {
+    override fun onDestroy() {
+        (application as PitoApplication).connected = false
+        super.onDestroy()
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -324,7 +438,13 @@ class ConnectionService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        startForeground(CONNECTION_ID, app.connectionNotification())
+        try {
+            startForeground(CONNECTION_ID, app.connectionNotification())
+        } catch (_: RuntimeException) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        app.connected = true
         app.engine()
         app.event(mapOf("type" to "background", "on" to true))
         return START_STICKY

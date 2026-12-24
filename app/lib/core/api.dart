@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show PlatformException;
 
 import 'device.dart';
+import 'i18n.dart';
 
 typedef Json = Map<String, dynamic>;
 
@@ -16,96 +17,128 @@ class ApiError implements Exception {
   final String message;
   final int status;
 
-  static const _text = {
-    'offline': 'Không kết nối được. Kiểm tra Tailscale và máy chủ.',
-    'signed_out': 'Phiên đăng nhập đã hết. Hãy thử lại.',
-    'sign_in_failed': 'Máy chủ không nhận thiết bị này nữa. Hãy ghép lại.',
-    'not_permitted': 'Thiết bị này chưa được cấp quyền đó khi ghép.',
-    'locked': 'Cần mở khóa bằng vân tay hoặc mã PIN.',
-    'cancelled': 'Chưa mở khóa.',
-    'no_lock': 'Hãy bật khóa màn hình rồi thử lại.',
-    'key_missing': 'Khóa của thiết bị không còn. Hãy ghép lại.',
-    'key_failed': 'Thiết bị không dùng được khóa của app.',
-    'identity_required': 'Tài khoản Tailscale này không được phép.',
-    'pairing_closed': 'Mã ghép đã hết hạn hoặc đã dùng. Tạo mã mới trên máy chủ.',
-    'wrong_machine': 'Địa chỉ này không phải máy trong mã ghép.',
-    'bad_link': 'Đây không phải mã ghép của PitoCORE.',
-    'read_only': 'Dịch vụ này chỉ được xem, theo cài đặt trên máy chủ.',
-    'confirm_name': 'Hãy gõ đúng tên để xác nhận.',
-    'busy': 'Máy chủ đang bận. Thử lại sau giây lát.',
-    'changed': 'Mục này vừa thay đổi. Hãy tải lại.',
-    'version_changed': 'File đã bị sửa ở nơi khác. Mở lại file trước khi lưu.',
-    'exists': 'Tên này đã có.',
-    'running': 'Hãy dừng container trước.',
-    'compose_member': 'Container này thuộc một nhóm compose.',
-    'not_compose': 'Hãy cập nhật bằng cách đã triển khai container hoặc kiểm tra các file Compose.',
-    'replicas': 'Hãy cập nhật các bản chạy của dịch vụ này qua Compose.',
-    'backup_recommended': 'Cơ sở dữ liệu chưa có bản sao trong 24 giờ qua. Hãy sao lưu trước.',
-    'update_pending': 'Máy chủ đang kiểm tra lần cập nhật bị gián đoạn.',
-    'restic_unavailable': 'Máy chủ cần restic 0.17 trở lên.',
-    'restic_failed': 'Restic không hoàn tất thao tác.',
-    'backup_timeout': 'Thao tác sao lưu đã quá giờ.',
-    'partial_backup': 'Chỉ sao lưu được một phần dữ liệu.',
-    'backup_waiting': 'Đang chờ PC bật.',
-    'backup_store_identity': 'Không xác minh được đúng PC nhận sao lưu.',
-    'backup_store_access': 'PC nhận sao lưu từ chối kết nối.',
-    'backup_store_full': 'PC nhận sao lưu không còn đủ chỗ trống.',
-    'backup_store_path': 'Không mở được thư mục kho nhận sao lưu.',
-    'backup_store_cleanup': 'Không tạo được kho. Hãy mở kho nhận sao lưu trên PC để thu hồi quyền vừa cấp.',
-    'repository_overlap': 'Chọn kho nằm ngoài tất cả thư mục được sao lưu.',
-    'repository_not_empty': 'Hãy chọn thư mục trống cho kho mới.',
-    'repository_unconfirmed': 'Hãy xác nhận mật khẩu kho trước.',
-    'repository_unavailable': 'Không mở được kho. Kiểm tra địa chỉ, kết nối và mật khẩu.',
-    'password_unavailable': 'Không đọc được mật khẩu kho trên máy chủ.',
-    'confirm_password': 'Gõ đúng 4 ký tự cuối của mật khẩu.',
-    'no_space': 'Không đủ chỗ trống để khôi phục.',
-    'not_running': 'Lịch này không có việc đang chạy.',
-    'in_use': 'Còn container đang dùng mục này.',
-    'not_found': 'Không còn tìm thấy mục này.',
-    'method_not_allowed': 'Lõi trên máy chủ chưa có chức năng này.',
-    'outside': 'Mục này nằm ngoài các thư mục app được dùng.',
-    'denied': 'Máy chủ không cho mở mục này.',
-    'sensitive': 'Mục này có thể chứa mật khẩu hoặc khóa.',
-    'not_text': 'Đây không phải file chữ.',
-    'too_large': 'File lớn hơn giới hạn.',
-    'docker_failed': 'Không đọc được Docker.',
-    'systemd_failed': 'Không đọc được dịch vụ systemd.',
-    'logs_failed': 'Không đọc được log.',
-    'action_failed': 'Thao tác không thành công. Xem log của dịch vụ.',
-    'tmux_failed': 'tmux trên máy chủ báo lỗi.',
-    'last_window': 'Đây là cửa sổ cuối. Hãy kết thúc cả phiên.',
-    'unavailable': 'Máy chủ chưa có chương trình cần cho việc này.',
-    'unsupported': 'Máy này không hỗ trợ thao tác đó.',
-    'terminal_limit': 'Máy này đã mở đủ 16 phiên terminal.',
-    'wake_rate': 'Đợi 10 giây rồi thử bật máy lại.',
-    'wake_unavailable': 'Máy gửi không có mạng nội bộ phù hợp.',
-    'request_closed': 'Yêu cầu này không còn chờ trả lời.',
-    'truncated': 'Yêu cầu quá dài. Hãy xem và trả lời trong terminal.',
-    'unknown_input': 'Yêu cầu không đủ thông tin. Hãy trả lời trong terminal.',
-    'listener_required': 'Đang nối lại với máy chủ. Thử lại sau giây lát.',
-    'already_running': 'Cuộc trò chuyện này đang chạy rồi.',
-    'port_unavailable': 'Cổng này không còn mở.',
-    'scan_failed': 'Không mở được trình quét mã. Hãy dán liên kết ghép, hoặc quét bằng app Máy ảnh của điện thoại.',
-    'scan_download': 'Điện thoại chưa tải được trình quét của Google. Hãy dán liên kết ghép, hoặc quét bằng app Máy ảnh.',
-    'release_changed': 'Bản phát hành vừa thay đổi. Hãy tải lại.',
-    'update_running': 'Máy đang cập nhật PitoCORE.',
-    'jobs_running': 'Hãy chờ các tác vụ đang chạy trên máy hoàn tất rồi cập nhật lại.',
-    'update_recovery_needed': 'Hãy xử lý lỗi của lần cập nhật trước trên máy rồi thử lại.',
-    'update_unsupported': 'Máy này cần được cập nhật thủ công.',
-    'updater_unavailable': 'Không khởi động được trình cập nhật trên máy.',
-    'update_stage_failed': 'Máy không chuẩn bị được file cập nhật.',
-    'install_permission': 'Hãy cho PitoCORE quyền cài ứng dụng, rồi thử lại.',
-    'notification_permission': 'Hãy cho PitoCORE quyền gửi thông báo.',
-    'install_failed': 'Android không cài được bản cập nhật.',
-  };
-
   @override
-  String toString() => _text[code] ?? (message.isEmpty ? 'Có lỗi ($code).' : 'Có lỗi: $message');
+  String toString() => switch (code) {
+      'offline' => tr('Couldn\'t connect. Check Tailscale and the server.'),
+      'signed_out' => tr('Your session expired. Try again.'),
+      'sign_in_failed' => tr('The server rejected the sign-in. Try again.'),
+      'device_removed' => tr('This device was removed from the machine.'),
+      'group_waiting' => tr('Waiting for the machine to grant this device access.'),
+      'join_changed' => tr('Couldn\'t verify the pairing data.'),
+      'group_unavailable' => tr('No machine is ready. Check the connection, terminal permissions and core version.'),
+      'group_size' => tr('The list of devices or machines is too long.'),
+      'mailbox_full' => tr('Too many codes are open. Try again later.'),
+      'mailbox_claimed' => tr('Someone already used this code. Create a new one.'),
+      'join_expired' => tr('The code expired. Create a new one.'),
+      'join_tailnet' => tr('Couldn\'t find the machine through Tailscale.'),
+      'not_permitted' => tr('This device wasn\'t granted that permission during pairing.'),
+      'locked' => tr('Unlock with your fingerprint or PIN.'),
+      'cancelled' => tr('Unlock canceled.'),
+      'no_lock' => tr('Turn on screen lock and try again.'),
+      'key_missing' => tr('This device\'s key is gone. Pair again.'),
+      'key_failed' => tr('This device couldn\'t use the app\'s key.'),
+      'identity_required' => tr('This Tailscale account isn\'t allowed.'),
+      'pairing_closed' => tr('The pairing code expired or was used. Create a new one on the server.'),
+      'wrong_machine' => tr('This address doesn\'t match the machine in the pairing code.'),
+      'bad_link' => tr('This isn\'t a PitoCORE pairing code.'),
+      'join_outside' => tr('This app already has paired machines. If this is your code, open Pair a new machine and scan or paste it.'),
+      'read_only' => tr('The server settings make this service read-only.'),
+      'confirm_name' => tr('Type the exact name to confirm.'),
+      'busy' => tr('The server is busy. Try again in a moment.'),
+      'changed' => tr('This item just changed. Reload it.'),
+      'version_changed' => tr('The file was edited elsewhere. Reopen it before saving.'),
+      'exists' => tr('This name is already in use.'),
+      'running' => tr('Stop the container first.'),
+      'compose_member' => tr('This container belongs to a Compose project.'),
+      'not_compose' => tr('Update the container the way it was deployed or check the Compose files.'),
+      'replicas' => tr('Update this service\'s replicas through Compose.'),
+      'backup_recommended' => tr('The database hasn\'t been backed up in 24 hours. Back it up first.'),
+      'update_pending' => tr('The server is checking an interrupted update.'),
+      'restic_unavailable' => tr('The server needs restic 0.17 or later.'),
+      'restic_failed' => tr('restic didn\'t complete the operation.'),
+      'backup_timeout' => tr('The backup timed out.'),
+      'partial_backup' => tr('Only some of the data was backed up.'),
+      'backup_waiting' => tr('Waiting for the PC to turn on.'),
+      'backup_store_identity' => tr('Couldn\'t verify the identity of the backup storage PC.'),
+      'backup_store_access' => tr('The backup storage PC refused the connection.'),
+      'backup_store_full' => tr('The backup storage PC is out of space.'),
+      'backup_store_path' => tr('Couldn\'t open the backup storage folder.'),
+      'backup_store_cleanup' => tr('Couldn\'t create the repository. Open Backup storage on the PC to revoke the access just granted.'),
+      'repository_overlap' => tr('Choose a repository outside all folders being backed up.'),
+      'repository_not_empty' => tr('Choose an empty folder for the new repository.'),
+      'repository_unconfirmed' => tr('Confirm the repository password first.'),
+      'repository_unavailable' => tr('Couldn\'t open the repository. Check the address, connection and password.'),
+      'password_unavailable' => tr('Couldn\'t read the repository password on the server.'),
+      'confirm_password' => tr('Type the last four characters of the password.'),
+      'no_space' => tr('There isn\'t enough space to restore.'),
+      'not_running' => tr('This schedule has no running job.'),
+      'in_use' => tr('A container is still using this item.'),
+      'not_found' => tr('This item can no longer be found.'),
+      'method_not_allowed' => tr('The server\'s core doesn\'t have this feature yet.'),
+      'outside' => tr('This item is outside the folders the app can access.'),
+      'denied' => tr('The server won\'t let you open this item.'),
+      'sensitive' => tr('This item may contain a password or key.'),
+      'not_text' => tr('This isn\'t a text file.'),
+      'too_large' => tr('The file exceeds the size limit.'),
+      'docker_failed' => tr('Couldn\'t read from Docker.'),
+      'systemd_failed' => tr('Couldn\'t read systemd services.'),
+      'logs_failed' => tr('Couldn\'t read the logs.'),
+      'action_failed' => tr('The action failed. Check the service logs.'),
+      'tmux_failed' => tr('tmux reported an error on the server.'),
+      'last_window' => tr('This is the last window. End the whole session.'),
+      'unavailable' => tr('The server doesn\'t have the program needed for this action.'),
+      'unsupported' => tr('This machine doesn\'t support the action.'),
+      'terminal_limit' => tr('This machine already has 16 open terminal sessions.'),
+      'wake_rate' => tr('Wait 10 seconds before trying to wake the machine again.'),
+      'wake_unavailable' => tr('The sending machine has no suitable local network.'),
+      'request_closed' => tr('This request is no longer waiting for a response.'),
+      'truncated' => tr('The request is too long. Open it and respond in the terminal.'),
+      'unknown_input' => tr('The request is missing information. Respond in the terminal.'),
+      'listener_required' => tr('Reconnecting to the server. Try again in a moment.'),
+      'already_running' => tr('This conversation is already running.'),
+      'port_unavailable' => tr('This port is no longer open.'),
+      'scan_failed' => tr('Couldn\'t open the scanner. Paste the pairing link or scan it with your phone\'s camera app.'),
+      'scan_download' => tr('Your phone couldn\'t download Google\'s scanner. Paste the pairing link or scan it with your camera app.'),
+      'release_changed' => tr('The release just changed. Reload it.'),
+      'update_running' => tr('The machine is updating PitoCORE.'),
+      'jobs_running' => tr('Wait for the machine\'s running jobs to finish, then try the update again.'),
+      'update_recovery_needed' => tr('Fix the previous update error on the machine, then try again.'),
+      'update_unsupported' => tr('This machine needs a manual update.'),
+      'updater_unavailable' => tr('Couldn\'t start the updater on the machine.'),
+      'update_stage_failed' => tr('The machine couldn\'t prepare the update file.'),
+      'install_permission' => tr('Allow PitoCORE to install apps, then try again.'),
+      'notification_permission' => tr('Allow PitoCORE to send notifications.'),
+      'install_failed' => tr('Android couldn\'t install the update.'),
+      _ => switch (message) {
+        'The file size doesn\'t match.' => tr('The file size doesn\'t match.'),
+        'The update source redirected to an insecure address.' => tr('The update source redirected to an insecure address.'),
+        'The update information is too large.' => tr('The update information is too large.'),
+        'Couldn\'t verify the update signature.' => tr('Couldn\'t verify the update signature.'),
+        'The update information is invalid.' => tr('The update information is invalid.'),
+        'Couldn\'t read the core installation details on this PC.' => tr('Couldn\'t read the core installation details on this PC.'),
+        'The core on this PC has no startup task. Reinstall the core.' => tr('The core on this PC has no startup task. Reinstall the core.'),
+        'Windows couldn\'t start the core.' => tr('Windows couldn\'t start the core.'),
+        'Couldn\'t install the core. Any running version was kept.' => tr('Couldn\'t install the core. Any running version was kept.'),
+        'The file size is invalid.' => tr('The file size is invalid.'),
+        'The downloaded version must be newer than the installed one.' => tr('The downloaded version must be newer than the installed one.'),
+        'The file size or name doesn\'t match.' => tr('The file size or name doesn\'t match.'),
+        'The download doesn\'t match the signed release.' => tr('The download doesn\'t match the signed release.'),
+        'The signed update information is missing.' => tr('The signed update information is missing.'),
+        'Check the previous version\'s folder before updating again.' => tr('Check the previous version\'s folder before updating again.'),
+        'Couldn\'t open the Windows update package.' => tr('Couldn\'t open the Windows update package.'),
+        'Save your work before updating.' => tr('Save your work before updating.'),
+        'Couldn\'t start the Windows updater.' => tr('Couldn\'t start the Windows updater.'),
+        'Couldn\'t write to the PitoCORE installation folder.' => tr('Couldn\'t write to the PitoCORE installation folder.'),
+        '' => tr('An error occurred ({code}).', {'code': code}),
+        _ => tr('Error: {message}', {'message': message}),
+      },
+    };
 }
 
 /// A paired server. The two private keys stay in the device under names built from [keyId].
 class Machine {
-  Machine({required this.id, required this.url, required this.deviceId, required this.keyId, required this.name, this.color});
+  Machine({required this.id, required this.url, required this.deviceId, required this.keyId, required this.name,
+    this.color, this.share = true, this.awaiting = false});
 
   factory Machine.fromJson(Json json) => Machine(
       id: json['id'] as String,
@@ -113,15 +146,19 @@ class Machine {
       deviceId: json['device_id'] as String,
       keyId: json['key_id'] as String,
       name: json['name'] as String,
-      color: json['color'] as String?)
+      color: json['color'] as String?,
+      share: json['share'] != false,
+      awaiting: json['awaiting'] == true)
     ..rememberNetwork(json['network'])
     ..wakeRelay = json['wake_relay'] as String?;
 
   final String id;
   final String url;
   final String deviceId;
-  final String keyId;
+  String keyId;
   String name;
+  final bool share;
+  bool awaiting;
 
   /// The colour the person gave it.
   String? color;
@@ -147,6 +184,7 @@ class Machine {
   Json toJson() => {
         'id': id, 'url': url, 'device_id': deviceId, 'key_id': keyId, 'name': name, 'color': ?color,
         if (network.isNotEmpty) 'network': network, 'wake_relay': ?wakeRelay,
+        if (!share) 'share': false, if (awaiting) 'awaiting': true,
       };
 }
 
@@ -166,21 +204,21 @@ HttpClient newClient() => HttpClient()
 Future<void> saveBody(HttpClientResponse response, File target, int size, {void Function(double)? progress}) async {
   if (response.contentLength != size) {
     unawaited(response.listen(null).cancel());
-    throw const ApiError('update_size', 'Kích thước file không khớp.');
+    throw const ApiError('update_size', 'The file size doesn\'t match.');
   }
   final output = target.openWrite();
   var got = 0;
   try {
     await output.addStream(response.timeout(const Duration(seconds: 30)).map((chunk) {
       got += chunk.length;
-      if (got > size) throw const ApiError('update_size', 'Kích thước file không khớp.');
+      if (got > size) throw const ApiError('update_size', 'The file size doesn\'t match.');
       progress?.call(got / size);
       return chunk;
     }));
   } finally {
     await output.close();
   }
-  if (got != size) throw const ApiError('update_size', 'Kích thước file không khớp.');
+  if (got != size) throw const ApiError('update_size', 'The file size doesn\'t match.');
 }
 
 /// Turns transport failures into one [ApiError], whatever the platform calls them.
@@ -248,6 +286,7 @@ class Api {
 
   String? _token;
   Future<void>? _signingIn, _unlocking;
+  bool _removed = false;
 
   bool can(String permission) => permissions.value?.contains(permission) ?? false;
 
@@ -260,33 +299,64 @@ class Api {
       (await sendJson(_client, 'POST', uri('/auth/challenge')) as Json)['nonce'] as String;
 
   Future<void> signedIn() async {
+    if (_removed) throw const ApiError('device_removed');
     if (_token == null) await signIn();
   }
 
   Future<void> signIn() => _signingIn ??= _signIn().whenComplete(() => _signingIn = null);
 
   Future<void> _signIn() => reach(() async {
+        if (_removed) throw const ApiError('device_removed');
+        _token = null;
+        unlocked.value = false;
         final nonce = await _nonce();
         final signature =
             await device.sign(machine.sessionKey, 'pitocore/v1/session/${machine.id}/$nonce');
         final data = await sendJson(_client, 'POST', uri('/auth/session'),
             body: {'device_id': machine.deviceId, 'nonce': nonce, 'signature': signature}) as Json;
+        if (_removed) throw const ApiError('device_removed');
         _token = data['token'] as String;
         unlocked.value = false;
         permissions.value = {...(data['permissions'] as List).cast<String>()};
         if (!device.asks) await _prove();
       });
 
-  Future<void> _prove() async {
+  Future<void> _prove({bool ask = true}) async {
     final nonce = await _nonce();
     final signature = await device.sign(machine.unlockKey, 'pitocore/v1/unlock/${machine.id}/$nonce',
-        reason: device.asks ? 'Mở khóa ${machine.name}' : null);
+        reason: ask && device.asks ? tr('Unlock {name}', {'name': machine.name}) : null);
     await sendJson(_client, 'POST', uri('/auth/unlock'), body: {'nonce': nonce, 'signature': signature}, headers: _auth);
     unlocked.value = true;
   }
 
   /// Asks for the fingerprint or PIN once, however many callers are waiting for it.
   Future<void> unlock() => _unlocking ??= _unlock().whenComplete(() => _unlocking = null);
+
+  /// Reuse the brief Keystore authorization from an explicit group approval.
+  Future<void> reuseUnlock() async {
+    await signedIn();
+    await reach(() => _prove(ask: false));
+  }
+
+  Future<void> useKeys(String alias) async {
+    try {
+      await _signingIn;
+    } on ApiError {
+      // An in-flight sign-in may already have tried the old keys.
+    }
+    _token = null;
+    unlocked.value = false;
+    machine.keyId = alias;
+  }
+
+  void removed() {
+    _removed = true;
+    _token = null;
+    permissions.value = const {};
+    unlocked.value = false;
+  }
+
+  void allowSignIn() => _removed = false;
 
   Future<void> _unlock() async {
     for (var attempt = 0;; attempt++) {
@@ -314,7 +384,7 @@ class Api {
   Future<T> guarded<T>(Future<T> Function(Map<String, String> headers) work, {bool ask = true}) async {
     var signed = false, opened = false;
     while (true) {
-      if (_token == null) await signIn();
+      await signedIn();
       final used = _token;
       try {
         return await reach(() => work(_auth));
@@ -334,8 +404,11 @@ class Api {
     }
   }
 
-  Future<dynamic> call(String method, String path, {Map<String, String>? query, Object? body, bool ask = true}) =>
-      guarded((headers) => sendJson(_client, method, uri(path, query), body: body, headers: headers), ask: ask);
+  Future<dynamic> call(String method, String path, {Map<String, String>? query, Object? body, bool ask = true}) {
+    final group = path == '/group' || path.startsWith('/join/') || path.startsWith('/devices/');
+    return guarded((headers) => sendJson(_client, method, uri(path, query), body: body, headers: headers,
+        timeout: Duration(seconds: group ? 10 : 75)), ask: ask);
+  }
 
   Future<Json> get(String path, {Map<String, String>? query, bool ask = true}) async =>
       await call('GET', path, query: query, ask: ask) as Json;

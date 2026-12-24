@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../core/api.dart';
+import '../core/i18n.dart';
 import '../core/app_state.dart';
 import '../core/live.dart';
 import '../ui/common.dart';
@@ -29,15 +30,15 @@ class _SystemScreenState extends State<SystemScreen> {
     final sort = SizedBox(
         width: 150,
         child: Segments(const ['CPU', 'RAM'], index: _byRam ? 1 : 0, onChange: (i) => setState(() => _byRam = i == 1)));
-    final order = '${live.api.machine.name}, xếp theo ${_byRam ? 'RAM' : 'CPU'}';
+    final order = tr('{machine}, sorted by {resource}', {'machine': live.api.machine.name, 'resource': _byRam ? 'RAM' : 'CPU'});
     final units = ServiceGrid(live, live.units, onPick: (s) => showUnit(context, live, s['id'] as String));
     final errors = [for (final e in live.serviceErrors) if ('${e['source']}'.startsWith('systemd')) e];
     if (wide(context)) {
       return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Expanded(
             child: Panel(
-                title: 'Tiến trình',
-                detail: 'Xếp theo ${_byRam ? 'RAM' : 'CPU'}',
+                title: tr('Processes'),
+                detail: tr('Sorted by {resource}', {'resource': _byRam ? 'RAM' : 'CPU'}),
                 end: sort,
                 child: SingleChildScrollView(child: Processes(live, _byRam)))),
         const SizedBox(width: 16),
@@ -47,16 +48,16 @@ class _SystemScreenState extends State<SystemScreen> {
           Expanded(
               flex: 3,
               child: Panel(
-                  title: 'Dịch vụ hệ thống',
-                  detail: errors.isEmpty ? 'Chạy thẳng trên máy chủ, không qua Docker' : '${errors.first['message']}',
+                  title: tr('System services'),
+                  detail: errors.isEmpty ? tr('Runs directly on the server without Docker') : '${errors.first['message']}',
                   child: SingleChildScrollView(child: units))),
           const SizedBox(height: 16),
           Expanded(
               flex: 3,
               child: Panel(
                   hue: Hue.teal,
-                  title: 'Cổng đang mở',
-                  detail: 'Mở trang web của máy chủ ngay trên thiết bị này',
+                  title: tr('Open ports'),
+                  detail: tr('Open a website hosted on the server on this device'),
                   child: SingleChildScrollView(child: Ports(live)))),
           const SizedBox(height: 16),
           ],
@@ -64,23 +65,23 @@ class _SystemScreenState extends State<SystemScreen> {
               flex: 3,
               child: Panel(
                   hue: Hue.slate,
-                  title: 'Nhật ký',
-                  detail: 'Ai đã làm gì trên máy này',
+                  title: tr('Audit log'),
+                  detail: tr('Who did what on this machine'),
                   child: SingleChildScrollView(child: Audit(live)))),
         ])),
       ]);
     }
     if (live.windows) {
       final audit = _tab == 1;
-      return Screen(title: 'Hệ thống', detail: audit ? live.api.machine.name : order, onBack: nav.back, children: [
-        Segments(const ['Tiến trình', 'Nhật ký'], index: audit ? 1 : 0, onChange: (i) => setState(() => _tab = i)),
-        if (!audit) Align(alignment: Alignment.centerRight, child: sort),
+      return Screen(title: tr('System'), detail: audit ? live.api.machine.name : order, onBack: nav.back, children: [
+        Segments([tr('Processes'), tr('Audit log')], index: audit ? 1 : 0, onChange: (i) => setState(() => _tab = i)),
+        if (!audit) Align(alignment: AlignmentDirectional.centerEnd, child: sort),
         Block(children: [audit ? Audit(live) : Processes(live, _byRam)]),
       ]);
     }
-    return Screen(title: 'Hệ thống', detail: _tab == 1 ? order : live.api.machine.name, onBack: nav.back, children: [
-      Segments(const ['Dịch vụ', 'Tiến trình', 'Cổng', 'Nhật ký'], index: _tab, onChange: (i) => setState(() => _tab = i)),
-      if (_tab == 1) Align(alignment: Alignment.centerRight, child: sort),
+    return Screen(title: tr('System'), detail: _tab == 1 ? order : live.api.machine.name, onBack: nav.back, children: [
+      Segments([tr('Services'), tr('Processes'), tr('Ports'), tr('Audit log')], index: _tab, onChange: (i) => setState(() => _tab = i)),
+      if (_tab == 1) Align(alignment: AlignmentDirectional.centerEnd, child: sort),
       Block(children: [
         switch (_tab) { 0 => units, 1 => Processes(live, _byRam), 2 => Ports(live), _ => Audit(live) },
       ]),
@@ -107,11 +108,14 @@ class Processes extends StatelessWidget {
           Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
               child: Row(children: [
-                Expanded(child: Text('${p['name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: strong)),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('${p['name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: strong),
+                  if (p['pid'] != null) Text(tr('PID {pid} · RAM {ram}%', {'pid': p['pid'], 'ram': p['ram_percent']}), style: small),
+                ])),
                 SizedBox(
                     width: 56,
-                    child: Text(p['cpu'] == null ? '–' : '${(p['cpu'] as num).round()}%', textAlign: TextAlign.right)),
-                SizedBox(width: 86, child: Text(size(p['ram'] as num? ?? 0), textAlign: TextAlign.right)),
+                    child: Text(p['cpu'] == null ? '–' : '${(p['cpu'] as num).round()}%', textAlign: TextAlign.end)),
+                SizedBox(width: 86, child: Text(size(p['ram'] as num? ?? 0), textAlign: TextAlign.end)),
               ])),
       ])));
 }
@@ -134,7 +138,7 @@ class Ports extends StatelessWidget {
             from: (ask) => live.api.get('/ports', ask: ask),
             builder: (context, data, _) {
               final ports = (data['ports'] as List).cast<Json>();
-              if (ports.isEmpty) return const Note('Không có cổng nào đang mở.');
+              if (ports.isEmpty) return Note(tr('No ports are open.'));
               return Column(
                   children: ruled([
                 for (final p in ports)
@@ -147,14 +151,14 @@ class Ports extends StatelessWidget {
                           Expanded(
                               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                             Text('${p['program']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: strong),
-                            Text(tunnel == null ? 'Đang nghe' : 'Đang mở tại ${tunnel.url}',
+                            Text(tunnel == null ? tr('Listening') : tr('Open at {url}', {'url': '\u2066${tunnel.url}\u2069'}),
                                 maxLines: 1, overflow: TextOverflow.ellipsis, style: small),
                           ])),
                           if (tunnel != null) ...[
-                            Round(Ico.close, size: 40, label: 'Đóng cổng $port', onTap: () => state.closeTunnel(key)),
+                            Round(Ico.close, size: 40, label: tr('Close port {port}', {'port': port}), onTap: () => state.closeTunnel(key)),
                             const SizedBox(width: 8),
                           ],
-                          Act('Mở',
+                          Act(tr('Open in browser'),
                               height: 44,
                               primary: tunnel != null,
                               onTap: () => attempt(context, () async {
@@ -168,58 +172,60 @@ class Ports extends StatelessWidget {
   }
 }
 
-const _actions = {
-  'device.pair': 'Ghép thiết bị',
-  'device.revoke': 'Gỡ thiết bị',
-  'auth.unlock': 'Mở khóa',
-  'service.start': 'Chạy',
-  'service.stop': 'Dừng',
-  'service.restart': 'Chạy lại',
-  'docker.container.create': 'Tạo container',
-  'docker.container.start': 'Chạy container',
-  'docker.container.stop': 'Dừng container',
-  'docker.container.restart': 'Chạy lại container',
-  'docker.container.pause': 'Tạm dừng container',
-  'docker.container.unpause': 'Chạy tiếp container',
-  'docker.container.kill': 'Buộc dừng container',
-  'docker.container.update': 'Sửa container',
-  'docker.container.delete': 'Xóa container',
-  'docker.image.pull': 'Tải image',
-  'docker.images.delete': 'Xóa image',
-  'docker.volumes.delete': 'Xóa volume',
-  'docker.networks.delete': 'Xóa mạng',
-  'docker.prune': 'Dọn Docker',
-  'docker.project.create': 'Tạo nhóm container',
-  'docker.project.start': 'Chạy nhóm',
-  'docker.project.stop': 'Dừng nhóm',
-  'docker.project.restart': 'Chạy lại nhóm',
-  'docker.project.up': 'Áp dụng file compose',
-  'docker.project.pull': 'Tải image cho nhóm',
-  'docker.project.down': 'Gỡ nhóm',
-  'files.reveal': 'Mở file nhạy cảm',
-  'files.upload': 'Tải file lên',
-  'files.paste': 'Gửi file vào terminal',
-  'files.save': 'Lưu file',
-  'files.move': 'Chuyển file',
-  'files.trash': 'Bỏ vào thùng rác',
-  'files.folder': 'Tạo thư mục',
-  'terminal.create': 'Mở terminal',
-  'terminal.rename': 'Đổi tên terminal',
-  'machine.wake': 'Gửi tín hiệu bật máy',
-  'terminal.attach': 'Vào terminal',
-  'terminal.end': 'Kết thúc terminal',
-  'terminal.window.close': 'Đóng cửa sổ',
-  'terminal.pane.close': 'Đóng ô',
-  'agent.start': 'Mở AI',
+String? _actionText(Object? action) => switch (action) {
+  'device.pair' => tr('Pair device'),
+  'device.revoke' => tr('Remove device'),
+  'auth.unlock' => tr('Unlock'),
+  'service.start' => tr('Start'),
+  'service.stop' => tr('Stop'),
+  'service.restart' => tr('Restart'),
+  'docker.container.create' => tr('Create container'),
+  'docker.container.start' => tr('Start container'),
+  'docker.container.stop' => tr('Stop container'),
+  'docker.container.restart' => tr('Restart container'),
+  'docker.container.pause' => tr('Pause container'),
+  'docker.container.unpause' => tr('Resume container'),
+  'docker.container.kill' => tr('Force stop container'),
+  'docker.container.update' => tr('Edit container'),
+  'docker.container.delete' => tr('Delete container'),
+  'docker.image.pull' => tr('Pull image'),
+  'docker.images.delete' => tr('Delete image'),
+  'docker.volumes.delete' => tr('Delete volume'),
+  'docker.networks.delete' => tr('Delete network'),
+  'docker.prune' => tr('Clean up Docker'),
+  'docker.project.create' => tr('Create Compose project'),
+  'docker.project.start' => tr('Start project'),
+  'docker.project.stop' => tr('Stop project'),
+  'docker.project.restart' => tr('Restart project'),
+  'docker.project.up' => tr('Apply Compose file'),
+  'docker.project.pull' => tr('Pull images for project'),
+  'docker.project.down' => tr('Remove project'),
+  'files.reveal' => tr('Open sensitive file'),
+  'files.upload' => tr('Upload file'),
+  'files.paste' => tr('Send file to terminal'),
+  'files.save' => tr('Save file'),
+  'files.move' => tr('Move file'),
+  'files.trash' => tr('Move to trash'),
+  'files.folder' => tr('Create a folder'),
+  'terminal.create' => tr('Open terminal'),
+  'terminal.rename' => tr('Rename terminal'),
+  'machine.wake' => tr('Send wake signal'),
+  'terminal.attach' => tr('Attach to terminal'),
+  'terminal.end' => tr('End terminal'),
+  'terminal.window.close' => tr('Close window'),
+  'terminal.pane.close' => tr('Close pane'),
+  'agent.start' => tr('Open AI'),
+  _ => null,
 };
 
-const _results = {
-  'ok': 'xong',
-  'failed': 'không thành công',
-  'claimed': 'chờ đồng ý',
-  'approved': 'đã đồng ý',
-  'rejected': 'bị từ chối',
-  'bad_signature': 'sai chữ ký',
+String? _resultText(Object? result) => switch (result) {
+  'ok' => tr('done'),
+  'failed' => tr('failed'),
+  'claimed' => tr('awaiting approval'),
+  'approved' => tr('approved'),
+  'rejected' => tr('denied'),
+  'bad_signature' => tr('invalid signature'),
+  _ => null,
 };
 
 class Audit extends StatelessWidget {
@@ -234,13 +240,15 @@ class Audit extends StatelessWidget {
       from: (ask) => live.api.get('/audit', query: {'limit': '100'}, ask: ask),
       builder: (context, data, _) {
         final entries = (data['entries'] as List).cast<Json>();
-        if (entries.isEmpty) return const Note('Chưa có việc nào được ghi lại.');
+        if (entries.isEmpty) return Note(tr('No activity has been recorded.'));
         return Column(
             children: ruled([
           for (final e in entries)
             Item(
-                title: '${_actions[e['action']] ?? e['action']}${e['target'] == null ? '' : ': ${e['target']}'}',
-                detail: '${e['device'] == 'server' ? 'Máy chủ' : e['device']}, ${_results[e['result']] ?? e['result']}',
+                title: e['target'] == null
+                    ? _actionText(e['action']) ?? e['action'].toString()
+                    : tr('{action}: {target}', {'action': _actionText(e['action']) ?? e['action'], 'target': e['target']}),
+                detail: tr('{device}, {result}', {'device': e['device'] == 'server' ? tr('Server') : e['device'], 'result': _resultText(e['result']) ?? e['result']}),
                 end: Text(when(fromSeconds(e['ts'] as num)), style: small)),
         ]));
       });

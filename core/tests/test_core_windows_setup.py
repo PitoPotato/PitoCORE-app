@@ -68,6 +68,15 @@ class WindowsSetupTests(unittest.TestCase):
         self.assertEqual(self.check(self.own | {'with': '-m pitocore serve'}), ['arguments'])
         self.assertEqual(self.check(self.own, sid='S-1-5-18'), ['account'])
 
+    def test_the_settings_folder_is_secured_before_any_package_is_installed(self):
+        script = SETUP.read_text(encoding='utf-8-sig')
+        code = script.split("function Protect-Settings", 1)[1].split("@'", 1)[1].split("'@", 1)[0]
+        folder = self.local / 'settings'
+        # -S leaves out every installed package, as in a new Python.
+        subprocess.run([sys._base_executable, '-I', '-S', '-c', code, str(SETUP.parents[2]), str(folder)],
+                       check=True, timeout=30)
+        self.assertTrue(folder.is_dir())
+
     def test_a_closed_port_ends_the_wait(self):
         with socket.create_server(('127.0.0.1', 0)) as server:
             port = server.getsockname()[1]

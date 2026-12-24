@@ -17,7 +17,7 @@ Json update(String version, {String? hash, String platform = 'android'}) {
   final digest = hash ?? sha256.convert(bytes).toString();
   final manifest = {
     'version': version,
-    'notes': 'Bản mới',
+    'notes': 'New release',
     'files': {
       platform: {
         'name': platform == 'android' ? 'PitoCORE.apk' : 'PitoCORE-windows.zip',
@@ -32,7 +32,7 @@ Json update(String version, {String? hash, String platform = 'android'}) {
         'version': version,
         'size': bytes.length,
         'sha256': digest,
-        'notes': 'Bản mới',
+        'notes': 'New release',
       },
     },
     'release': base64.encode(utf8.encode(jsonEncode(manifest))),
@@ -111,7 +111,7 @@ void main() {
     final device = FakeDevice();
     final source = PublicSource(Uri.parse('$origin/r'), device, key: key);
     final found = (await source.latest(platform: 'android'))!;
-    expect((found.version, found.notes, found.size), ('9.0.0', 'Bản mới', bytes.length));
+    expect((found.version, found.notes, found.size), ('9.0.0', 'New release', bytes.length));
     final folder = await Directory.systemTemp.createTemp('pito-source-test-');
     addTearDown(() => folder.delete(recursive: true));
     List<int>? installed;
@@ -241,8 +241,8 @@ void main() {
       'id': 'request:r1',
       'request': 'r1',
       'deny': true,
-      'title': 'Claude Code đang chờ bạn',
-      'text': 'Xin phép chạy một việc',
+      'title': 'Claude Code is waiting for you',
+      'text': 'Permission requested',
       'public': '${machine.name} · Claude Code',
     });
     expect(messages.toString(), isNot(contains('private command')));
@@ -261,9 +261,13 @@ void main() {
         'requests': [],
       },
     });
+    await restored.saved;
     await Future<void>.delayed(Duration.zero);
     expect(restored.alerts.length, 2);
-    expect(device.notifications.last.$2, isEmpty);
+    final recovery = device.notifications.last.$2.single;
+    expect(recovery['id'], 'alert:42');
+    expect(recovery['title'], contains('back to normal'));
+    expect(recovery['once'], isTrue);
     restored.dispose();
   });
 }

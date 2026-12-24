@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app_state.dart';
+import '../core/i18n.dart';
 import '../core/live.dart';
 import '../screens/ai.dart';
 import '../screens/alerts.dart';
@@ -206,8 +207,8 @@ class _Side extends StatelessWidget {
           _group(
               context,
               compact
-              ? _Spot(Ico.search, 'Tìm nhanh (Ctrl K)', on: false, onTap: () => showSearchBox(context))
-              : _Line(Ico.search, 'Tìm nhanh', on: false, hint: 'Ctrl K', onTap: () => showSearchBox(context)),
+              ? _Spot(Ico.search, tr('Quick search (Ctrl K)'), on: false, onTap: () => showSearchBox(context))
+              : _Line(Ico.search, tr('Quick search'), on: false, hint: 'Ctrl K', onTap: () => showSearchBox(context)),
               Section.app,
               spot),
           if (live != null) ...[
@@ -225,10 +226,10 @@ Color _light(Live live) => live.problem != null
         : Tint.added;
 
 String _status(Live live) => live.problem != null
-    ? 'Mất kết nối'
+    ? tr('Disconnected')
     : live.machine == null
-        ? 'Đang kết nối…'
-        : 'Đã kết nối';
+        ? tr('Connecting…')
+        : tr('Connected');
 
 /// Names the current machine and switches to another.
 class _MachineButton extends StatelessWidget {
@@ -240,17 +241,17 @@ class _MachineButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Tap(
       onTap: () => pickMachine(context),
-      label: 'Đang ở máy ${live.api.machine.name}, ${_status(live)}. Đổi máy',
+      label: tr('Current machine: {name}, {status}. Switch machine', {'name': live.api.machine.name, 'status': _status(live)}),
       radius: compact ? 26 : 20,
       child: compact
           ? SizedBox.square(
               dimension: 52,
               child: Stack(alignment: Alignment.center, children: [
                 Icn(Ico.server, size: 21, color: machineHue(Scope.of(context), live.api.machine).light),
-                Positioned(right: 9, top: 9, child: Dot(_light(live))),
+                PositionedDirectional(end: 9, top: 9, child: Dot(_light(live))),
               ]))
           : Container(
-              padding: const EdgeInsets.fromLTRB(12, 9, 10, 9),
+              padding: const EdgeInsetsDirectional.fromSTEB(12, 9, 10, 9),
               decoration: BoxDecoration(
                   color: machineHue(Scope.of(context), live.api.machine).deep.withValues(alpha: .28),
                   borderRadius: BorderRadius.circular(20)),
@@ -299,7 +300,7 @@ class _Line extends StatelessWidget {
             ])));
     return Tap(
         onTap: onTap,
-        label: badge > 0 ? '$name, $badge việc cần xem' : name,
+        label: badge > 0 ? trn(badge, '{name}, {n} item needs attention', '{name}, {n} items need attention', {'name': name}) : name,
         tip: false,
         selected: on,
         radius: 22,
@@ -317,12 +318,12 @@ class _Strip extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
       padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
       child: Row(children: [
-        Round(Ico.home, size: 44, label: 'Trang chính', onTap: () => NavScope.read(context).open(Section.main)),
+        Round(Ico.home, size: 44, label: tr('Home'), onTap: () => NavScope.read(context).open(Section.main)),
         const SizedBox(width: 10),
         Expanded(
             child: Tap(
                 onTap: () => pickMachine(context),
-                label: 'Đang ở máy ${live.api.machine.name}, ${_status(live)}. Đổi máy',
+                label: tr('Current machine: {name}, {status}. Switch machine', {'name': live.api.machine.name, 'status': _status(live)}),
                 radius: 22,
                 child: Tinted(machineHue(Scope.of(context), live.api.machine), child: Glass(
                     radius: 22,
@@ -339,7 +340,7 @@ class _Strip extends StatelessWidget {
                         ])))))),
         if (sectionsOf(live).contains(Section.backups)) ...[
           const SizedBox(width: 8),
-          Round(Ico.backup, label: 'Sao lưu', on: NavScope.of(context).section == Section.backups,
+          Round(Ico.backup, label: tr('Backups'), on: NavScope.of(context).section == Section.backups,
               onTap: () => NavScope.read(context).open(Section.backups)),
         ],
       ]));
@@ -390,11 +391,11 @@ class _Spot extends StatelessWidget {
         dimension: big && on ? 72 : 52,
         child: Stack(alignment: Alignment.center, children: [
           Icn(icon, size: big && on ? 24 : 21, color: on || hue == null ? null : Look.hueOf(context, hue).light),
-          if (mark && !on) const Positioned(right: 11, top: 11, child: Beat(color: Tint.edge, child: Dot(Tint.edge))),
+          if (mark && !on) const PositionedDirectional(end: 11, top: 11, child: Beat(color: Tint.edge, child: Dot(Tint.edge))),
         ]));
     return Tap(
         onTap: onTap,
-        label: mark ? '$name, có việc cần xem' : name,
+        label: mark ? tr('{name}, needs attention', {'name': name}) : name,
         selected: on,
         radius: 38,
         child: on
@@ -416,18 +417,19 @@ class _Lost extends StatelessWidget {
       child: Glass(
           radius: 22,
           edge: Tint.removed,
-          padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+          padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 8, 8).resolve(Directionality.of(context)),
           child: Row(children: [
             const Icn(Ico.warning, size: 19),
             const SizedBox(width: 10),
             Expanded(
                 child: Text(
-                    '${live.problem}${live.seen == null ? '' : ' Số liệu lúc ${clock(live.seen!)}, app đang tự nối lại.'}',
+                    live.seen == null ? '${live.problem}' :
+                        tr('{problem} Showing data from {time} while the app reconnects.', {'problem': live.problem, 'time': clock(live.seen!)}),
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
                     style: small.copyWith(color: Colors.white))),
             const SizedBox(width: 10),
-            Act('Thử lại', height: 40, onTap: live.refresh),
+            Act(tr('Try again'), height: 40, onTap: live.refresh),
           ])));
 }
 
@@ -444,34 +446,35 @@ class Unreached extends StatelessWidget {
       return Center(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
         const Busy(),
-        Text('Đang kết nối với $name…', style: const TextStyle(color: Tint.muted)),
+        Text(tr('Connecting to {name}…', {'name': name}), style: const TextStyle(color: Tint.muted)),
       ]));
     }
-    final gone = problem.code == 'sign_in_failed' || problem.code.startsWith('key_');
+    final group = Scope.read(context).group, machine = live.api.machine;
+    final refused = group.refused(machine);
+    final gone = problem.code == 'device_removed' && !refused || problem.code.startsWith('key_');
     return Center(
         child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(20, 20, 20, 112),
             child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 460),
                 child: Block(children: [
-                  Note('Chưa nối được với $name.\n$problem', icon: Ico.warning),
+                  Note(tr('Couldn\'t connect to {name}.\n{problem}', {'name': name, 'problem': problem}), icon: Ico.warning),
                   if (!gone)
-                    const Padding(
-                        padding: EdgeInsets.fromLTRB(10, 0, 10, 14),
+                    Padding(
+                        padding: const EdgeInsetsDirectional.fromSTEB(10, 0, 10, 14),
                         child: Text(
-                            '1. Tailscale trên thiết bị này đang bật và đã đăng nhập.\n'
-                            '2. Máy chủ đang chạy và có mạng.\n'
-                            '3. Lõi PitoCORE trên máy chủ đang chạy.',
-                            style: TextStyle(color: Tint.muted, height: 1.6))),
+                            tr('1. Tailscale is running on this device and you\'re signed in.\n2. The server is running and online.\n3. The PitoCORE core is running on the server.'),
+                            style: const TextStyle(color: Tint.muted, height: 1.6))),
                   if (problem.code == 'offline' && live.api.machine.network.any((row) => row['wired'] == true))
                     Padding(padding: const EdgeInsets.only(bottom: 10), child: WakeButton(live)),
                   Row(children: [
-                    Expanded(child: Act('Đổi máy', onTap: () => pickMachine(context))),
+                    Expanded(child: Act(tr('Switch machine'), onTap: () => pickMachine(context))),
                     const SizedBox(width: 10),
                     Expanded(
                         child: gone
-                            ? Act('Ghép lại', primary: true, onTap: () => pairMachine(context))
-                            : Act('Thử lại', primary: true, onTap: live.refresh)),
+                            ? Act(tr('Pair again'), primary: true, onTap: () => pairMachine(context))
+                            : Act(tr('Try again'), primary: true, onTap: refused
+                                ? () => attempt(context, () => group.retry(machine)) : live.refresh)),
                   ]),
                 ]))));
   }

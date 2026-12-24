@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/i18n.dart';
 import '../core/app_state.dart';
 import '../core/live.dart';
 import '../ui/common.dart';
@@ -8,6 +9,7 @@ import '../ui/icons.dart';
 import '../ui/nav.dart';
 import '../ui/words.dart';
 import 'ai.dart';
+import 'devices.dart';
 import 'machines.dart';
 import 'pair_phone.dart';
 import 'search.dart';
@@ -25,7 +27,7 @@ class MainPage extends StatelessWidget {
             Item(
                 icon: Ico.warning,
                 hue: Hue.rose,
-                title: 'Chưa nối được với ${live.api.machine.name}',
+                title: tr('Could not connect to {machine}', {'machine': live.api.machine.name}),
                 detail: '${live.problem}',
                 end: const Icn(Ico.next),
                 onTap: () => enter(context, live.api.machine, Section.overview)),
@@ -38,9 +40,10 @@ class MainPage extends StatelessWidget {
                   hue: Hue.fuchsia,
                   lit: true,
                   beat: true,
-                  title: '${agentName(first['agent'])} đang chờ bạn',
-                  detail: '${live.api.machine.name}: ${question ? 'có câu hỏi cần trả lời' : 'xin phép chạy một việc'}'
-                      '${more > 0 ? ', và $more việc khác' : ''}',
+                  title: tr('{agent} is waiting for you', {'agent': agentName(first['agent'])}),
+                  detail: more == 0
+                      ? tr('{machine}: {request}', {'machine': live.api.machine.name, 'request': question ? tr('has a question for you') : tr('requests permission to run something')})
+                      : tr('{machine}: {request}, {more}', {'machine': live.api.machine.name, 'request': question ? tr('has a question for you') : tr('requests permission to run something'), 'more': trn(more, 'and {n} more item', 'and {n} more items')}),
                   end: const Icn(Ico.next),
                   onTap: () => enter(context, live.api.machine, Section.ai));
             }(),
@@ -50,7 +53,7 @@ class MainPage extends StatelessWidget {
             Item(
                 icon: serviceLook(s).$1,
                 hue: serviceLook(s).$2,
-                title: '${s['name']} đang lỗi',
+                title: tr('{name} has an error', {'name': s['name']}),
                 detail: '${live.api.machine.name}: ${s['detail']}',
                 end: const Icn(Ico.next),
                 onTap: () => s['kind'] == 'docker'
@@ -74,19 +77,22 @@ class MainPage extends StatelessWidget {
       // Above the machines, to be seen without scrolling however many there are.
       if (onPhone) const Block(hue: Hue.violet, children: [ScanItem()]),
       for (final live in all) MachineCard(live),
+      Block(children: [
+        Item(icon: Ico.screen, title: tr('My devices'), end: const Icn(Ico.next), onTap: () => showDevices(context)),
+      ]),
       ?phone,
     ];
-    final attention = Block(hue: needs.isEmpty ? Hue.teal : Hue.rose, title: 'Cần bạn xử lý', edge: needs.isEmpty ? null : Tint.edge, children: [
+    final attention = Block(hue: needs.isEmpty ? Hue.teal : Hue.rose, title: tr('Needs your attention'), edge: needs.isEmpty ? null : Tint.edge, children: [
       if (needs.isEmpty)
-        const Item(icon: Ico.check, title: 'Mọi thứ đang ổn', detail: 'Không có việc nào chờ bạn.')
+        Item(icon: Ico.check, title: tr('Everything looks good'), detail: tr('Nothing is waiting for you.'))
       else
         ...ruled(needs),
     ]);
-    final running = withAgents.isEmpty ? null : Block(hue: Hue.fuchsia, title: 'AI đang mở', children: [
+    final running = withAgents.isEmpty ? null : Block(hue: Hue.fuchsia, title: tr('Open AI sessions'), children: [
       if (agents.isEmpty)
-        const Padding(
+        Padding(
             padding: EdgeInsets.fromLTRB(10, 4, 10, 10),
-            child: Text('Chưa có Claude Code hay Codex nào đang chạy trên các máy.', style: small)),
+            child: Text(tr('No Claude Code or Codex sessions are running on your machines.'), style: small)),
       ...ruled([
         for (final (live, a) in agents)
           Item(
@@ -103,14 +109,16 @@ class MainPage extends StatelessWidget {
     final tips = state.prefs.tips ? const _Tips() : null;
 
     return Screen(
-        title: 'Trang chính',
-        detail: '${all.length} máy${lost > 0 ? ', $lost máy chưa nối được' : ''}',
+        title: tr('Home'),
+        detail: lost == 0
+            ? trn(all.length, '{n} machine', '{n} machines')
+            : tr('{machines}, {offline}', {'machines': trn(all.length, '{n} machine', '{n} machines'), 'offline': trn(lost, '{n} unreachable machine', '{n} unreachable machines')}),
         actions: [
-          if (!wide(context)) Round(Ico.search, label: 'Tìm nhanh', onTap: () => showSearchBox(context)),
+          if (!wide(context)) Round(Ico.search, label: tr('Quick search'), onTap: () => showSearchBox(context)),
           if (wide(context))
-            Act('Ghép máy mới', icon: Ico.plus, height: 44, onTap: () => pairMachine(context))
+            Act(tr('Pair a new machine'), icon: Ico.plus, height: 44, onTap: () => pairMachine(context))
           else
-            Round(Ico.plus, label: 'Ghép máy mới', onTap: () => pairMachine(context)),
+            Round(Ico.plus, label: tr('Pair a new machine'), onTap: () => pairMachine(context)),
         ],
         onRefresh: () => Future.wait([for (final live in all) live.refresh()]),
         children: [
@@ -151,16 +159,24 @@ class MachineCard extends StatelessWidget {
           detail: live.problem != null
               ? '${live.problem}'
               : live.machine == null
-                  ? 'Đang kết nối…'
-                  : 'Chạy ${span(seconds ?? 0)}'
-                      '${sections.contains(Section.docker) ? ', $up container đang chạy' : ''}'
-                      '\n${live.machine?['os'] ?? ''}${live.core == null ? ', PitoCORE cũ' : ''}',
+                  ? tr('Connecting…')
+                  : [
+                      if (sections.contains(Section.docker))
+                        trn(up, 'Up for {duration}, {n} container running', 'Up for {duration}, {n} containers running', {'duration': span(seconds ?? 0)})
+                      else
+                        tr('Running for {duration}', {'duration': span(seconds ?? 0)}),
+                      if (live.core == null)
+                        tr('{os}, older PitoCORE', {'os': live.machine?['os'] ?? ''})
+                      else
+                        live.machine?['os'] ?? '',
+                    ].join('\n'),
           end: Row(children: [
-            Pill(open ? 'Đã kết nối' : live.problem != null ? 'Mất kết nối' : 'Đang nối',
+            Pill(open ? tr('Connected') : live.problem?.code == 'device_removed' ? tr('Pairing removed')
+                : live.problem != null ? tr('Disconnected') : tr('Connecting to machine'),
                 color: open ? Tint.added : live.problem != null ? Tint.removed : null),
             Tap(
                 onTap: () => machineMenu(context, machine),
-                label: 'Tùy chọn ${machine.name}',
+                label: tr('Options for {name}', {'name': machine.name}),
                 child: const SizedBox(width: 40, height: 44, child: Center(child: Icn(Ico.more)))),
           ]),
           onTap: () => enter(context, machine, Section.overview)),
@@ -168,14 +184,14 @@ class MachineCard extends StatelessWidget {
       Opacity(
           opacity: open ? 1 : .5,
           child: Row(children: [
-            Expanded(child: Meter('CPU', now?.cpu, hue: Hue.orange)),
+            Expanded(child: Meter(tr('CPU'), now?.cpu, hue: Hue.orange)),
             const SizedBox(width: 14),
-            Expanded(child: Meter('RAM', now?.ram, hue: Hue.blue)),
+            Expanded(child: Meter(tr('RAM'), now?.ram, hue: Hue.blue)),
             const SizedBox(width: 14),
-            Expanded(child: Meter('Đĩa', now?.diskPercent, hue: Hue.teal)),
+            Expanded(child: Meter(tr('Disk'), now?.diskPercent, hue: Hue.teal)),
           ])),
       const SizedBox(height: 14),
-      Act('Vào máy này', primary: true, onTap: () => enter(context, machine, Section.overview)),
+      Act(tr('Open this machine'), primary: true, onTap: () => enter(context, machine, Section.overview)),
       if (live.problem?.code == 'offline' && machine.network.any((row) => row['wired'] == true)) ...[
         const SizedBox(height: 10),
         WakeButton(live),
@@ -223,36 +239,36 @@ class _Tips extends StatelessWidget {
   Widget build(BuildContext context) {
     final state = Scope.read(context), machine = state.selected!;
     return Block(
-        title: 'Bắt đầu nhanh',
+        title: tr('Quick start'),
         end: Round(Ico.close,
-            size: 40, label: 'Ẩn phần này', onTap: () => state.setPrefs((p) => p.tips = false)),
+            size: 40, label: tr('Hide this section'), onTap: () => state.setPrefs((p) => p.tips = false)),
         children: ruled([
           Item(
               icon: Ico.terminal,
               hue: Hue.violet,
-              title: 'Mở terminal đầu tiên',
-              detail: 'Phiên vẫn chạy trên máy chủ khi bạn tắt app.',
+              title: tr('Open your first terminal'),
+              detail: tr('The session keeps running on the server when you close the app.'),
               onTap: () => enter(context, machine, Section.terminal)),
           if (sectionsOf(state.live).contains(Section.ai))
             Item(
                 icon: Ico.spark,
                 hue: Hue.fuchsia,
-                title: 'Chạy Claude Code hoặc Codex',
-                detail: 'App báo khi AI cần bạn duyệt hoặc đã xong.',
+                title: tr('Run Claude Code or Codex'),
+                detail: tr('The app alerts you when AI needs approval or has finished.'),
                 onTap: () => enter(context, machine, Section.ai)),
           Item(
               icon: Ico.search,
               hue: Hue.orange,
-              title: 'Tìm nhanh',
+              title: tr('Quick search'),
               detail: wide(context)
-                  ? 'Ctrl K để tới bất kỳ máy, container hay phiên nào.'
-                  : 'Tới bất kỳ máy, container hay phiên nào.',
+                  ? tr('Press Ctrl+K to jump to any machine, container or session.')
+                  : tr('Jump to any machine, container or session.'),
               onTap: () => showSearchBox(context)),
           Item(
               icon: Ico.gear,
               hue: Hue.slate,
-              title: 'Chỉnh app theo ý bạn',
-              detail: 'Cỡ chữ, terminal, thông báo và khởi động.',
+              title: tr('Customize the app'),
+              detail: tr('Font size, terminal, notifications and startup.'),
               onTap: () => NavScope.read(context).open(Section.settings)),
         ]));
   }

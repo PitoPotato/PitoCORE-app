@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'i18n.dart';
 
 /// What the app needs from Android or Windows. Tests replace it.
 abstract class Device {
@@ -13,6 +14,7 @@ abstract class Device {
 
   /// Creates a P-256 key that never leaves the device and returns its public half, DER in base64.
   Future<String> createKey(String name, {required bool guarded});
+  Future<String?> publicKey(String name);
 
   /// ECDSA-SHA256, DER in base64. With a [reason], a person must confirm with fingerprint or PIN. Android only.
   Future<String> sign(String name, String message, {String? reason});
@@ -32,7 +34,7 @@ abstract class Device {
   Future<void> setTray(bool on);
 
   /// Shows a notification unless the app is in front. Windows only.
-  Future<void> notify(String title, String text);
+  Future<void> notify(String title, String text, {String? machine, String? place});
 
   /// Brings the window back from next to the clock, and ends the app. Windows only.
   Future<void> show();
@@ -56,6 +58,8 @@ abstract class Device {
   Future<bool> backgroundEnabled();
   Future<void> setBackground(bool on);
   Future<void> batterySettings();
+  Future<Map<String, dynamic>> notificationStatus();
+  Future<void> notificationSettings(String setting);
   Future<void> syncNotifications(String machine, List<Map<String, Object?>> items);
   Future<void> notificationReady();
   set onRuntime(FutureOr<void> Function(Map<Object?, Object?> event) handler);
@@ -85,6 +89,12 @@ class NativeDevice implements Device {
   Future<String> createKey(String name, {required bool guarded}) async {
     final bytes = (await _channel.invokeMethod<Uint8List>('createKey', {'name': name, 'guarded': guarded}))!;
     return base64.encode(_android ? bytes : publicKeyDer(bytes));
+  }
+
+  @override
+  Future<String?> publicKey(String name) async {
+    final bytes = await _channel.invokeMethod<Uint8List>('publicKey', {'name': name});
+    return bytes == null ? null : base64.encode(_android ? bytes : publicKeyDer(bytes));
   }
 
   @override
@@ -132,7 +142,10 @@ class NativeDevice implements Device {
   }
 
   @override
-  Future<void> notify(String title, String text) => _channel.invokeMethod('notify', {'title': title, 'text': text});
+  Future<void> notify(String title, String text, {String? machine, String? place}) async {
+    _last = machine == null ? null : {'type': 'alerts', 'machine': machine, 'place': place};
+    await _channel.invokeMethod('notify', {'title': title, 'text': text, 'machine': machine, 'place': place});
+  }
 
   @override
   Future<void> show() => _channel.invokeMethod('show');
@@ -145,6 +158,22 @@ class NativeDevice implements Device {
 
   @override
   Future<String?> firstLink() async => _android ? _channel.invokeMethod<String>('link') : null;
+
+  Future<void> setLanguage() => _channel.invokeMethod('setLanguage', <String, String>{
+        'Approval requests': tr('Approval requests'),
+        'Warnings and errors': tr('Warnings and errors'),
+        'Events and reports': tr('Events and reports'),
+        'Background connection': tr('Background connection'),
+        'PitoCORE is connecting': tr('PitoCORE is connecting'),
+        'Turn off': tr('Turn off'),
+        'Deny': tr('Deny'),
+        'Allow': tr('Allow'),
+        'Confirm PitoCORE installation': tr('Confirm PitoCORE installation'),
+        'Play Protect blocked the installation. Try updating again and allow it when prompted.': tr('Play Protect blocked the installation. Try updating again and allow it when prompted.'),
+        'Android couldn\'t install the PitoCORE update.': tr('Android couldn\'t install the PitoCORE update.'),
+        'Open PitoCORE': tr('Open PitoCORE'),
+        'Exit': tr('Exit'),
+      });
 
   final _handlers = <String, FutureOr<void> Function(Object? argument)>{};
 
@@ -160,7 +189,14 @@ class NativeDevice implements Device {
   set onLink(void Function(String link) handler) => _on('link', (link) => handler(link! as String));
 
   @override
-  set onAlerts(void Function() handler) => _on('alerts', (_) => handler());
+  set onAlerts(void Function() handler) => _on('alerts', (_) async {
+    final last = _last;
+    if (last == null) {
+      handler();
+    } else {
+      await _handlers['runtime']?.call(last);
+    }
+  });
 
   @override
   set onQuit(void Function() handler) => _on('quit', (_) => handler());
@@ -186,8 +222,30 @@ class NativeDevice implements Device {
   Future<void> batterySettings() => _channel.invokeMethod('batterySettings');
 
   @override
+  Future<Map<String, dynamic>> notificationStatus() async =>
+      await _channel.invokeMapMethod<String, dynamic>('notificationStatus') ?? {};
+
+  @override
+  Future<void> notificationSettings(String setting) => _channel.invokeMethod('notificationSettings', setting);
+
+  final _requests = <String, Set<String>>{};
+  Map<String, Object?>? _last;
+
+  @override
   Future<void> syncNotifications(String machine, List<Map<String, Object?>> items) async {
-    if (_android) await _channel.invokeMethod('syncNotifications', {'machine': machine, 'items': items});
+    if (_android) return _channel.invokeMethod('syncNotifications', {'machine': machine, 'items': items});
+    final previous = _requests[machine] ?? {};
+    _requests[machine] = {for (final item in items) if (item['request'] case final String id) id};
+    if (_last?['machine'] == machine && _last?['id'] != null && !items.any((item) => item['id'] == _last?['id'])) {
+      _last = null;
+      await _channel.invokeMethod('cancelNotification');
+    }
+    for (final item in items) {
+      if (item['keep'] == true || previous.contains(item['request'])) continue;
+      await notify(item['title'] as String, item['text'] as String,
+          machine: machine, place: item['place'] as String? ?? 'ai');
+      if (item['once'] != true) _last?['id'] = item['id'];
+    }
   }
 
   @override

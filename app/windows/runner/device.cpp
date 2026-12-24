@@ -55,6 +55,17 @@ bool OpenKey(const std::string& name, Handle* key) {
   return false;
 }
 
+bool ExportPoint(NCRYPT_HANDLE key, Bytes* point) {
+  uint8_t blob[sizeof(BCRYPT_ECCKEY_BLOB) + 64];
+  DWORD size = 0;
+  if (NCryptExportKey(key, 0, BCRYPT_ECCPUBLIC_BLOB, nullptr, blob, sizeof(blob), &size, 0) !=
+          ERROR_SUCCESS || size != sizeof(blob)) {
+    return false;
+  }
+  point->assign(blob + sizeof(BCRYPT_ECCKEY_BLOB), blob + sizeof(blob));
+  return true;
+}
+
 bool CreateKey(const std::string& name, Bytes* point) {
   for (const wchar_t* id : kProviders) {
     Handle provider, key;
@@ -64,15 +75,7 @@ bool CreateKey(const std::string& name, Bytes* point) {
         NCryptFinalizeKey(key.value, NCRYPT_SILENT_FLAG) != ERROR_SUCCESS) {
       continue;
     }
-    uint8_t blob[sizeof(BCRYPT_ECCKEY_BLOB) + 64];
-    DWORD size = 0;
-    if (NCryptExportKey(key.value, 0, BCRYPT_ECCPUBLIC_BLOB, nullptr, blob, sizeof(blob), &size, 0) !=
-            ERROR_SUCCESS ||
-        size != sizeof(blob)) {
-      return false;
-    }
-    point->assign(blob + sizeof(BCRYPT_ECCKEY_BLOB), blob + sizeof(blob));
-    return true;
+    return ExportPoint(key.value, point);
   }
   return false;
 }
@@ -92,7 +95,10 @@ bool Sign(const std::string& name, Bytes data, Bytes* signature) {
 }
 
 bool VerifyRelease(const Bytes& point, Bytes data, Bytes signature) {
-  if (point.size() != 64 || signature.size() != 64 || data.empty() || data.size() > 16384) return false;
+  constexpr size_t kStatementPrefix = sizeof("pitocore/v1/statement\n") - 1;
+  if (point.size() != 64 || signature.size() != 64 || data.empty() || data.size() > 16384 + kStatementPrefix) {
+    return false;
+  }
   uint8_t hash[32];
   if (BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, data.data(), static_cast<ULONG>(data.size()),
                  hash, sizeof(hash)) != 0) return false;
@@ -180,6 +186,14 @@ void RegisterDevice(flutter::BinaryMessenger* messenger, HWND window) {
       }
     } else if (call.method_name() == "sign") {
       ReplySignature(result, name, Argument<Bytes>(arguments, "data"));
+    } else if (call.method_name() == "publicKey") {
+      Handle key;
+      Bytes point;
+      if (OpenKey(Argument<std::string>(arguments, "name"), &key) && ExportPoint(key.value, &point)) {
+        result->Success(EncodableValue(point));
+      } else {
+        result->Success();
+      }
     } else if (call.method_name() == "verifyRelease") {
       result->Success(EncodableValue(VerifyRelease(Argument<Bytes>(arguments, "key"),
           Argument<Bytes>(arguments, "data"), Argument<Bytes>(arguments, "signature"))));
@@ -196,12 +210,20 @@ void RegisterDevice(flutter::BinaryMessenger* messenger, HWND window) {
       } else {
         result->Error("startup_failed", "Windows could not change the startup entry");
       }
+    } else if (call.method_name() == "setLanguage") {
+      const auto open = Argument<std::string>(arguments, "Open PitoCORE");
+      const auto exit = Argument<std::string>(arguments, "Exit");
+      desktop::SetMenuLabels(open.empty() ? L"Open PitoCORE" : Wide(open), exit.empty() ? L"Exit" : Wide(exit));
+      result->Success();
     } else if (call.method_name() == "tray") {
       desktop::SetTray(window, Argument<bool>(arguments, "on"));
       result->Success();
     } else if (call.method_name() == "notify") {
       desktop::Notify(window, Wide(Argument<std::string>(arguments, "title")),
                       Wide(Argument<std::string>(arguments, "text")));
+      result->Success();
+    } else if (call.method_name() == "cancelNotification") {
+      desktop::CancelNotification(window);
       result->Success();
     } else if (call.method_name() == "show") {
       desktop::BringToFront(window);

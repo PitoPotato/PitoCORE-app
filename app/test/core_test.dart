@@ -174,7 +174,7 @@ void main() {
           'type': 'agents', 'counter': 1, 'data': {'sessions': [agent(state)]} //
         });
       }
-      expect(alerts.map((a) => a.title), ['Codex đã xong']);
+      expect(alerts.map((a) => a.title), ['Codex finished']);
     });
 
     test('a request is reported once and leaves with its notice', () async {
@@ -213,6 +213,7 @@ void main() {
   });
 
   test('settings survive a restart and hold no secret', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
     final dir = Directory.systemTemp.createTempSync('pitocore-test');
     final file = File('${dir.path}/app.json');
     Future<AppState> load() => AppState.load(_DiskDevice(dir.path));
@@ -280,10 +281,10 @@ void main() {
 
   test('sizes and paths read naturally', () {
     expect(size(840 * 1024), '840 KB');
-    expect(size(1.2 * 1048576), '1,2 MB');
+    expect(size(1.2 * 1048576), '1.2 MB');
     expect(shortPath('/home/demo/x'), '~/x');
     expect(shortPath('/srv/x'), '/srv/x');
-    expect(span(90), '1 phút');
+    expect(span(90), '1 minute');
   });
 
   test('the version on screen is the one of the package', () {

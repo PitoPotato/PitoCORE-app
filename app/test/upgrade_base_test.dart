@@ -81,7 +81,7 @@ void main() {
 
       await tester.pumpWidget(PitoApp(state, nav: nav));
       await tester.pumpAndSettle();
-      expect(find.textContaining('PitoCORE cũ'), findsOneWidget);
+      expect(find.textContaining('older PitoCORE'), findsOneWidget);
       await nav.open(Section.docker);
       await tester.pumpAndSettle();
       expect(find.byType(DockerScreen), findsOneWidget);
@@ -93,7 +93,7 @@ void main() {
       expect(find.byType(DockerScreen), findsNothing);
       expect(find.text('Docker'), findsNothing);
       expect(find.text('AI'), findsNothing);
-      expect(find.textContaining('PitoCORE cũ'), findsNothing);
+      expect(find.textContaining('older PitoCORE'), findsNothing);
 
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.digit2);

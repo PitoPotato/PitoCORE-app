@@ -5,16 +5,19 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import 'api.dart';
+import 'i18n.dart';
 import 'updates.dart';
+
+part 'notifications.dart';
 
 enum AlertKind { agent, error, limit, offline }
 
 class Alert {
-  Alert(this.kind, this.title, this.detail, this.at, {this.seen = false, this.machine, this.id});
+  Alert(this.kind, this.title, this.detail, this.at, {this.seen = false, this.machine, this.id, this.place, this.resource});
 
   factory Alert.fromJson(Json json) => Alert(AlertKind.values.byName(json['kind'] as String), json['title'] as String,
       json['detail'] as String, DateTime.fromMillisecondsSinceEpoch(json['at'] as int),
-      seen: json['seen'] as bool, machine: json['machine'] as String?, id: json['id'] as String?);
+      seen: json['seen'] as bool, machine: json['machine'] as String?, id: json['id'] as String?, place: json['place'] as String?);
 
   final AlertKind kind;
   final String title;
@@ -25,43 +28,50 @@ class Alert {
   /// The id of the machine it came from.
   final String? machine;
   final String? id;
+  final String? place;
+  final String? resource;
 
   Json toJson() =>
       {'kind': kind.name, 'title': title, 'detail': detail, 'at': at.millisecondsSinceEpoch, 'seen': seen, 'machine': machine,
-        'id': ?id};
+        'id': ?id, 'place': ?place};
 }
 
 Alert serverAlert(Json row, Machine machine) {
   final target = row['target'] as String? ?? '';
   final (kind, title) = switch (row['kind']) {
-    'container_stopped' => (AlertKind.error, '${target.split(':').last} đã dừng hoặc liên tục khởi động lại'),
-    'container_unhealthy' => (AlertKind.error, '${target.split(':').last} báo lỗi sức khỏe'),
-    'disk' => (AlertKind.limit, 'Ổ đĩa vượt ngưỡng'),
-    'cpu' => (AlertKind.limit, 'CPU vượt ngưỡng'),
-    'ram' => (AlertKind.limit, 'RAM vượt ngưỡng'),
-    'temperature' => (AlertKind.limit, 'Nhiệt độ vượt ngưỡng'),
-    'core_update' => (AlertKind.limit, 'Có bản cập nhật lõi'),
-    'image_update' => (AlertKind.error, 'Có bản cập nhật image'),
-    'image_update_failed' => (AlertKind.error, 'Cập nhật image thất bại'),
-    'backup_failed' => (AlertKind.error, 'Sao lưu thất bại'),
-    'backup_overdue' => (AlertKind.error, 'Đã quá hạn sao lưu'),
-    _ => (AlertKind.error, 'Có cảnh báo mới'),
+    'power' || 'battery_low' || 'battery_critical' || 'report' || 'test' || 'machine_started' => (AlertKind.limit, ''),
+    'container_stopped' => (AlertKind.error, tr('{name} stopped or keeps restarting', {'name': target.split(':').last})),
+    'container_unhealthy' => (AlertKind.error, tr('{name} failed its health check', {'name': target.split(':').last})),
+    'disk' => (AlertKind.limit, tr('Disk usage above the limit')),
+    'cpu' => (AlertKind.limit, tr('CPU usage above the limit')),
+    'ram' => (AlertKind.limit, tr('RAM usage above the limit')),
+    'temperature' => (AlertKind.limit, tr('Temperature above the limit')),
+    'core_update' => (AlertKind.limit, tr('Core update available')),
+    'image_update' => (AlertKind.error, tr('Image update available')),
+    'image_update_failed' => (AlertKind.error, tr('Image update failed')),
+    'backup_failed' => (AlertKind.error, tr('Backup failed')),
+    'backup_overdue' => (AlertKind.error, tr('Backup overdue')),
+    _ => (AlertKind.error, tr('New alert')),
   };
   final detail = switch ((row['kind'], row['data'])) {
+    ('report', final Json data) => tr('{machine} · {report}', {'machine': machine.name, 'report': _report(data)}),
     ('core_update', {'version': final String version}) => '${machine.name} · $version',
     _ => machine.name,
   };
-  return Alert(kind, title, detail,
+  final ended = row['ended'] as num?;
+  final description = ended != null && ended != row['since']
+      ? tr('{detail} · ended {time}', {'detail': detail, 'time': noticeTime(ended)}) : detail;
+  return Alert(kind, _description(row, title), description,
       DateTime.fromMillisecondsSinceEpoch(((row['since'] as num?) ?? 0) * 1000 ~/ 1),
-      machine: machine.id, id: 'alert:${row['id']}');
+      machine: machine.id, id: 'alert:${row['id']}', place: _place(row));
 }
 
 Map<String, Object?> requestNotification(Json notice, Machine machine, {required bool deny}) => {
   'id': 'request:${notice['id']}',
   'request': notice['id'],
   'deny': deny,
-  'title': '${agentName(notice['agent'])} đang chờ bạn',
-  'text': notice['kind'] == 'question' ? 'Có câu hỏi cần trả lời' : 'Xin phép chạy một việc',
+  'title': tr('{name} is waiting for you', {'name': agentName(notice['agent'])}),
+  'text': notice['kind'] == 'question' ? tr('Question needs an answer') : tr('Permission requested'),
   'public': '${machine.name} · ${agentName(notice['agent'])}',
 };
 
@@ -115,13 +125,15 @@ class CoreInfo {
 
 /// Everything on screen about one server, kept fresh by polling and by its event stream.
 class Live extends ChangeNotifier {
-  Live(this.api, {required this.onAlert, this.onNotifications}) {
+  Live(this.api, {required this.onAlert, this.onNotifications, this.onConnected, this.onUnlock, this.onSignInFailed}) {
     api.unlocked.addListener(_accessChanged);
   }
 
   final Api api;
   final void Function(Alert alert) onAlert;
   final void Function(Live live)? onNotifications;
+  final void Function(bool fresh)? onConnected;
+  final void Function()? onUnlock, onSignInFailed;
 
   Json? machine;
   CoreInfo? core;
@@ -130,6 +142,12 @@ class Live extends ChangeNotifier {
   Json? updates;
   List<Json>? coreAlerts;
   List<Json> recentAlerts = const [];
+  num? muteUntil;
+  int? latestEnded;
+  bool caughtUp = false;
+  bool _fetching = false, _againAlerts = false;
+  bool get fetchingEvents => _fetching && _hasEvents;
+  bool _hasEvents = false;
   bool noticesKnown = false;
   bool get hasCoreAlerts => coreAlerts != null || core?.has('alerts') == true;
   List<Json> services = const [];
@@ -165,7 +183,7 @@ class Live extends ChangeNotifier {
   List<Json> get waitingAgents => [for (final a in agents) if (waiting(a['state'])) a];
 
   void start({bool polling = true}) {
-    if (_disposed) return;
+    if (_disposed || problem?.code == 'device_removed') return;
     setPolling(polling);
     if (_running) return;
     _running = true;
@@ -194,13 +212,14 @@ class Live extends ChangeNotifier {
   }
 
   Future<void> refresh() async {
-    if (_refreshing) return;
+    if (_refreshing || problem?.code == 'device_removed') return;
     _refreshing = true;
     try {
       final results = await Future.wait([api.get('/machine', ask: false), api.get('/services', ask: false)]);
-      if (_disposed) return;
+      if (_disposed || problem?.code == 'device_removed') return;
       final recovered = problem != null;
       problem = null;
+      onConnected?.call(recovered || seen == null);
       seen = DateTime.now();
       machine = results[0];
       final info = machine?['core'] as Json?;
@@ -212,15 +231,28 @@ class Live extends ChangeNotifier {
       // An unlock ends after ten idle minutes. Where nobody is asked, a request in time keeps it open.
       if (!api.device.asks && _polls++ % 20 == 0) unawaited(loadWork().catchError((_) {}));
     } on ApiError catch (error) {
-      if (_disposed) return;
-      if (problem == null && machine != null && error.code == 'offline') {
-        _alert(AlertKind.offline, 'Mất kết nối', api.machine.name);
+      if (_disposed || problem?.code == 'device_removed') return;
+      if (error.code == 'sign_in_failed') onSignInFailed?.call();
+      if (problem == null && (machine != null || _stream != null) && error.code == 'offline') {
+        _alert(AlertKind.offline, tr('Disconnected'), api.machine.name);
       }
-      problem = error;
+      problem = error.code == 'sign_in_failed' && api.machine.awaiting ? const ApiError('group_waiting') : error;
     } finally {
       _refreshing = false;
     }
     if (!_disposed) notifyListeners();
+  }
+
+  void deviceRemoved() {
+    stop();
+    api.removed();
+    problem = const ApiError('device_removed');
+    notifyListeners();
+  }
+
+  void deviceRestored() {
+    problem = null;
+    notifyListeners();
   }
 
   /// With [look], the core asks its public source right now. Older cores and cores asked a moment ago just answer.
@@ -269,7 +301,7 @@ class Live extends ChangeNotifier {
     if (before == null || hasCoreAlerts) return;
     for (final service in services) {
       if (before[service['id']] == true && service['ok'] == false) {
-        _alert(AlertKind.error, '${service['name']} đã dừng hoặc bị lỗi', '${service['detail']}');
+        _alert(AlertKind.error, tr('{name} stopped or failed', {'name': service['name']}), api.machine.name);
       }
     }
   }
@@ -277,15 +309,22 @@ class Live extends ChangeNotifier {
   /// Warns once when a reading passes its limit, and again only after it has come well down.
   void _checkLimits() {
     final now = readings!;
-    for (final (name, value, limit, unit) in [
-      ('CPU', now.cpu, 90, '%'),
-      ('RAM', now.ram, 90, '%'),
-      ('Ổ đĩa', now.diskPercent, 90, '%'),
-      ('Nhiệt độ', now.temperature, 85, '°C'),
+    for (final (name, value, limit) in [
+      ('cpu', now.cpu, 90),
+      ('ram', now.ram, 90),
+      ('disk', now.diskPercent, 90),
+      ('temperature', now.temperature, 85),
     ]) {
       if (value == null) continue;
       if (value >= limit && _over.add(name)) {
-        _alert(AlertKind.limit, '$name lên ${value.round()}$unit', api.machine.name);
+        final values = {'value': value.round()};
+        final title = switch (name) {
+          'cpu' => tr('CPU reached {value}%', values),
+          'ram' => tr('RAM reached {value}%', values),
+          'disk' => tr('Disk usage reached {value}%', values),
+          _ => tr('Temperature reached {value}°C', values),
+        };
+        onAlert(Alert(AlertKind.limit, title, api.machine.name, DateTime.now(), machine: api.machine.id, resource: name));
       } else if (value < limit - 5) {
         _over.remove(name);
       }
@@ -306,6 +345,7 @@ class Live extends ChangeNotifier {
         return;
       }
       _events = socket;
+      onConnected?.call(true);
       socket.pingInterval = const Duration(seconds: 30);
       _failures = 0;
       _heard();
@@ -314,7 +354,8 @@ class Live extends ChangeNotifier {
         _events = null;
         _again(run);
       });
-    } on ApiError {
+    } on ApiError catch (error) {
+      if (error.code == 'sign_in_failed' && !_disposed) onSignInFailed?.call();
       _again(run);
     } finally {
       if (_connectingRun == run) _connectingRun = null;
@@ -359,19 +400,26 @@ class Live extends ChangeNotifier {
         if (hasCoreAlerts) unawaited(_catchUpAlerts());
       case 'reset':
         _stream = event['stream'] as String;
+        if (!_polling && problem != null) unawaited(refresh());
         final all = data as Json;
         // A reset holds only what this device may see now, so what is missing must disappear.
         _terminal(all['terminal']);
         _agents(all['agents']);
+        caughtUp = false;
+        recentAlerts = const [];
         _alerts(all['alerts']);
-        _notices(all['requests']);
         if (hasCoreAlerts) unawaited(_catchUpAlerts());
+        _notices(all['requests']);
         if (_polling && updates?['core']?['state'] == 'updating') unawaited(loadUpdates());
       case 'services':
         if (_polling) unawaited(refreshServices().catchError((_) {}));
       case 'alerts':
         _alerts(data);
-        onNotifications?.call(this);
+        if (data is Json && data.containsKey('latest')) {
+          unawaited(_catchUpAlerts());
+        } else {
+          onNotifications?.call(this);
+        }
       case 'terminal':
         _terminal(data);
       case 'agents':
@@ -383,17 +431,59 @@ class Live extends ChangeNotifier {
   }
 
   void _alerts(Object? data) {
+    _hasEvents = data is Json && data.containsKey('latest');
+    latestEnded = data is Json ? data['latest'] as int? : null;
     coreAlerts = data is Json ? (data['active'] as List).cast<Json>() : null;
+    muteUntil = data is Json ? data['mute_until'] as num? : null;
   }
 
   Future<void> _catchUpAlerts() async {
+    if (_fetching) {
+      _againAlerts = true;
+      return;
+    }
+    _fetching = true;
+    do {
+      _againAlerts = false;
+      try {
+        final data = await api.get('/alerts', ask: false);
+        if (_disposed || problem?.code == 'device_removed') {
+          _fetching = false;
+          return;
+        }
+        if (_againAlerts || coreAlerts == null) continue;
+        _alerts(data);
+        recentAlerts = (data['recent'] as List? ?? const []).cast<Json>();
+        caughtUp = true;
+      } on ApiError {
+        // Keep the stream's active rows. Retry history on the next frame or reconnect.
+        caughtUp = false;
+      }
+    } while (_againAlerts && !_disposed && problem?.code != 'device_removed');
+    _fetching = false;
+    if (_disposed || problem?.code == 'device_removed') return;
+    onNotifications?.call(this);
+    notifyListeners();
+  }
+
+  Future<bool> testNotification() async {
+    final result = Completer<bool>();
+    int? id;
+    void check() {
+      if (id != null && !result.isCompleted && recentAlerts.any((row) => row['id'] == id && row['kind'] == 'test')) {
+        result.complete(true);
+      }
+    }
+    addListener(check);
     try {
-      final data = await api.get('/alerts', ask: false);
-      if (_disposed) return;
-      recentAlerts = (data['recent'] as List? ?? const []).cast<Json>();
-      onNotifications?.call(this);
-    } on ApiError {
-      // The stream independently delivers the active alerts.
+      return await (() async {
+        final reply = await api.call('POST', '/alerts/test', ask: false) as Json;
+        id = reply['id'] as int;
+        check();
+        return result.future;
+      })().timeout(const Duration(seconds: 10), onTimeout: () => false);
+    } finally {
+      removeListener(check);
     }
   }
 
@@ -406,7 +496,7 @@ class Live extends ChangeNotifier {
     agents = _rows(data);
     for (final agent in agents) {
       if (before[agent['pane']] == 'working' && agent['state'] == 'idle') {
-        _alert(AlertKind.agent, '${agentName(agent['agent'])} đã xong', '${agent['folder'] ?? ''}');
+        _alert(AlertKind.agent, tr('{name} finished', {'name': agentName(agent['agent'])}), api.machine.name);
       }
     }
   }
@@ -449,6 +539,7 @@ class Live extends ChangeNotifier {
 
   void _accessChanged() {
     if (_disposed) return;
+    if (api.unlocked.value) onUnlock?.call();
     if (!api.unlocked.value) requests = const [];
     notifyListeners();
     if (!api.unlocked.value || !_polling) return;
