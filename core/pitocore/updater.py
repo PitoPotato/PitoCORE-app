@@ -296,10 +296,12 @@ while ($registered.GetInstances(0).Count) {
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $task = Get-ScheduledTask -TaskPath '\' -TaskName {name}
 $action = $task.Actions[0]
+# The task object names the account without its computer or domain. The exported task has the SID.
+$account = ([xml](Export-ScheduledTask -TaskPath '\' -TaskName {name})).Task.Principals.Principal.UserId
 $legacy = $action.Execute -ieq {running} -and $action.Arguments -ceq '-I -m pitocore serve'
 $managed = {ledger_matches} -and $action.Execute -ieq {pythonw} -and $action.Arguments -ceq {arguments}
 if ($identity.Name -cne {owner} -or $task.Actions.Count -ne 1 -or (-not $legacy -and -not $managed) -or
-    $task.Principal.UserId -notin @($identity.Name, $identity.User.Value) -or
+    $account -notin @($identity.Name, $identity.User.Value) -or
     $task.Principal.LogonType -ne 'Interactive' -or $task.Principal.RunLevel -ne 'Limited' -or
     -not $task.Settings.Enabled) {{ throw 'The scheduled core task does not match setup' }}
 $scheduler = New-Object -ComObject 'Schedule.Service'
@@ -354,10 +356,13 @@ def windows_stop(job):
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         try:
-            with socket.create_connection(('127.0.0.1', job['port']), timeout=0.5):
+            # Windows tries a closed port again for two seconds before it says so.
+            with socket.create_connection(('127.0.0.1', job['port']), timeout=5):
                 pass
         except ConnectionRefusedError:
             return
+        except TimeoutError:
+            pass
         time.sleep(0.25)
     raise ValueError('The core port did not close after stopping the task')
 
@@ -521,6 +526,32 @@ def main(folder, mode):
                 cleanup(folder, job, None)
 
 
+def windows_child(args):
+    import ctypes as ct
+    from ctypes import wintypes as wt
+
+    # Stopping the task ends only this launcher. Its job handle closes with it, which ends the core too.
+    class Limits(ct.Structure):  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        _fields_ = [('times', ct.c_int64 * 2), ('flags', wt.DWORD), ('sizes', ct.c_size_t * 2), ('active', wt.DWORD),
+                    ('affinity', ct.c_size_t), ('classes', wt.DWORD * 2), ('io', ct.c_uint64 * 6),
+                    ('memory', ct.c_size_t * 4)]
+
+    kernel = ct.WinDLL('kernel32', use_last_error=True)
+    kernel.CreateJobObjectW.argtypes, kernel.CreateJobObjectW.restype = [wt.LPVOID, wt.LPCWSTR], wt.HANDLE
+    kernel.SetInformationJobObject.argtypes = [wt.HANDLE, ct.c_int, wt.LPVOID, wt.DWORD]
+    kernel.AssignProcessToJobObject.argtypes = [wt.HANDLE, wt.HANDLE]
+    limits = Limits(flags=0x3000)  # KILL_ON_JOB_CLOSE | SILENT_BREAKAWAY_OK, as Python's own venv launcher does.
+    job = kernel.CreateJobObjectW(None, None)
+    if not job or not kernel.SetInformationJobObject(job, 9, ct.byref(limits), ct.sizeof(limits)):
+        raise ct.WinError(ct.get_last_error())
+    child = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if not kernel.AssignProcessToJobObject(job, int(child._handle)):
+        error = ct.get_last_error()
+        child.kill()
+        raise ct.WinError(error)
+    return child.wait()
+
+
 def windows_serve(launcher, pythonw):
     install = launcher.parent
     settings = windows_ledger(install / 'setup.json')
@@ -550,8 +581,7 @@ def windows_serve(launcher, pythonw):
                 break
         time.sleep(0.25)
     venv_pythonw = install / 'venv/Scripts/pythonw.exe'
-    return subprocess.call([str(venv_pythonw), '-I', '-m', 'pitocore', 'serve'],
-                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return windows_child([str(venv_pythonw), '-I', '-m', 'pitocore', 'serve'])
 
 
 if __name__ == '__main__':

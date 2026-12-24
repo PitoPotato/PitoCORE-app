@@ -1,5 +1,19 @@
 # Các phiên bản / Changes
 
+## 0.4.3
+
+- Windows: chạy lại bộ cài để cập nhật lõi, gỡ lõi và nút cập nhật lõi trong app không còn báo nhầm "The recorded
+  scheduled task changed". Lõi từ 0.4.2 trở về trước cần mở `PitoCORE-Setup.exe` mới một lần. / Windows: updating or
+  removing the core no longer fails with "The recorded scheduled task changed". Cores up to 0.4.2 need the new
+  `PitoCORE-Setup.exe` once.
+- Windows: cập nhật lõi từ trong app không còn hỏng ở bước dừng lõi cũ. Setup cứu được lõi không chạy lại sau một lần
+  cập nhật hỏng. / Windows: updating the core from the app no longer fails while the old core stops, and Setup repairs a
+  core that did not start again after a failed update.
+- Lần cài hoặc cập nhật lõi bị ngắt giữa chừng được tự dọn hoặc khôi phục ở lần chạy sau. / An installation or update of
+  the core that was cut short is cleaned up or recovered on the next run.
+- Tác vụ chạy lõi đã bị sửa hoặc xóa: bộ cài nói rõ khác ở đâu và đề nghị thay bằng tác vụ chuẩn. / When the task that
+  starts the core was changed or deleted, Setup says how and offers the usual one.
+
 ## 0.4.2
 
 - Bản công khai đầu tiên. App và lõi tìm bản mới ở `PitoPotato/PitoCORE-app`. / The first public release. App and core look

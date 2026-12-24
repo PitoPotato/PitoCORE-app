@@ -6,12 +6,18 @@ param(
     [switch]$ApproveInstall,
     [switch]$ApproveSignIn,
     [switch]$ApproveServe,
+    # Put the usual sign-in task in place of one that is missing or was changed. The old one is kept as a file.
+    [switch]$ReplaceTask,
+    # Only says what is different about the recorded task: missing, actions, program, arguments, account.
+    [switch]$CheckTask,
     [string]$Package
 )
 
 $ErrorActionPreference = 'Stop'
 if ($DeleteData -and -not $Remove) { throw '-DeleteData requires -Remove.' }
-$operation = if ($Remove) {
+$operation = if ($CheckTask) {
+    'Look at the recorded sign-in task'
+} elseif ($Remove) {
     'Remove only the recorded PitoCORE task, Serve route and setup files'
 } else {
     'Prepare a user virtual environment, check and start the core, offer private Serve and sign-in startup, then pair'
@@ -119,18 +125,33 @@ function Read-Task {
     if (-not $record.task) { return }
     if ($record.task -cnotmatch '^PitoCORE-[0-9a-f]{32}$') { throw 'Invalid recorded PitoCORE task name.' }
     $task = Get-ScheduledTask -TaskPath '\' -TaskName $record.task -ErrorAction SilentlyContinue
-    if ($task) {
-        $action = $task.Actions[0]
-        $legacy = $action.Execute -ieq $pythonw -and $action.Arguments -ceq '-I -m pitocore serve'
-        $launcher = Join-Path $installDir 'update-launcher.py'
-        $managed = $record.updaterPython -and $action.Execute -ieq $record.updaterPython -and
-            $action.Arguments -ceq ('-I "{0}" serve' -f $launcher) -and (Test-Path -LiteralPath $launcher -PathType Leaf)
-        if (@($task.Actions).Count -ne 1 -or (-not $legacy -and -not $managed) -or
-            $task.Principal.UserId -notin @($user, $identity.User.Value)) {
-            throw 'The recorded scheduled task changed. Review it manually.'
-        }
-    }
     return $task
+}
+
+function Task-Changes($Task) {
+    if (-not $Task) { return 'missing' }
+    if (@($Task.Actions).Count -ne 1) { return 'actions' }
+    $action = $Task.Actions[0]
+    $legacy = $action.Execute -ieq $pythonw -and $action.Arguments -ceq '-I -m pitocore serve'
+    $launcher = Join-Path $installDir 'update-launcher.py'
+    $managed = $record.updaterPython -and $action.Execute -ieq $record.updaterPython -and
+        $action.Arguments -ceq ('-I "{0}" serve' -f $launcher) -and (Test-Path -LiteralPath $launcher -PathType Leaf)
+    if (-not $legacy -and -not $managed) {
+        if ($action.Execute -inotin @($pythonw, $record.updaterPython)) { 'program' } else { 'arguments' }
+    }
+    # Get-ScheduledTask gives a name without its computer or domain. The exported task has the SID.
+    $account = ([xml](Export-ScheduledTask -TaskPath '\' -TaskName $record.task)).Task.Principals.Principal.UserId
+    try {
+        if ($account -notmatch '^S-1-') { $account = [Security.Principal.NTAccount]::new($account).Translate([Security.Principal.SecurityIdentifier]).Value }
+    } catch { }
+    if ($account -cne $identity.User.Value) { 'account' }
+}
+
+function Register-Task {
+    $action = New-ScheduledTaskAction -Execute $pythonw -Argument '-I -m pitocore serve'
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+    $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+    Register-ScheduledTask -Force -TaskPath '\' -TaskName $record.task -Action $action -Trigger $trigger -Principal $principal -Settings (Task-Settings) | Out-Null
 }
 
 function Task-Settings {
@@ -163,11 +184,23 @@ function Read-HealthTarget {
     return @{ port = $values[0]; login = $values[1]; machine = $values[2] }
 }
 
+# A stopped task no longer counts as running while its core still ends, holding the port and its files for a moment.
+function Retry([scriptblock]$Work) {
+    $limit = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        try { return & $Work } catch { if ($limit.Elapsed.TotalSeconds -ge 15) { throw } }
+        Start-Sleep -Milliseconds 250
+    }
+}
+
 function Assert-PortFree([int]$Port) {
-    $socket = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $Port)
-    $socket.ExclusiveAddressUse = $true
-    try { $socket.Start() } catch { throw 'The core port is still in use. Close a manually started core first.' }
-    finally { $socket.Stop() }
+    try {
+        Retry {
+            $socket = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $Port)
+            $socket.ExclusiveAddressUse = $true
+            try { $socket.Start() } finally { $socket.Stop() }
+        }
+    } catch { throw 'The core port is still in use. Close a manually started core first.' }
 }
 
 function Start-Probe {
@@ -211,6 +244,14 @@ function Install-Package {
     if ($LASTEXITCODE -ne 0) { throw 'PitoCORE check failed.' }
 }
 
+function Test-Core {
+    if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { return $false }
+    # Windows PowerShell takes a redirected error line for an error of its own.
+    $ErrorActionPreference = 'Continue'
+    & $python -I -c 'import pitocore.__main__, pitocore.http, pitocore.metrics' 2>$null
+    return $LASTEXITCODE -eq 0
+}
+
 function Stop-Task {
     Stop-ScheduledTask -TaskPath '\' -TaskName $record.task
     for ($i = 0; $i -lt 40; $i++) {
@@ -218,6 +259,14 @@ function Stop-Task {
         Start-Sleep -Milliseconds 250
     }
     throw 'The recorded task did not stop.'
+}
+
+if ($CheckTask) {
+    if (Test-Path -LiteralPath $ledgerFile -PathType Leaf) {
+        $record = Get-Content -LiteralPath $ledgerFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        Task-Changes (Read-Task)
+    }
+    return
 }
 
 if ($Remove) {
@@ -228,7 +277,9 @@ if ($Remove) {
     if ($record.task) {
         $task = Read-Task
         if ($task) {
-            if (-not (Approve 'Stop and remove the recorded sign-in task?' 'ApproveSignIn')) { return }
+            $changes = @(Task-Changes $task)
+            if ($changes) { Write-Output "The recorded sign-in task was changed: $($changes -join ', ')." }
+            if (-not (Approve 'Stop and remove the recorded sign-in task?' $(if (-not $changes) { 'ApproveSignIn' }))) { return }
             Stop-Task
             Unregister-ScheduledTask -InputObject $task -Confirm:$false
         }
@@ -268,25 +319,63 @@ if ($Remove) {
         Assert-OwnedTree $dataDir (Join-Path $env:LOCALAPPDATA 'PitoCORE\core')
         Remove-Item -LiteralPath $dataDir -Recurse -Force
     }
-    Remove-Item -LiteralPath $installDir -Recurse -Force
+    Retry { Remove-Item -LiteralPath $installDir -Recurse -Force }
     return
 }
 
 if ($env:PITOCORE_CONFIG) { throw 'Close the shell with PITOCORE_CONFIG set and run setup from a new shell.' }
 if (-not (Approve 'Install or update PitoCORE in the user environment?' 'ApproveInstall')) { return }
 $packagePath = if ($Package) { (Resolve-Path -LiteralPath $Package).ProviderPath } else { $repoCore }
+$previous = Join-Path $installDir 'previous-venv'
+if ((Test-Path -LiteralPath $ledgerFile -PathType Leaf) -and -not (Test-Path -LiteralPath $previous)) {
+    $record = Get-Content -LiteralPath $ledgerFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    if (-not $record.task -and -not (Test-Core)) {
+        Write-Output 'An earlier installation did not finish. Starting again.'
+        & $PSCommandPath -Remove -ApproveSignIn -ApproveServe
+    }
+}
 if (Test-Path -LiteralPath $ledgerFile -PathType Leaf) {
     Assert-OwnedTree $installDir (Join-Path $env:LOCALAPPDATA 'PitoCORE\windows-setup')
     $record = Get-Content -LiteralPath $ledgerFile -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($record.owner -cne $user) { throw 'Only the original user may update this setup.' }
     $task = Read-Task
-    $taskEnabled = $task -and $task.Settings.Enabled
-    $refreshTask = $task -and (Approve 'Apply the current battery and restart settings to the recorded task?' 'ApproveSignIn')
-    $previous = Join-Path $installDir 'previous-venv'
-    if (Test-Path -LiteralPath $previous) { throw 'A previous update needs recovery. See the Windows setup guide.' }
+    $changes = @(Task-Changes $task)
+    # A task that still runs this core, only with other arguments, is put right without asking.
+    $renewTask = [bool]($changes -and ($ReplaceTask -or -not ($changes -ne 'arguments')))
+    if ($task -and $changes -and -not $renewTask) {
+        Write-Output "The recorded sign-in task was changed: $($changes -join ', ')."
+        # 3 tells the app to ask in a window.
+        if ($approvals.ContainsKey('ApproveSignIn')) { exit 3 }
+        if (-not (Approve 'Replace it with the usual one? The changed task is kept as a file.')) { return }
+        $renewTask = $true
+    }
+    $taskEnabled = [bool]($task -and $task.Settings.Enabled)
+    if (Test-Path -LiteralPath $previous) {
+        # The last update was cut short, perhaps by closing its window, and left the task off.
+        Write-Output 'The last update did not finish. Recovering first.'
+        if ($task) {
+            Disable-ScheduledTask -TaskPath '\' -TaskName $record.task | Out-Null
+            Stop-Task
+            $taskEnabled = $true
+        }
+        if (Test-Core) {
+            Assert-OwnedTree $previous (Join-Path $installDir 'previous-venv')
+            Remove-Item -LiteralPath $previous -Recurse -Force
+        } else {
+            if (Test-Path -LiteralPath $venv) {
+                Assert-OwnedTree $venv (Join-Path $installDir 'venv')
+                Retry { Remove-Item -LiteralPath $venv -Recurse -Force }
+            }
+            Retry { [IO.Directory]::Move($previous, $venv) }
+        }
+    }
+    $refreshTask = $task -and -not $renewTask -and (Approve 'Apply the current battery and restart settings to the recorded task?' 'ApproveSignIn')
     if (-not (Test-Path -LiteralPath $configFile -PathType Leaf)) { throw 'The recorded setup has no settings file.' }
     Protect-Settings $python @()
-    $oldSettings = if ($task) { $task.Settings }
+    $oldTask = if ($task) { Export-ScheduledTask -TaskPath '\' -TaskName $record.task }
+    if ($task -and $renewTask) {
+        [IO.File]::WriteAllText((Join-Path $installDir "changed-task-$(Get-Date -Format 'yyyyMMdd-HHmmss').xml"), $oldTask, [Text.Encoding]::Unicode)
+    }
     $taskSettingsChanged = $false
     $taskInterrupted = $false
     $backedUp = $false
@@ -300,12 +389,26 @@ if (Test-Path -LiteralPath $ledgerFile -PathType Leaf) {
         Assert-PortFree $target.port
         $basePython = & $python -I -c 'import sys; print(sys._base_executable)'
         if ($LASTEXITCODE -ne 0) { throw 'Could not locate the base Python for this environment.' }
-        [IO.Directory]::Move($venv, $previous)
+        Retry { [IO.Directory]::Move($venv, $previous) }
         $backedUp = $true
         & $basePython -I -m venv $venv
         if ($LASTEXITCODE -ne 0) { throw 'Could not recreate the Python environment.' }
         Install-Package
-        if ($refreshTask) {
+        # After a failed rollback the launcher refuses to start. The environment is new now, so set that note aside.
+        $updateNote = if ($record.updaterFolder) { Join-Path $record.updaterFolder 'status.json' }
+        if ($updateNote -and (Test-Path -LiteralPath $updateNote -PathType Leaf) -and
+            (Get-Content -LiteralPath $updateNote -Raw | ConvertFrom-Json).step -eq 'rollback') {
+            Move-Item -LiteralPath $updateNote -Destination "$updateNote.failed" -Force
+        }
+        if ($renewTask) {
+            $taskSettingsChanged = $true
+            if (-not $record.task) {
+                $record.task = "PitoCORE-$([Guid]::NewGuid().ToString('N'))"
+                Save-Ledger
+            }
+            Register-Task
+            $taskEnabled = $true
+        } elseif ($refreshTask) {
             $settings = Task-Settings
             $settings.Enabled = $taskEnabled
             $taskSettingsChanged = $true
@@ -320,19 +423,20 @@ if (Test-Path -LiteralPath $ledgerFile -PathType Leaf) {
             try { Wait-Hello $target $probe } finally { Stop-Probe $probe }
         }
     } catch {
-        if ($taskInterrupted) {
+        if ($taskEnabled -and (Read-Task)) {
             Disable-ScheduledTask -TaskPath '\' -TaskName $record.task | Out-Null
             Stop-Task
         }
         if ($backedUp) {
             if (Test-Path -LiteralPath $venv) {
                 Assert-OwnedTree $venv (Join-Path $installDir 'venv')
-                Remove-Item -LiteralPath $venv -Recurse -Force
+                Retry { Remove-Item -LiteralPath $venv -Recurse -Force }
             }
-            [IO.Directory]::Move($previous, $venv)
+            Retry { [IO.Directory]::Move($previous, $venv) }
         }
         if ($taskSettingsChanged) {
-            Set-ScheduledTask -TaskPath '\' -TaskName $record.task -Settings $oldSettings | Out-Null
+            if ($oldTask) { Register-ScheduledTask -Force -TaskPath '\' -TaskName $record.task -Xml $oldTask | Out-Null }
+            elseif (Read-Task) { Unregister-ScheduledTask -TaskPath '\' -TaskName $record.task -Confirm:$false }
         }
         if ($taskInterrupted) {
             Enable-ScheduledTask -TaskPath '\' -TaskName $record.task | Out-Null
@@ -397,57 +501,63 @@ $reservation = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
 $reservation.Start()
 try { $port = $reservation.LocalEndpoint.Port } finally { $reservation.Stop() }
 
-New-Item -ItemType Directory -Path $installDir -ErrorAction Stop | Out-Null
-$record = [pscustomobject]@{ owner = $user; configHash = $null; corePort = $port; endpoint = $endpoint
-    servePort = $null; task = $null; createdData = -not (Test-Path -LiteralPath $dataDir) }
-Save-Ledger
-& $base @nativeArgs -m venv (Join-Path $installDir 'venv')
-if ($LASTEXITCODE -ne 0) { throw 'Could not create the Python environment.' }
-Protect-Settings $base $nativeArgs
-# TOML basic strings use the same escape for Windows path backslashes.
-$homeRoot = ConvertTo-Json -InputObject ([Environment]::GetFolderPath('UserProfile')) -Compress
-$settings = "port = $port`nroots = [$homeRoot]`npublic_url = `"$publicUrl`"`n"
-$stream = [IO.File]::Open($configFile, [IO.FileMode]::CreateNew)
 try {
-    $bytes = [Text.Encoding]::UTF8.GetBytes($settings)
-    $stream.Write($bytes, 0, $bytes.Length)
-} finally { $stream.Dispose() }
-$record.configHash = (Get-FileHash -LiteralPath $configFile).Hash
-Save-Ledger
-Install-Package
+    New-Item -ItemType Directory -Path $installDir -ErrorAction Stop | Out-Null
+    $record = [pscustomobject]@{ owner = $user; configHash = $null; corePort = $port; endpoint = $endpoint
+        servePort = $null; task = $null; createdData = -not (Test-Path -LiteralPath $dataDir) }
+    Save-Ledger
+    & $base @nativeArgs -m venv (Join-Path $installDir 'venv')
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create the Python environment.' }
+    Protect-Settings $base $nativeArgs
+    # TOML basic strings use the same escape for Windows path backslashes.
+    $homeRoot = ConvertTo-Json -InputObject ([Environment]::GetFolderPath('UserProfile')) -Compress
+    $settings = "port = $port`nroots = [$homeRoot]`npublic_url = `"$publicUrl`"`n"
+    $stream = [IO.File]::Open($configFile, [IO.FileMode]::CreateNew)
+    try {
+        $bytes = [Text.Encoding]::UTF8.GetBytes($settings)
+        $stream.Write($bytes, 0, $bytes.Length)
+    } finally { $stream.Dispose() }
+    $record.configHash = (Get-FileHash -LiteralPath $configFile).Hash
+    Save-Ledger
+    Install-Package
 
-$target = Read-HealthTarget
-Assert-PortFree $target.port
-$process = Start-Probe
-try {
-    Wait-Hello $target $process
-    if ($servePort) {
-        if (-not (Is-ServePortFree (Ts-Json @('serve','status','--json')) $servePort)) {
-            throw 'The chosen HTTPS port is now in use. The existing Serve configuration was kept.'
-        }
-        $record.servePort = $servePort
-        Save-Ledger
-        & $tailscale serve --bg "--https=$servePort" "http://127.0.0.1:$port" | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw 'Tailscale Serve could not be enabled.' }
-        if ($unattended) {
-            Write-Output 'Run python.exe -m pitocore pair --allow control,files,terminal when ready.'
+    $target = Read-HealthTarget
+    Assert-PortFree $target.port
+    $process = Start-Probe
+    try {
+        Wait-Hello $target $process
+        if ($servePort) {
+            if (-not (Is-ServePortFree (Ts-Json @('serve','status','--json')) $servePort)) {
+                throw 'The chosen HTTPS port is now in use. The existing Serve configuration was kept.'
+            }
+            $record.servePort = $servePort
+            Save-Ledger
+            & $tailscale serve --bg "--https=$servePort" "http://127.0.0.1:$port" | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Tailscale Serve could not be enabled.' }
+            if ($unattended) {
+                Write-Output 'Run python.exe -m pitocore pair --allow control,files,terminal when ready.'
+            } else {
+                & $python -m pitocore pair --allow control,files,terminal
+                if ($LASTEXITCODE -ne 0) { Write-Output 'Pairing ended. Run the pair command again when ready.' }
+            }
         } else {
-            & $python -m pitocore pair --allow control,files,terminal
-            if ($LASTEXITCODE -ne 0) { Write-Output 'Pairing ended. Run the pair command again when ready.' }
+            Write-Output 'Pairing needs a private HTTPS origin. Configure Serve before running the pair command.'
         }
-    } else {
-        Write-Output 'Pairing needs a private HTTPS origin. Configure Serve before running the pair command.'
+        if (Approve 'Start PitoCORE in a hidden window when this Windows user signs in?' 'ApproveSignIn') {
+            $record.task = "PitoCORE-$([Guid]::NewGuid().ToString('N'))"
+            Save-Ledger
+            Register-Task
+        }
+    } finally {
+        Stop-Probe $process
     }
-    if (Approve 'Start PitoCORE in a hidden window when this Windows user signs in?' 'ApproveSignIn') {
-        $record.task = "PitoCORE-$([Guid]::NewGuid().ToString('N'))"
-        Save-Ledger
-        $action = New-ScheduledTaskAction -Execute $pythonw -Argument '-I -m pitocore serve'
-        $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
-        $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
-        Register-ScheduledTask -TaskPath '\' -TaskName $record.task -Action $action -Trigger $trigger -Principal $principal -Settings (Task-Settings) | Out-Null
+} catch {
+    # Nothing half done may stand in the way of the next try. Paired devices and history stay.
+    $problem = $_
+    if (Test-Path -LiteralPath $ledgerFile) {
+        try { & $PSCommandPath -Remove -ApproveSignIn -ApproveServe } catch { Write-Output "Could not undo everything: $($_.Exception.Message)" }
     }
-} finally {
-    Stop-Probe $process
+    throw $problem
 }
 if ($record.task) {
     Start-ScheduledTask -TaskName $record.task

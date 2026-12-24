@@ -7,7 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'api.dart';
 import 'device.dart';
 
-const appVersion = '0.4.2';
+const appVersion = '0.4.3';
 
 /// The public half of the key that signs releases. A test build brings its own.
 const releaseKey = String.fromEnvironment(

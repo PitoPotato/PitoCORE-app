@@ -2,7 +2,7 @@
 import sys
 
 API_VERSION = 1
-VERSION = '0.4.2'
+VERSION = '0.4.3'
 PLATFORM = 'windows' if sys.platform == 'win32' else 'linux'
 FEATURES = (
     'alerts',

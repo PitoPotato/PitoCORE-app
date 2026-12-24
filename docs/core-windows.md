@@ -154,7 +154,11 @@ Enable HTTPS certificates in Tailscale first if the script will add a Serve rout
 .\core\deploy\windows\setup.ps1 -ApproveInstall -ApproveSignIn -ApproveServe
 ```
 
-If an interrupted update leaves a `previous-venv` folder, stop the recorded task, rename
-the current `venv` out of the way if present, and rename `previous-venv` back to `venv`
-inside `windows-setup`. Run `pitocore check` with that venv's Python before enabling
-and starting the task again.
+An update that was cut short leaves a `previous-venv` folder. Run the setup again: it goes back to
+the environment that works and continues from there. An installation that did not finish is removed
+and started again.
+
+If the recorded sign-in task runs another program or as another account, the script says so and asks
+before it puts the usual task back. Without prompts it ends with code 3; add `-ReplaceTask` to allow
+it. The changed task is kept as `changed-task-DATE.xml` in `windows-setup`. `-CheckTask` only names
+what is different and changes nothing.

@@ -124,6 +124,11 @@ class ThisPc {
 $ErrorActionPreference = 'Stop'
 $wheel = (Get-ChildItem -LiteralPath $env:PITO_SETUP -Filter '*.whl' | Select-Object -First 1).FullName
 & $env:PITO_SHELL -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$env:PITO_SETUP\deploy\windows\setup.ps1" -ApproveInstall -ApproveSignIn -Package $wheel
+if ($LASTEXITCODE -eq 3) {
+  # The sign-in task was changed by hand. The window says how and asks.
+  Start-Process -Wait -FilePath $env:PITO_SHELL -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "{0}\install-core.ps1" -NoPair' -f $env:PITO_SETUP)
+  exit 0
+}
 exit $LASTEXITCODE''');
 
   Future<void> _script(String text) async {

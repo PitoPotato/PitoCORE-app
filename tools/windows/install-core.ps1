@@ -80,7 +80,27 @@ try {
     }
 
     $wheel = Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.whl' | Select-Object -First 1
-    & (Join-Path $PSScriptRoot 'deploy\windows\setup.ps1') -ApproveInstall -ApproveSignIn -ApproveServe -Package $wheel.FullName
+    $setup = Join-Path $PSScriptRoot 'deploy\windows\setup.ps1'
+    $changes = @(& $setup -CheckTask)
+    $replace = [bool]$changes
+    $asked = @($changes | Where-Object { $_ -notin 'missing', 'arguments' })
+    if ($asked) {
+        Write-Host ''
+        Say 'Tác vụ chạy lõi khi đăng nhập đã bị sửa khác với lúc cài:' 'The task that starts the core at sign-in is not as it was installed:' 'Yellow'
+        foreach ($change in $asked) {
+            switch ($change) {
+                'actions' { Say '  - có nhiều hơn một hành động, hoặc không có hành động nào' '  - it has no action, or more than one' }
+                'program' { Say '  - chạy một chương trình khác' '  - it runs another program' }
+                'account' { Say '  - chạy bằng một tài khoản khác' '  - it runs as another account' }
+            }
+        }
+        Say 'Tôi có thể thay bằng tác vụ chuẩn. Bản đang có được lưu thành tệp trong %LOCALAPPDATA%\PitoCORE\windows-setup.' 'It can be replaced with the usual task. The present one is kept as a file in %LOCALAPPDATA%\PitoCORE\windows-setup.'
+        if (-not (Ask 'Thay bằng tác vụ chuẩn?' 'Replace it?')) {
+            Say 'Chưa đổi gì. Lõi đang có vẫn được giữ.' 'Nothing was changed. The present core stays.'
+            return
+        }
+    }
+    & $setup -ApproveInstall -ApproveSignIn -ApproveServe -ReplaceTask:$replace -Package $wheel.FullName
     $core = Join-Path $env:LOCALAPPDATA 'PitoCORE\windows-setup\venv\Scripts\python.exe'
     Write-Host ''
     if ($NoPair) { Say 'Đã cài xong lõi. Đóng cửa sổ này rồi ghép điện thoại trong PitoCORE.' 'The core is installed. Close this window and pair your phone in PitoCORE.' 'Green'; return }

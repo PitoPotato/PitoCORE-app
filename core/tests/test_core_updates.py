@@ -529,7 +529,7 @@ class WindowsWorkerTests(TestCase):
                 updater.main(folder, mode)
 
             with patch.object(updater, 'windows_detach', side_effect=recover) as detach, \
-                    patch.object(updater.subprocess, 'call', return_value=0) as start, \
+                    patch.object(updater, 'windows_child', return_value=0) as start, \
                     patch.object(updater.time, 'sleep'):
                 self.assertEqual(updater.windows_serve(launcher, job['windows']['pythonw']), 0)
             detach.assert_called_once()
@@ -546,7 +546,7 @@ class WindowsWorkerTests(TestCase):
             updater.record(folder, 'updating', 'restart')
             with updater.worker_gate(folder), updater.gate(folder / 'restart.lock', True), \
                     patch.object(updater, 'windows_detach') as detach, \
-                    patch.object(updater.subprocess, 'call', return_value=0) as start:
+                    patch.object(updater, 'windows_child', return_value=0) as start:
                 self.assertEqual(updater.windows_serve(launcher, job['windows']['pythonw']), 0)
             detach.assert_not_called()
             start.assert_called_once()
