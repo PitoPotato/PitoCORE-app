@@ -2,55 +2,129 @@
 <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.png">
 <img src="docs/images/logo-light.png" width="380" alt="PitoCORE">
 </picture></h1>
-<p align="center">Điều khiển máy chủ và PC của bạn từ điện thoại hoặc Windows, qua mạng Tailscale riêng.<br>
-<a href="README.en.md">English</a> · <a href="docs/install.md">Hướng dẫn cài</a> · <a href="CHANGELOG.md">Có gì mới</a></p>
+<p align="center"><b>Your Linux servers and Windows PCs, in your pocket.</b><br>
+Terminal, files, Docker, backups, monitoring and AI agents, from Android or Windows,<br>over your own Tailscale network.</p>
+<p align="center">
+<a href="https://github.com/PitoPotato/PitoCORE-app/releases/latest"><img src="https://img.shields.io/github/v/release/PitoPotato/PitoCORE-app?label=release&color=f97316" alt="Latest release"></a>
+<img src="https://img.shields.io/badge/apps-Android%20%7C%20Windows-3b82f6" alt="Apps for Android and Windows">
+<img src="https://img.shields.io/badge/controls-Linux%20%7C%20Windows-14b8a6" alt="Controls Linux and Windows">
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-PolyForm%20Noncommercial-64748b" alt="PolyForm Noncommercial license"></a></p>
+<p align="center"><a href="https://github.com/PitoPotato/PitoCORE-app/releases/latest">Download</a> · <a href="docs/install.md">Install guide</a> · <a href="CHANGELOG.md">Changes</a> · <a href="README.vi.md">Tiếng Việt</a></p>
 
-## Làm được gì
+<p align="center"><img src="docs/images/wide-overview.webp" width="860" alt="The overview of a server in the Windows app"></p>
 
-- **Terminal** sống tiếp khi mất mạng hoặc tắt app, gõ tiếng Việt được, dùng chung giữa các thiết bị.
-- **AI**: xem Claude Code và Codex đang làm gì trên máy, nhận thông báo khi cần bạn.
-- **File**: duyệt, sửa, tải lên, tải về, thùng rác.
-- **Docker**: container, Compose, image, log, cập nhật có tự quay lại khi bản mới lỗi.
-- **Theo dõi**: CPU, RAM, ổ đĩa, dịch vụ, cổng đang mở, cảnh báo.
-- **Sao lưu** bằng restic, có thể gửi sang một PC khác của bạn.
-- **Tự cập nhật**: có bản mới thì app báo, bấm một lần là xong.
+PitoCORE is a small service for each machine you own and one app to control them all. There is no PitoCORE server in
+between, no PitoCORE account and nothing is collected: the app talks straight to your machines inside your tailnet.
 
-## Hai phần
+> [!NOTE]
+> **The current release, 0.4.3, has its interface in Vietnamese.** The next release starts in English and speaks 12 languages:
+> English, 简体中文, हिन्दी, Español, العربية, Français, Português, Русский, Bahasa Indonesia, Deutsch, 日本語 and Tiếng Việt.
+> The pictures show that version. Until then, the button names below have the Vietnamese text beside them.
 
-| Phần | Cài ở đâu | Để làm gì |
+## Screenshots
+
+| Home | Terminal | Docker | AI agents |
+|---|---|---|---|
+| <img src="docs/images/phone-home.webp" width="200" alt="Home page with all machines"> | <img src="docs/images/phone-terminal.webp" width="200" alt="Terminal on the phone"> | <img src="docs/images/phone-docker.webp" width="200" alt="Docker containers"> | <img src="docs/images/phone-ai.webp" width="200" alt="AI agents and their requests"> |
+
+<p align="center"><img src="docs/images/wide-files.webp" width="425" alt="Editing a file in the Windows app"> <img src="docs/images/wide-docker.webp" width="425" alt="Docker in the Windows app"></p>
+
+The screenshots show made-up machines and data.
+
+## What it does
+
+- **Terminal.** Sessions survive a lost connection or a closed app, and you can continue on another device. They run in
+  tmux on Linux and in the core on Windows. The phone gets a row of helper keys.
+- **AI agents.** See what Claude Code and Codex are doing on each machine, be told when one needs you, answer its request
+  or type to it from the phone.
+- **Files.** Browse, search, edit with colours for code, upload, download, and a trash to undo a delete.
+- **Docker.** Containers, Compose projects, images and logs. An image update goes back by itself when the new version
+  does not become healthy.
+- **Monitoring.** CPU, memory, temperature and disks with up to a year of history, services, open ports, and alerts
+  on your phone, also with the app closed if you allow it.
+- **Backups.** Plans with [restic](https://restic.net), encrypted, kept on a disk or sent to another PC of yours. That PC
+  holds backup data for 30 days after a server asks to delete it.
+- **Ports.** Open a web page that only listens on the server through a private tunnel in the app.
+- **Many machines.** One app for all your servers and PCs. Wake a sleeping PC through another machine at home.
+- **Updates.** The app finds new versions of itself and of the core, checks their signature and installs them with one
+  press. A core that does not start goes back to the old version.
+
+## How it fits together
+
+```mermaid
+flowchart LR
+    phone["Android app"]
+    pc["Windows app"]
+    subgraph tailnet["Your tailnet"]
+        linux["Core on a Linux server"]
+        win["Core on a Windows PC"]
+    end
+    phone -- "HTTPS, Tailscale only" --> linux
+    phone --> win
+    pc --> linux
+    pc --> win
+    linux -- "backups" --> win
+```
+
+| Part | Where it runs | What it does |
 |---|---|---|
-| **App** | Windows 10 trở lên, Android 11 trở lên | Màn hình bạn dùng để điều khiển |
-| **Lõi** | Máy cần điều khiển: Linux có systemd, hoặc Windows | Nhận lệnh từ app đã ghép |
+| **App** | Windows 10 (1809) or later, Android 11 or later | The screen you use |
+| **Core** | The machine you control: Linux with systemd (x86_64 or 64-bit ARM), or Windows | Takes orders from the devices you paired |
 
-Máy chủ không mở cổng nào ra internet. App và lõi gặp nhau trong tailnet của bạn, mỗi thiết bị có khóa riêng và phải
-được bạn duyệt trên máy chủ. Không có máy chủ trung gian của PitoCORE, không thu thập dữ liệu.
+You need a [Tailscale](https://tailscale.com) account. The free plan is enough.
 
-## Cài nhanh
+## Quick start
 
-1. Trên máy chủ Linux, chạy bằng tài khoản thường. Lệnh sẽ in mọi thứ sắp cài rồi mới hỏi bạn:
+1. **On the Linux server**, as your normal account. It lists everything it will install before it asks you:
 
    ```sh
    curl -fsSL https://github.com/PitoPotato/PitoCORE-app/releases/latest/download/install.sh | bash
    ```
 
-2. Tải app ở trang [Releases](https://github.com/PitoPotato/PitoCORE-app/releases/latest): `PitoCORE-Setup.exe` cho Windows,
-   `PitoCORE.apk` cho Android.
-3. Mở app, chọn **Ghép máy mới**, quét mã QR mà bước 1 in ra.
+2. **Get the app** from [Releases](https://github.com/PitoPotato/PitoCORE-app/releases/latest): `PitoCORE-Setup.exe` for
+   Windows, `PitoCORE.apk` for Android. Switch Tailscale on.
+3. **Pair.** Choose **Ghép máy mới** (Pair a new machine) in the app, scan the QR code from step 1 and compare the six digits.
 
-Từng bước chi tiết, cài lõi trên Windows, cập nhật, gỡ và xử lý lỗi: [docs/install.md](docs/install.md).
+To control a Windows PC, tick **Control this PC too** in Setup, or press **Cho điện thoại điều khiển PC này**
+(Let a phone control this PC) in the Windows app.
 
-## Giấy phép
+The [install guide](docs/install.md) has every step, updating, removing and troubleshooting. If something does not work,
+`pitocore doctor` on the machine checks everything and prints the fix.
 
-Mã nguồn mở để xem, phi thương mại (source-available), theo [PolyForm Noncommercial 1.0.0](LICENSE).
+## Security
 
-- Bạn được dùng, sửa và chia sẻ cho mục đích phi thương mại.
-- Bản bạn chia sẻ hoặc làm tiếp từ PitoCORE phải kèm giấy phép này và dòng ghi công trong [NOTICE](NOTICE).
-- Muốn dùng cho mục đích thương mại thì cần xin phép trước.
+- The core listens on the machine itself only. Tailscale Serve gives it an HTTPS address inside your tailnet, and no port
+  is opened to the internet.
+- Being in the tailnet is not enough. Each device has its own keys, made on the device, and you approve it by comparing six digits.
+- You choose what a device may do: watch, control, files, terminal, AI and ports are separate permissions.
+- On Android, files, terminal and other powerful actions ask for your fingerprint or PIN. On Windows, being signed in to
+  Windows is enough.
+- App and core install only releases signed with the PitoCORE release key.
 
-Thư viện và phông chữ của bên khác giữ giấy phép riêng của chúng: [THIRD_PARTY.md](THIRD_PARTY.md).
+A device with terminal permission can do whatever your account on that machine can do. Pair only your own devices. Please
+report a security problem privately with
+[Report a vulnerability](https://github.com/PitoPotato/PitoCORE-app/security/advisories/new), not in a public issue.
 
-## Phát triển
+## Good to know
 
-`app/` là app Flutter, `core/pitocore` là lõi Python. API nằm trong [docs/core-api.md](docs/core-api.md), cách dựng
-app trong [app/README.md](app/README.md), cách đóng gói một bản phát hành trong
-[docs/core-setup.md](docs/core-setup.md).
+- The installers have no paid code-signing certificate and the app is not on Google Play, so Windows and Android warn
+  when you install it. Every release has `SHA256SUMS` to check a download.
+- There is no iPhone, macOS or Linux desktop app.
+
+## Take part
+
+Questions, bugs and ideas go to [Issues](https://github.com/PitoPotato/PitoCORE-app/issues).
+
+`app/` is the Flutter app and `core/pitocore` the Python core. See [docs/core-api.md](docs/core-api.md) for the API,
+[app/README.md](app/README.md) for building the app and [docs/core-setup.md](docs/core-setup.md) for the details of the
+core and for packaging a release.
+
+## License
+
+Source-available for noncommercial use under [PolyForm Noncommercial 1.0.0](LICENSE).
+
+- You may use, change and share it for noncommercial purposes.
+- Whatever you share or build from PitoCORE must carry this license and the credit line in [NOTICE](NOTICE).
+- Commercial use needs permission first.
+
+Libraries and fonts by others keep their own licenses: [THIRD_PARTY.md](THIRD_PARTY.md).
