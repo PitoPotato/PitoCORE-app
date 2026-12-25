@@ -188,7 +188,9 @@ class Note extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Center(
-      child: Padding(
+      // A short pane scrolls it.
+      child: SingleChildScrollView(
+          primary: false,
           padding: const EdgeInsets.all(18),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             if (icon != null) ...[Icn(icon!, size: 28, color: Look.hueOf(context).light), const SizedBox(height: 10)],
@@ -337,8 +339,8 @@ class _GateState extends State<Gate> {
   @override
   Widget build(BuildContext context) {
     if (widget.api.permissions.value != null && !widget.api.can(widget.permission)) {
-      return Note(tr('This device wasn\'t granted that permission during pairing.\nPair again on the server to grant access.'),
-          icon: Ico.lock);
+      return Note(tr('This device doesn\'t have this permission.\nOn a Windows PC, open PitoCORE and select "Let a phone control this PC". On a Linux server, pair again.'),
+          icon: Ico.lock, action: tr('Try again'), onTap: () => attempt(context, widget.api.signIn));
     }
     if (_open) return widget.builder(context);
     if (_waiting) return const Busy();

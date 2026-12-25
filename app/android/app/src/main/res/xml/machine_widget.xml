@@ -1,7 +1,6 @@
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-    android:minWidth="110dp" android:minHeight="48dp" android:minResizeWidth="110dp" android:minResizeHeight="48dp"
+    android:minWidth="250dp" android:minHeight="150dp" android:minResizeWidth="110dp" android:minResizeHeight="48dp"
     android:targetCellWidth="4" android:targetCellHeight="2" android:resizeMode="horizontal|vertical"
-    android:initialLayout="@layout/widget_loading" android:previewLayout="@layout/machine_widget"
-    android:previewImage="@drawable/widget_preview" android:updatePeriodMillis="1800000"
-    android:widgetCategory="home_screen" android:widgetFeatures="reconfigurable"
-    android:configure="dev.pito.pitocore.WidgetChoice"/>
+    android:initialLayout="@layout/machine_widget" android:previewImage="@drawable/widget_preview"
+    android:updatePeriodMillis="1800000" android:widgetCategory="home_screen"
+    android:widgetFeatures="reconfigurable|configuration_optional" android:configure="dev.pito.pitocore.WidgetConfig"/>

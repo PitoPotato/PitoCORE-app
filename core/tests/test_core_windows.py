@@ -1,16 +1,21 @@
 import asyncio
+import io
+import json
 import os
 import re
 import sys
 import tempfile
 import time
 import unittest
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
+from pitocore.__main__ import main
 from pitocore.config import Config
 from pitocore.errors import ApiError
 from pitocore.files import WindowsFiles
+from pitocore.state import State
 
 
 @asynccontextmanager
@@ -42,6 +47,165 @@ class WindowsTests(unittest.IsolatedAsyncioTestCase):
         self.root = self.temp / 'root'
         self.root.mkdir()
         self.files = WindowsFiles(Config(self.temp / 'private', roots=(self.root,)))
+
+    def drive_fixture(self):
+        drive = self.temp / 'extra drive'
+        drive.mkdir()
+        self.drives = [drive]
+        self.enumerate = self.enterContext(patch('pitocore.files.fixed_drives', side_effect=lambda: tuple(self.drives)))
+        self.config = Config(drive / 'Private Core Data', roots=(self.root,))
+        self.state = State(self.config.data_dir)
+        self.addCleanup(self.state.close)
+        self.files = WindowsFiles(self.config, self.state.all_drives)
+        return drive
+
+    async def test_only_fixed_drive_letters_are_selected(self):
+        from pitocore.files import fixed_drives
+
+        types = {'B:\\': 2, 'C:\\': 3, 'D:\\': 4, 'E:\\': 5, 'F:\\': 6, 'G:\\': 1, 'H:\\': 3}
+        with (patch('pitocore.files.logical_drives', return_value=0b11111110),
+              patch('pitocore.files.drive_type', side_effect=types.__getitem__)):
+            self.assertEqual(fixed_drives(), (Path('C:/'), Path('H:/')))
+
+    async def test_cli_updates_running_roots_and_keeps_settings(self):
+        drive = self.drive_fixture()
+        settings = self.temp / 'config.toml'
+        original = (f'data_dir = "{self.config.data_dir.as_posix()}"\n'
+                    f'roots = ["{self.root.as_posix()}"]\n')
+        settings.write_text(original, encoding='utf-8')
+        self.enterContext(patch.dict(os.environ, {'PITOCORE_CONFIG': str(settings)}))
+
+        def command(*args):
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(main(['drives', *args]), 0)
+            return output.getvalue().strip()
+
+        self.assertEqual(command(), 'All drives: off')
+        self.assertEqual(json.loads(command('--app')), {'all': False, 'places': [str(self.root)]})
+        self.enumerate.assert_not_called()
+        path = drive / 'fixture.txt'
+        path.write_text('outside the configured root', encoding='utf-8')
+        with self.assertRaises(ApiError) as error:
+            self.files.text(str(path))
+        self.assertEqual(error.exception.code, 'outside')
+        self.assertEqual(command('on'), 'All drives: on')
+        self.drives[:0] = [self.root, self.root]
+        self.assertEqual(json.loads(command('--app')), {'all': True, 'places': [str(self.root), str(drive)]})
+        self.assertEqual(self.files.text(str(path))['text'], path.read_text())
+        self.drives.remove(drive)
+        self.assertEqual(self.files.places(), [str(self.root)])
+        with self.assertRaises(ApiError):
+            self.files.text(str(path))
+        self.drives.append(drive)
+        self.assertEqual(self.files.resolve(str(path)), path)
+        with self.files.staging(str(drive), 'new.txt', False) as staged:
+            staged[-1].write(b'fixture')
+            self.assertEqual(command('off'), 'All drives: off')
+            with self.assertRaises(ApiError) as error:
+                self.files.finish_upload(staged, 'new.txt')
+            self.assertEqual(error.exception.code, 'outside')
+        with self.assertRaises(ApiError):
+            self.files.text(str(path))
+        self.assertFalse((drive / 'new.txt').exists())
+        self.assertEqual(settings.read_text(encoding='utf-8'), original)
+        configured = WindowsFiles(Config(self.config.data_dir, roots=(drive,)), self.state.all_drives)
+        self.assertEqual(configured.places(), [str(drive)])
+        self.assertEqual(configured.resolve(str(path)), path)
+
+    async def test_protected_paths_and_sensitive_names_under_a_drive(self):
+        import _winapi
+        import ctypes as ct
+        from ctypes import wintypes as wt
+
+        from pitocore.files import KERNEL, windows_function
+
+        drive = self.drive_fixture()
+        self.state.set_all_drives(True)
+        profile = drive / 'Users' / 'Another user'
+        profile.mkdir(parents=True)
+        (profile / '.ENV').write_text('fake')
+        with self.assertRaises(ApiError) as protected:
+            self.files.text(str(profile / '.ENV'))
+        self.assertEqual(protected.exception.code, 'sensitive')
+        self.assertEqual(self.files.text(str(profile / '.ENV'), True)['text'], 'fake')
+
+        settings = drive / 'Roaming' / 'PitoCORE' / 'core'
+        settings.mkdir(parents=True)
+        (settings / 'config.toml').write_text('port = 8765')
+        alternate = drive / 'Alternate settings'
+        alternate.mkdir()
+        (alternate / 'config.toml').write_text('port = 8765')
+        settings_alias = drive / 'settings-alias'
+        _winapi.CreateJunction(str(alternate), str(settings_alias))
+        local = drive / 'Local'
+        setup = local / 'PitoCORE' / 'windows-setup'
+        setup.mkdir(parents=True)
+        (setup / 'setup.json').write_text('{}')
+        override = settings_alias / 'config.toml'
+        self.enterContext(patch.dict(os.environ, {'APPDATA': str(drive / 'Roaming'), 'LOCALAPPDATA': str(local),
+                                                 'PITOCORE_CONFIG': str(override)}))
+        self.files = WindowsFiles(self.config, self.state.all_drives)
+        recycle = drive / '$Recycle.Bin'
+        recycle.mkdir()
+        staging = drive / '.PITOCORE-fixture.PART'
+        staging.touch()
+        protected_paths = [self.config.data_dir / 'pitocore.db', settings / 'config.toml',
+                           alternate / 'config.toml', override, setup / 'setup.json', recycle, staging]
+        for path in protected_paths:
+            for spelling in (str(path), str(path).swapcase(), path.as_posix(), '\\\\?\\' + str(path)):
+                with self.subTest(path=path.name), self.assertRaises(ApiError):
+                    self.files.resolve(spelling, reveal=True)
+        get_short = windows_function(KERNEL, 'GetShortPathNameW', wt.DWORD, wt.LPCWSTR, wt.LPWSTR, wt.DWORD)
+        buffer = ct.create_unicode_buffer(32768)
+        for path in protected_paths:
+            length = get_short(str(path), buffer, len(buffer))
+            if 0 < length < len(buffer):
+                with self.assertRaises(ApiError):
+                    self.files.resolve(buffer.value, reveal=True)
+        listed = {entry['name'] for entry in self.files.list(str(drive), reveal=True)['entries']}
+        self.assertTrue({self.config.data_dir.name, recycle.name, staging.name}.isdisjoint(listed))
+        self.assertEqual(self.files.list(str(settings.parent))['entries'], [])
+
+    async def test_drive_and_configured_roots_cannot_be_moved_or_deleted(self):
+        drive = self.drive_fixture()
+        self.state.set_all_drives(True)
+        for root in (self.root, drive):
+            with self.assertRaises(ApiError) as error:
+                self.files.move(str(root), str(self.temp), 'renamed')
+            self.assertEqual(error.exception.code, 'denied')
+            with self.assertRaises(ApiError) as error:
+                self.files.trash(str(root))
+            self.assertEqual(error.exception.code, 'unsupported')
+            self.assertTrue(root.is_dir())
+
+    async def test_denied_child_does_not_break_listing_or_search_limits(self):
+        from pitocore.files import windows_open
+
+        drive = self.drive_fixture()
+        self.state.set_all_drives(True)
+        denied_child = drive / 'Unavailable'
+        denied_child.mkdir()
+        for name in ('sample-a.txt', 'sample-b.txt'):
+            (drive / name).touch()
+
+        def checked(path, *args, **kwargs):
+            if path == denied_child:
+                raise PermissionError('fixture')
+            return windows_open(path, *args, **kwargs)
+
+        with patch('pitocore.files.windows_open', side_effect=checked):
+            with self.assertRaises(ApiError) as error:
+                self.files.list(str(denied_child))
+            self.assertEqual(error.exception.code, 'denied')
+            self.assertEqual(len(self.files.list(str(drive))['entries']), 3)
+            with patch('pitocore.files.LIST_LIMIT', 2):
+                listing = self.files.list(str(drive))
+                self.assertTrue(listing['more'])
+                self.assertEqual(len(listing['entries']), 2)
+            search = self.files.search(str(drive), 'sample', limit=1)
+            self.assertEqual(len(search['entries']), 1)
+            self.assertTrue(search['more'])
+            self.assertEqual(self.files.search(str(drive), 'sample', seconds=-1), {'entries': [], 'more': True})
 
     async def test_files_list_search_save_move_and_upload(self):
         file = self.root / 'Tiếng Việt.txt'

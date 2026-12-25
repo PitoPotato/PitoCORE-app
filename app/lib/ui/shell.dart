@@ -17,6 +17,7 @@ import '../screens/search.dart';
 import '../screens/settings.dart';
 import '../screens/system.dart';
 import '../screens/terminal.dart';
+import 'agent.dart';
 import 'common.dart';
 import 'glass.dart';
 import 'icons.dart';
@@ -151,7 +152,7 @@ class _ShellState extends State<Shell> {
     } else {
       content = Stack(fit: StackFit.expand, children: [
         ofMachine && !nav.deep ? Column(children: [_Strip(live), Expanded(child: page)]) : page,
-        if (!typing) Positioned(left: 20, right: 20, bottom: 16, child: _Bar(state, nav)),
+        if (!typing && nav.room == null) Positioned(left: 20, right: 20, bottom: 16, child: _Bar(state, nav)),
       ]);
     }
     return PopScope(
@@ -164,9 +165,12 @@ class _ShellState extends State<Shell> {
         child: Scaffold(
             resizeToAvoidBottomInset: false,
             body: Backdrop(
-                child: Padding(
-                    padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-                    child: SafeArea(child: content)))));
+                child: ColoredBox(
+                    // The page of an agent fills a phone up to its edges.
+                    color: wide(context) || nav.room == null ? Colors.transparent : Agent.of(nav.room).room,
+                    child: Padding(
+                        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+                        child: SafeArea(child: content))))));
   }
 }
 

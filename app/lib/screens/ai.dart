@@ -6,6 +6,7 @@ import '../core/api.dart';
 import '../core/app_state.dart';
 import '../core/i18n.dart';
 import '../core/live.dart';
+import '../ui/agent.dart';
 import '../ui/code.dart';
 import '../ui/common.dart';
 import '../ui/glass.dart';
@@ -31,22 +32,68 @@ class AiScreen extends StatelessWidget {
   final Live live;
 
   @override
+  Widget build(BuildContext context) => switch (NavScope.of(context).room) {
+        'claude' => ClaudeRoom(live),
+        'codex' => CodexRoom(live),
+        _ => Gate(
+            api: live.api,
+            permission: 'agents',
+            builder: (context) => live.api.unlocked.value ? _Home(live) : lockedNote(context, live)),
+      };
+}
+
+/// Shown when the core locked itself again while the page was open.
+Widget lockedNote(BuildContext context, Live live) => Note(tr('Unlock to view this section.'),
+    action: tr('Unlock'), onTap: () => attempt(context, () => live.api.unlock()));
+
+/// Two large buttons with what is left of each plan, then whatever was used last.
+class _Home extends StatelessWidget {
+  const _Home(this.live);
+
+  final Live live;
+
+  @override
   Widget build(BuildContext context) {
-    final nav = NavScope.of(context);
-    final core = live.core;
+    final nav = NavScope.read(context), core = live.core;
     final chat = core?.has('codex_chat') == true, remote = core?.has('claude_remote') == true;
-    return Gate(
-      api: live.api,
-      permission: 'agents',
-      builder: (context) {
-        if (!live.api.unlocked.value) {
-          return Note(tr('Unlock to view this section.'), action: tr('Unlock'),
-              onTap: () => attempt(context, () => live.api.unlock()));
-        }
-        if (chat && nav.thread != null) {
-          return CodexChat(live, nav.thread!, key: ValueKey(nav.thread));
-        }
-        return Screen(title: tr('AI'), detail: live.api.machine.name, narrow: true, children: [
+    final usage = core?.has('ai_usage') == true || core?.has('agents') == true;
+    return Quietly(
+      live.api,
+      [if (usage) '/agents/usage', if (remote) '/claude/remote', if (chat) '/codex/threads'],
+      builder: (context, answers) {
+        final rest = [...answers];
+        final left = usage ? rest.removeAt(0) : null, claude = remote ? rest.removeAt(0) : null;
+        final threads = ((chat ? rest.removeAt(0) : null)?['threads'] as List? ?? const []).cast<Json>();
+        final folders = (claude?['folders'] as List? ?? const []).where((f) => f['wanted'] == true).length;
+        final states = {for (final r in live.codex) r['id']: r['state']};
+        final working = states.values.where((state) => state == 'working').length;
+        int asked(String agent) => live.requests.where((r) => r['agent'] == agent).length;
+        final cards = [
+          _AgentCard(
+            Agent.claude,
+            usage: usage ? (left?['claude'] as Json?) ?? const {} : null,
+            detail: folders > 0 ? trn(folders, '{n} folder on', '{n} folders on') : null,
+            waiting: asked('claude'),
+            onTap: remote ? () => nav.openRoom('claude') : null,
+          ),
+          _AgentCard(
+            Agent.codex,
+            usage: usage ? (left?['codex'] as Json?) ?? const {} : null,
+            detail: working > 0 ? trn(working, '{n} running', '{n} running') : null,
+            waiting: asked('codex') + live.waitingChats.length,
+            onTap: chat ? () => nav.openRoom('codex') : null,
+          ),
+        ];
+        final recent = [
+          for (final row in threads.take(5))
+            ThreadRow(
+              threadTitle(row),
+              time: '${baseName(row['folder'] as String)} · ${when(fromSeconds(row['updated'] as num))}',
+              state: states[row['id']] ?? row['state'],
+              onTap: () => nav.openThread(row['id'] as String),
+            ),
+        ];
+        return Screen(title: tr('AI'), detail: wide(context) ? null : live.api.machine.name, children: [
           for (final r in live.requests) RequestCard(live, r, key: ValueKey(r['id'])),
           for (final a in live.waitingAgents)
             if (!live.requests.any((r) => r['pane'] == a['pane']))
@@ -58,75 +105,71 @@ class AiScreen extends StatelessWidget {
                     onTap: () => enter(context, live.api.machine, Section.terminal, (n) => n.session = a['session'] as String)),
               ]),
           if (!chat && !remote) Note(tr('Update the core to use Codex chat and Claude Remote Control.')),
-          if (chat) CodexThreads(live),
-          if (remote) ClaudeRemote(live),
-          if (core?.has('agents') ?? true) Block(children: [Usage(live)]),
+          if (wide(context))
+            IntrinsicHeight(
+                child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 16, children: [
+              for (final card in cards) Expanded(child: card),
+            ]))
+          else
+            ...cards,
+          if (recent.isNotEmpty)
+            wide(context)
+                ? Block(title: tr('Recent'), children: recent)
+                : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Padding(
+                        padding: const EdgeInsetsDirectional.fromSTEB(12, 4, 12, 4),
+                        child: Text(tr('Recent'), style: heading)),
+                    ...recent,
+                  ]),
         ]);
       },
     );
   }
 }
 
-/// How much of each plan is left.
-class Usage extends StatelessWidget {
-  const Usage(this.live, {super.key, this.stacked = false});
+class _AgentCard extends StatelessWidget {
+  const _AgentCard(this.agent, {required this.usage, this.detail, required this.waiting, required this.onTap});
 
-  final Live live;
-  final bool stacked;
+  final Agent agent;
 
-  static String _name(String window) => switch (window) {
-        'five_hour' => tr('5 hours'),
-        'seven_day' => tr('Week'),
-        'monthly' => tr('Month'),
-        _ when window.endsWith('_minutes') => span((int.tryParse(window.split('_').first) ?? 0) * 60),
-        _ => window.replaceAll('_', ' '),
-      };
-
-  Widget _one(String agent, Json? usage) {
-    final windows = (usage?['windows'] as Json? ?? const {}).cast<String, dynamic>();
-    final read = usage?['read_at'] as num?;
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Row(children: [
-        Expanded(child: Text(agent == 'claude' ? 'Claude' : 'Codex', style: strong)),
-        Text(windows.isEmpty ? '' : tr('remaining'), style: small),
-      ]),
-      if (windows.isEmpty) Text(tr('No usage data yet'), style: small),
-      for (final MapEntry(:key, :value) in windows.entries)
-        if (value case {'used_percent': final num used}) ...[
-          const SizedBox(height: 7),
-          Meter(_name(key), (100 - used).clamp(0, 100).toDouble()),
-          if (value['resets_at'] case final num reset)
-            Text(_soon(reset)
-                ? tr('Resets {date}', {'date': when(fromSeconds(reset))})
-                : tr('Resets {date} {time}', {'date': when(fromSeconds(reset)), 'time': clock(fromSeconds(reset))}),
-                style: small.copyWith(fontSize: 12)),
-        ],
-      if (read != null && windows.isNotEmpty)
-        Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Text(tr('Read {date}', {'date': when(fromSeconds(read))}), style: small.copyWith(fontSize: 12))),
-    ]);
-  }
-
-  static bool _soon(num reset) => fromSeconds(reset).day == DateTime.now().day;
+  /// Null when this core does not read it.
+  final Json? usage;
+  final String? detail;
+  final int waiting;
+  final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => Load<Json>(
-      api: live.api,
-      every: const Duration(minutes: 1),
-      from: (ask) => live.api.get('/agents/usage', ask: ask),
-      builder: (context, data, _) {
-        final claude = _one('claude', data['claude'] as Json?), codex = _one('codex', data['codex'] as Json?);
-        return stacked
-            ? Column(children: [claude, const SizedBox(height: 16), codex])
-            : Padding(
-                padding: const EdgeInsets.all(3),
-                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Expanded(child: claude),
-                  const SizedBox(width: 22),
-                  Expanded(child: codex),
-                ]));
-      });
+  Widget build(BuildContext context) {
+    final card = Container(
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+            gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: agent.face),
+            border: Border.all(color: const Color(0x38ffffff)),
+            borderRadius: BorderRadius.circular(32)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            AgentMark(agent),
+            const SizedBox(width: 14),
+            Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(agent.title, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700, height: 1.25)),
+              if (detail != null || waiting > 0)
+                Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  if (detail != null) Text(detail!, style: const TextStyle(fontSize: 14, height: 1.4)),
+                  if (waiting > 0)
+                    Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                        decoration: BoxDecoration(color: const Color(0xb3221a08), borderRadius: BorderRadius.circular(12)),
+                        child: Text(trn(waiting, '{n} waiting for you', '{n} waiting for you'),
+                            style: const TextStyle(fontSize: 13, height: 1.35, fontWeight: FontWeight.w600, color: Tint.edge))),
+                ]),
+            ])),
+            if (onTap != null) const Icn(Ico.next, size: 24),
+          ]),
+          if (usage != null) ...[const SizedBox(height: 18), Quota(usage)],
+        ]));
+    return onTap == null ? card : Tap(onTap: onTap, radius: 32, child: card);
+  }
 }
 
 /// A question or a permission the agent waits for. The buttons appear only when the whole request is on screen.

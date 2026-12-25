@@ -12,6 +12,8 @@ import 'core/i18n.dart';
 import 'core/journal.dart';
 import 'core/problem.dart';
 import 'core/updates.dart';
+import 'core/widget_feed.dart';
+import 'screens/add_widget.dart';
 import 'screens/ai.dart';
 import 'screens/machines.dart';
 import 'screens/notices.dart';
@@ -93,6 +95,15 @@ class _PitoAppState extends State<PitoApp> {
     }
   }
 
+  void _editWidget(WidgetSettings settings) {
+    final context = _navigator.currentState?.overlay?.context;
+    if (context == null) {
+      widget.state.pendingWidgetSettings = settings;
+    } else {
+      unawaited(addWidget(context, settings: settings));
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -108,6 +119,7 @@ class _PitoAppState extends State<PitoApp> {
     widget.state.reviewRequest = (machine, request) => unawaited(_review(machine, request));
     widget.state.openAlerts = () => _nav.open(Section.alerts);
     widget.state.openNotice = _notice;
+    widget.state.openWidgetSettings = _editWidget;
     widget.state.addListener(_askOnce);
     _askOnce();
     widget.state.updates
@@ -122,6 +134,10 @@ class _PitoAppState extends State<PitoApp> {
       if (widget.state.pendingNotice case (final machine, final place)) {
         widget.state.pendingNotice = null;
         _notice(machine, place);
+      }
+      if (widget.state.pendingWidgetSettings case final settings?) {
+        widget.state.pendingWidgetSettings = null;
+        _editWidget(settings);
       }
       if (widget.state.pendingAlerts) {
         widget.state.pendingAlerts = false;
@@ -192,6 +208,7 @@ class _PitoAppState extends State<PitoApp> {
     widget.state.reviewRequest = null;
     widget.state.openAlerts = null;
     widget.state.openNotice = null;
+    widget.state.openWidgetSettings = null;
     widget.state.removeListener(_askOnce);
     widget.state.updates
       ..onOffer = null

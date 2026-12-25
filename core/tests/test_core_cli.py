@@ -21,6 +21,12 @@ from test_core_auth import key_text, signature
 
 
 class CommandTests(unittest.IsolatedAsyncioTestCase):
+    async def test_drives_outside_windows_fails_before_loading_settings(self):
+        with (patch('sys.platform', 'linux'), patch.object(Config, 'load') as load,
+              contextlib.redirect_stderr(io.StringIO()) as error):
+            self.assertEqual(main(['drives', '--app']), 1)
+        load.assert_not_called()
+        self.assertIn('requires Windows', error.getvalue())
     async def test_check_uses_fakes_and_reports_sources(self):
         config = Config.parse({'docker': [{'name': 'local', 'host': 'unix:///fake/socket'}]})
 
@@ -69,6 +75,21 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         settings.write_text(f'data_dir = "{config.data_dir.as_posix()}"\n', encoding='utf-8')
         with patch.dict(os.environ, {'PITOCORE_CONFIG': str(settings)}), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(main(['devices']), 0)
+            changed = []
+            state.on_revoke = lambda: changed.append(True)
+            self.assertEqual(main(['allow', device['id'], 'agents,files']), 0)
+            self.assertEqual(state.devices()[0]['permissions'], ['view', 'files', 'agents'])
+            with contextlib.redirect_stdout(io.StringIO()) as listed:
+                self.assertEqual(main(['devices', '--app']), 0)
+            self.assertEqual(json.loads(listed.getvalue()), [
+                {'id': device['id'], 'name': 'Fixture', 'permissions': ['view', 'files', 'agents']}])
+            self.assertEqual(main(['allow', device['id']]), 0)
+            self.assertEqual(state.devices()[0]['permissions'], ['view'])
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main(['allow', 'unknown', 'files']), 1)
+                with self.assertRaises(SystemExit):
+                    main(['allow', device['id'], 'root'])
+            self.assertEqual(state.devices()[0]['permissions'], ['view'])
             self.assertEqual(main(['revoke', device['id']]), 0)
         self.assertEqual(state.devices(), [])
         for key in keys:

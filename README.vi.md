@@ -8,14 +8,16 @@
 ## Làm được gì
 
 - **Terminal** sống tiếp khi mất mạng hoặc tắt app, gõ tiếng Việt được, dùng chung giữa các thiết bị.
-- **AI**: trò chuyện với Codex chạy trên máy của bạn, duyệt từng việc nó xin làm; bật Claude Remote Control để dùng máy
-  từ app Claude; hỏi Codex về một cảnh báo sau khi xem lại phần sẽ gửi.
-- **File**: duyệt, sửa, tải lên, tải về, thùng rác.
+- **AI**: hai nút lớn Claude và Codex kèm hạn mức còn lại. Trò chuyện với Codex chạy trên máy của bạn theo từng thư mục
+  dự án, duyệt từng việc nó xin làm; bật Claude Remote Control để dùng máy từ app Claude; hỏi Codex về một cảnh báo sau
+  khi xem lại phần sẽ gửi.
+- **File**: duyệt, sửa, tải lên, tải về, thùng rác (Linux). PC Windows chia sẻ thư mục người dùng, hoặc mọi ổ đĩa gắn
+  trong nếu bạn bật ngay trên PC.
 - **Docker**: container, Compose, image, cập nhật có tự quay lại khi bản mới lỗi, cài sẵn chín ứng dụng như Immich,
   Jellyfin, Nextcloud.
 - **Log** của Docker và dịch vụ hệ thống ở một chỗ.
 - **Tự khắc phục**: chạy lại container bị lỗi, dọn ổ đĩa sắp đầy rồi báo cho bạn. Mặc định tắt.
-- **Widget Android**: tài nguyên và cảnh báo ngay trên màn hình chính.
+- **Widget Android**: tài nguyên và cảnh báo ngay trên màn hình chính, bốn kích thước và bốn mẫu.
 - **Theo dõi**: CPU, RAM, nhiệt độ, ổ đĩa, dịch vụ, cổng đang mở, lịch sử tới một năm.
 - **Thông báo**: chọn riêng cho từng máy: tài nguyên vượt ngưỡng, nguồn điện và pin, Docker, sao lưu, bản mới, mất kết nối,
   báo cáo hằng ngày. Điện thoại nhận được cả khi đóng app nếu bạn cho phép.

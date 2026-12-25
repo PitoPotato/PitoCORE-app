@@ -1,14 +1,66 @@
 import asyncio
 import sys
 import unittest
+from contextlib import contextmanager
+from unittest.mock import patch
 
 from aiohttp import WSMsgType
 
 from pitocore.auth import UNLOCK_IDLE
+from pitocore.config import Config
 from pitocore.http import CORE
+from pitocore.state import State
 from pitocore.terminal import TERMINAL_REPLACED
 from pitocore.terminal_windows import MAX_BYTES
 from test_core_auth import CoreTest
+
+
+@unittest.skipUnless(sys.platform == 'win32', 'Exercises Windows file handles')
+class WindowsDriveRoutes(CoreTest):
+    def settings(self):
+        self.configured = self.root / 'configured'
+        self.configured.mkdir()
+        return Config(self.root / 'private', roots=(self.configured,), update_source='')
+
+    async def test_places_and_paths_follow_local_choice_without_a_write_route(self):
+        from pitocore.codex_chat import folder
+        from pitocore.errors import ApiError
+
+        self.enterContext(patch('pitocore.files.fixed_drives', return_value=(self.root, self.configured)))
+        device = await self.register(('view', 'files', 'control'))
+        headers = await self.sign_in(device)
+        await self.unlock(device, headers)
+        places = '/files/places'
+        query = {'path': str(self.root / 'example.txt')}
+        (self.root / 'example.txt').write_text('fixture')
+        configured = {'places': [str(self.configured)]}
+        self.assertEqual(await self.request('GET', places, headers=headers), configured)
+        await self.request('PUT', places, 405, headers=headers, json={'all': True})
+        await self.request('GET', '/files/text', 403, headers=headers, params=query)
+        files = self.client.server.app[CORE].files
+        local = State(self.config.data_dir)
+        self.addCleanup(local.close)
+        local.set_all_drives(True)
+        self.assertEqual(await self.request('GET', places, headers=headers),
+                         {'places': [str(self.configured), str(self.root)]})
+        self.assertEqual((await self.request('GET', '/files/text', headers=headers, params=query))['text'], 'fixture')
+        self.assertEqual(folder(files, str(self.root)), str(self.root))
+        download = files.download
+
+        @contextmanager
+        def disable_after_open(raw, reveal):
+            with download(raw, reveal) as opened:
+                local.set_all_drives(False)
+                yield opened
+
+        with patch.object(files, 'download', disable_after_open):
+            response = await self.request('GET', '/files/content', 403, headers=headers, params=query)
+            self.assertEqual(response['error']['code'], 'outside')
+        self.assertEqual(await self.request('GET', places, headers=headers), configured)
+        await self.request('GET', '/files/text', 403, headers=headers, params=query)
+        with self.assertRaises(ApiError) as error:
+            folder(files, str(self.root))
+        self.assertEqual(error.exception.code, 'outside')
 
 
 @unittest.skipUnless(sys.platform == 'win32', 'Uses Windows ConPTY and process jobs')

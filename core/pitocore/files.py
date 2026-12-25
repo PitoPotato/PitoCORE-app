@@ -114,11 +114,15 @@ class Files:
     record_trash = None
 
     def __init__(self, config):
-        self.roots, self.private = config.roots, config.data_dir
+        self._roots, self.private = config.roots, config.data_dir
         self.max_upload = config.max_upload_mb * 1024 * 1024
         self.changes = Lock()
         self.home_trash = home_trash() if LINUX else None
         self.mount_trash = f'.Trash-{os.getuid()}' if LINUX else None
+
+    @property
+    def roots(self):
+        return self._roots
 
     def _hidden(self, path):
         return (path.is_relative_to(self.private) or self.mount_trash in path.parts
@@ -558,6 +562,7 @@ if WINDOWS:
     set_info = windows_function(KERNEL, 'SetFileInformationByHandle', wt.BOOL, wt.HANDLE, ct.c_int,
                                 wt.LPVOID, wt.DWORD)
     drive_type = windows_function(KERNEL, 'GetDriveTypeW', wt.UINT, wt.LPCWSTR)
+    logical_drives = windows_function(KERNEL, 'GetLogicalDrives', wt.DWORD)
     directory_info = windows_function(KERNEL, 'GetFileInformationByHandleEx', wt.BOOL, wt.HANDLE,
                                       ct.c_int, wt.LPVOID, wt.DWORD)
     status_to_error = windows_function(NT, 'RtlNtStatusToDosError', wt.ULONG, wt.LONG)
@@ -607,6 +612,13 @@ WIN_WRITE_DAC = 0x40000
 WIN_TRAVERSE = 0x20
 WIN_LIST_DIRECTORY = 1
 WIN_DIRECTORY_SHARE = 3  # Allow operations inside the directory while preventing it from being renamed.
+DRIVE_FIXED = 3
+
+
+def fixed_drives():
+    mask = logical_drives()
+    roots = (f'{letter}:\\' for bit, letter in enumerate('ABCDEFGHIJKLMNOPQRSTUVWXYZ') if mask & (1 << bit))
+    return tuple(Path(root) for root in roots if drive_type(root) == DRIVE_FIXED)
 
 
 def windows_component(name):
@@ -683,7 +695,7 @@ def windows_open(path, access=0, share=1, create=False, folder=None, parent=None
 @contextmanager
 def windows_directory(path, access=0, create=False, security=None):
     path = windows_path(str(path))
-    if drive_type(path.anchor) != 3:
+    if drive_type(path.anchor) != DRIVE_FIXED:
         raise denied()
     with ExitStack() as opened:
         parent, handle = Path(path.anchor), None
@@ -755,29 +767,42 @@ def windows_entries(handle):
 
 
 class WindowsFiles(Files):
-    def __init__(self, config):
+    def __init__(self, config, all_drives=None):
         super().__init__(config)
+        self.all_drives = all_drives
+        self.configured_roots = config.roots
         settings = Path(os.environ['APPDATA']) / 'PitoCORE' / 'core'
         override = os.environ.get('PITOCORE_CONFIG')
         self.private_paths = (self.private, settings)
+        if local := os.environ.get('LOCALAPPDATA'):
+            self.private_paths += (Path(local) / 'PitoCORE' / 'core', Path(local) / 'PitoCORE' / 'windows-setup')
         if override:
             self.private_paths += (Path(override).absolute(),)
+        # A local config override can itself use a short name or a junction.
+        for path in self.private_paths:
+            with suppress(OSError, RuntimeError):
+                self.private_paths += (path.resolve(strict=True),)
         roots = []
-        for root in self.roots:
+        for root in self.configured_roots:
             try:
                 with windows_directory(root) as (canonical, _):
                     roots.append(canonical)
             except (ApiError, OSError):
                 continue
-        self.roots = tuple(roots)
+        self._roots = tuple(dict.fromkeys(roots))
+
+    @property
+    def roots(self):
+        if self.all_drives is not None and self.all_drives():
+            return tuple(dict.fromkeys((*self._roots, *fixed_drives())))
+        return self._roots
 
     def _hidden(self, path):
-        return (super()._hidden(path) or any(part.casefold() == '$recycle.bin' for part in path.parts)
+        return (any(part.casefold() == '$recycle.bin' or staging_name(part.casefold()) for part in path.parts)
                 or any(path.is_relative_to(private_path) for private_path in self.private_paths))
 
     def _canonical(self, path, reveal):
-        self._inside(path)
-        if not any(path.parts[:len(root.parts)] == root.parts for root in self.roots):
+        if self._hidden(path) or not any(path.parts[:len(root.parts)] == root.parts for root in self.roots):
             raise private()
         self._disclose(reveal, *path.parts)
 
@@ -836,13 +861,13 @@ class WindowsFiles(Files):
         with self._pinned(str(folder), reveal, WIN_LIST_DIRECTORY, folder=True) as (folder, handle):
             for name, attributes, info in windows_entries(handle):
                 path = folder / name
+                if self._hidden(path):
+                    continue
                 blocked, link = None, bool(attributes & 0x400)
                 sensitive = any(windows_sensitive(p) or sensitive_name(p) for p in path.parts)
                 try:
                     windows_component(name)
-                    if self._hidden(path):
-                        blocked = 'outside'
-                    elif attributes & WIN_BLOCKED_ATTRIBUTES:
+                    if attributes & WIN_BLOCKED_ATTRIBUTES:
                         blocked = 'denied'
                     elif sensitive and not reveal:
                         blocked = 'sensitive'
@@ -919,15 +944,19 @@ class WindowsFiles(Files):
                 close_handle(handle)
 
     def _protect(self, path):
-        if any(root.is_relative_to(path) for root in (*self.roots, *self.private_paths)):
+        protected = (*self.roots, *self.configured_roots, *self.private_paths)
+        if path == path.parent or any(root.is_relative_to(path) for root in protected):
             raise denied()
 
     def move(self, raw, destination, name, reveal=False):
+        self._protect(self._requested(raw, reveal))
         with self.changes, self._pinned(raw, reveal, WIN_DELETE) as (path, handle):
             self._protect(path)
             info = windows_stat_handle(handle)
             with self.target(destination or str(path.parent), name or path.name, reveal) as (parent, target):
+                self._canonical(path, reveal)
                 result = parent / (name or path.name)
+                self._inside(result)
                 try:
                     windows_rename(handle, target, result.name)
                 except FileExistsError:

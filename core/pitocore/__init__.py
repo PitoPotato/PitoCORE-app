@@ -2,9 +2,10 @@
 import sys
 
 API_VERSION = 1
-VERSION = '0.7.0'
+VERSION = '0.8.0'
 PLATFORM = 'windows' if sys.platform == 'win32' else 'linux'
 FEATURES = (
+    'ai_usage',
     'alerts',
     'alert_context',
     'alert_settings',
@@ -14,6 +15,7 @@ FEATURES = (
     'claude_remote',
     'group',
     'jobs',
+    'projects',
     'updates',
     'wake',
 )

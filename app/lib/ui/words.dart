@@ -40,6 +40,15 @@ String span(num seconds) {
   return trn(minutes ~/ (60 * 24), '{n} day', '{n} days');
 }
 
+/// A short time to the second.
+String took(num seconds) {
+  final all = seconds.round(), rest = all % 60;
+  final short = trn(rest, '{n} second', '{n} seconds');
+  if (all < 60) return short;
+  if (all >= 3600 || rest == 0) return span(all);
+  return '${span(all)} $short';
+}
+
 String size(num bytes) {
   var value = bytes.toDouble();
   for (final unit in ['B', 'KB', 'MB', 'GB', 'TB']) {

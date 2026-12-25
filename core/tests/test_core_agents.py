@@ -19,6 +19,7 @@ from uuid import uuid4
 from aiohttp import WSMsgType
 
 from pitocore.agents import Agents
+from pitocore.ai_usage import Usage
 from pitocore.auth import SESSION_IDLE, UNLOCK_IDLE, digest
 from pitocore.config import Config
 from pitocore.errors import ApiError
@@ -88,11 +89,20 @@ class UsageTests(unittest.IsolatedAsyncioTestCase):
         self.config.codex.touch()
         self.now = self.utc(2026, 12, 24, 19)
         self.rpc = AsyncMock(return_value={'rateLimits': {}})
-        self.agents = Agents(self.config, SimpleNamespace(clock=lambda: self.now), None, None,
-                             clock=lambda: self.now, rpc=self.rpc)
-        self.enterContext(patch('pitocore.agents.sys', SimpleNamespace(platform='linux')))
-        self.run = self.enterContext(patch('pitocore.agents.run'))
+        state = SimpleNamespace(clock=lambda: self.now)
+        chat = SimpleNamespace(ready=AsyncMock(), rpc=SimpleNamespace(call=self.rpc))
+        self.usage = Usage(self.config, state, chat, clock=lambda: self.now)
+        self.addAsyncCleanup(self.usage.close)
+        self.agents = Agents(self.config, state, None, None, self.usage)
+        self.enterContext(patch('pitocore.ai_usage.executable', side_effect=
+                                lambda config, name: str(config.claude) if config.claude.is_file() else None))
+        self.run = self.enterContext(patch('pitocore.ai_usage.run'))
         self.reply(CLAUDE_USAGE_TEXT)
+
+    async def reading(self):
+        self.usage.read()
+        await asyncio.gather(*self.usage.tasks.values())
+        return self.usage.read()
 
     @staticmethod
     def utc(*args):
@@ -103,7 +113,7 @@ class UsageTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_claude_usage_reads_exact_output_and_caches_for_five_minutes(self):
         with patch.dict(os.environ, {'TZ': 'fixture-timezone', 'DISABLE_AUTOUPDATER': '0', 'PITO_TEST': 'fixture'}):
-            first = (await self.agents.usage())['claude']
+            first = (await self.reading())['claude']
         self.assertEqual(first, {'state': 'known', 'read_at': self.now, 'windows': {
             'five_hour': {'used_percent': 15, 'resets_at': self.utc(2026, 12, 24, 21, 20)},
             'seven_day': {'used_percent': 3, 'resets_at': self.utc(2026, 12, 27, 23)},
@@ -117,10 +127,10 @@ class UsageTests(unittest.IsolatedAsyncioTestCase):
                          {'TZ': 'UTC', 'DISABLE_AUTOUPDATER': '1', 'PITO_TEST': 'fixture'})
         self.reply('Current session: 21% used resets Dec 24, 10pm (UTC)')
         self.now += 299
-        self.assertEqual((await self.agents.usage())['claude'], first)
+        self.assertEqual((await self.reading())['claude'], first)
         self.assertEqual((self.run.await_count, self.rpc.await_count), (1, 1))
         self.now += 1
-        updated = (await self.agents.usage())['claude']
+        updated = (await self.reading())['claude']
         self.assertEqual(updated, {'state': 'known', 'read_at': self.now, 'windows': {
             'five_hour': {'used_percent': 21, 'resets_at': self.utc(2026, 12, 24, 22)},
         }})
@@ -140,18 +150,18 @@ Current week (all models): 7% used · resets Jan 1, 1pm (UTC) trailing text
 Other: 8% used · resets Jan 1, 1pm (UTC)
  Current week (all models): 9% used · resets Jan 1, 1pm (UTC)
 """)
-        windows = (await self.agents.usage())['claude']['windows']
+        windows = (await self.reading())['claude']['windows']
         self.assertEqual(windows, {
             'five_hour': {'used_percent': 15.5, 'resets_at': self.utc(2028, 1, 1)},
             'seven_day': {'used_percent': 10, 'resets_at': self.utc(2028, 2, 29, 12)},
         })
         self.now = self.utc(2100, 3, 2)
         self.reply('Current session: 5% used · resets Feb 29, 1pm (UTC)')
-        windows = (await self.agents.usage())['claude']['windows']
+        windows = (await self.reading())['claude']['windows']
         self.assertEqual(windows, {'five_hour': {'used_percent': 5, 'resets_at': self.utc(2104, 2, 29, 13)}})
 
     async def test_failed_claude_polls_keep_the_last_reading(self):
-        first = (await self.agents.usage())['claude']
+        first = (await self.reading())['claude']
         for code, reply in (
             (0, '{"is_error": false, "result": "unfamiliar text"}'),
             (0, json.dumps({'is_error': True, 'result': CLAUDE_USAGE_TEXT})),
@@ -163,14 +173,14 @@ Other: 8% used · resets Jan 1, 1pm (UTC)
             with self.subTest(code=code, reply=reply):
                 self.now += 300
                 self.run.return_value = code, reply
-                self.assertEqual((await self.agents.usage())['claude'], first)
+                self.assertEqual((await self.reading())['claude'], first)
         self.run.side_effect = ApiError(504, 'timeout', 'Fixture process timed out')
         self.now += 300
-        self.assertEqual((await self.agents.usage())['claude'], first)
+        self.assertEqual((await self.reading())['claude'], first)
         self.config.claude.unlink()
         self.now += 300
         calls = self.run.await_count
-        self.assertEqual((await self.agents.usage())['claude'], first)
+        self.assertEqual((await self.reading())['claude'], first)
         self.assertEqual(self.run.await_count, calls)
 
     async def test_claude_and_codex_poll_together_and_fail_independently(self):
@@ -187,19 +197,19 @@ Other: 8% used · resets Jan 1, 1pm (UTC)
             raise OSError('Fixture process was unavailable')
 
         self.run.side_effect, self.rpc.side_effect = claude, codex
-        result = await asyncio.wait_for(self.agents.usage(), 3)
+        result = await asyncio.wait_for(self.reading(), 3)
         self.assertEqual((result['claude']['state'], result['codex']['state']), ('known', 'unknown'))
 
     async def test_empty_or_invalid_status_report_keeps_the_last_reading(self):
-        first = (await self.agents.usage())['claude']
+        first = (await self.reading())['claude']
         self.now += 1
         for event in ({}, {'five_hour': {'used_percentage': 1}}):
             await self.agents.hook({'agent': 'status', 'event': event}, None)
-            self.assertEqual((await self.agents.usage())['claude'], first)
+            self.assertEqual((await self.reading())['claude'], first)
         await self.agents.hook({'agent': 'status', 'event': {
             'seven_day': {'used_percentage': 8, 'resets_at': self.now + 200},
         }}, None)
-        self.assertEqual((await self.agents.usage())['claude'],
+        self.assertEqual((await self.reading())['claude'],
                          {'state': 'known', 'read_at': self.now, 'windows': {
                              'seven_day': {'used_percent': 8, 'resets_at': self.now + 200},
                          }})
@@ -495,9 +505,10 @@ class AgentTests(CoreTest):
                            json={'agent': 'claude', 'resume': 'fixture-session', 'folder': str(self.root)})
 
     async def test_usage_uses_documented_values_and_polls_codex_at_most_every_five_minutes(self):
-        self.enterContext(patch('pitocore.agents.run', return_value=(1, '')))
-        self.core.agents.clock = lambda: self.now
-        self.core.agents.rpc = AsyncMock(return_value={'rateLimits': {
+        self.enterContext(patch('pitocore.ai_usage.run', return_value=(1, '')))
+        self.core.usage.clock = lambda: self.now
+        self.core.chat.ready = AsyncMock()
+        self.core.chat.rpc.call = AsyncMock(return_value={'rateLimits': {
             'individualLimit': {'limit': '30', 'remainingPercent': 67, 'resetsAt': 1200},
             'primary': {'usedPercent': 42, 'resetsAt': None, 'windowDurationMins': 10080},
             'secondary': {'usedPercent': 16, 'resetsAt': 1100, 'windowDurationMins': 300}}})
@@ -505,20 +516,24 @@ class AgentTests(CoreTest):
             'five_hour': {'used_percentage': 37.5, 'resets_at': 1200},
             'seven_day': {'used_percentage': None}}}, None)
         usage = await self.request('GET', '/agents/usage', headers=self.headers)
+        await asyncio.gather(*self.core.usage.tasks.values())
+        usage = await self.request('GET', '/agents/usage', headers=self.headers)
         self.assertEqual(usage['claude']['windows'], {'five_hour': {'used_percent': 37.5, 'resets_at': 1200}})
         self.assertEqual(usage['codex']['windows'], {
             'monthly': {'used_percent': 33, 'resets_at': 1200},
             'seven_day': {'used_percent': 42, 'resets_at': None},
             'five_hour': {'used_percent': 16, 'resets_at': 1100}})
-        self.core.agents.rpc.return_value = {'rateLimits': {
+        self.core.chat.rpc.call.return_value = {'rateLimits': {
             'primary': {'usedPercent': 88, 'resetsAt': 1500, 'windowDurationMins': 45},
             'secondary': {'usedPercent': 2}}}
         for offset in (299, 1):
             self.now += offset
             usage = await self.request('GET', '/agents/usage', headers=self.headers)
+        await asyncio.gather(*self.core.usage.tasks.values())
+        usage = await self.request('GET', '/agents/usage', headers=self.headers)
         self.assertEqual(usage['codex']['windows'], {'45_minutes': {'used_percent': 88, 'resets_at': 1500}})
-        self.assertEqual(self.core.agents.rpc.await_count, 2)
-        self.core.agents.rpc.assert_awaited_with(self.config.codex, 'account/rateLimits/read', {})
+        self.assertEqual(self.core.chat.rpc.call.await_count, 2)
+        self.core.chat.rpc.call.assert_awaited_with('account/rateLimits/read', {})
 
     async def test_view_stream_filters_details_and_replays_visible_changes(self):
         owner_ws = await self.listener()
@@ -876,6 +891,8 @@ class AgentIntegrationTests(CoreTest):
 
     async def test_usage_reads_local_claude_and_codex_fixtures(self):
         first = await self.request('GET', '/agents/usage', headers=self.headers)
+        await asyncio.gather(*self.core.usage.tasks.values())
+        first = await self.request('GET', '/agents/usage', headers=self.headers)
         self.assertEqual(first['claude']['windows']['five_hour']['used_percent'], 12)
         self.assertEqual(first['codex']['windows']['monthly'], {'used_percent': 25, 'resets_at': 2000})
         await self.request('GET', '/agents/usage', headers=self.headers)
@@ -908,7 +925,7 @@ class AgentIntegrationTests(CoreTest):
         argv = shlex.split(command(self.config, 'status'))
         await asyncio.to_thread(subprocess.run, argv, cwd=project, check=True, timeout=3,
                                 input=b'{"rate_limits":{"five_hour":{"used_percentage":12,"resets_at":123}}}')
-        await eventually(lambda: self.core.agents.claude_usage['windows'])
+        await eventually(lambda: self.core.usage.readings['claude']['windows'])
         self.assertFalse(marker.exists())
 
     async def test_cli_revoke_wakes_stream_and_releases_pending_hook(self):

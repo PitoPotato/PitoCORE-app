@@ -71,7 +71,12 @@ Future<void> openNotification(BuildContext context, Machine machine, String plac
   return enter(context, machine, section, (nav) {
     nav.service = place.startsWith('docker:') ? place : null;
     nav.history = place == 'report';
-    if (section == Section.ai) nav.thread = place.startsWith('ai:') ? place.substring(3) : null;
+    if (section == Section.ai) {
+      nav
+        ..thread = place.startsWith('ai:') ? place.substring(3) : null
+        ..drafting = false
+        ..agent = null;
+    }
     if (place == 'updates') nav.settings = updatesPart;
   });
 }

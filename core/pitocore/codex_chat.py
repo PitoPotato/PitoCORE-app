@@ -4,7 +4,8 @@ import json
 import re
 from pathlib import Path
 
-from .codex_items import DELTAS, REQUESTS, cap, decision, item, problem, request, turn
+from . import PLATFORM
+from .codex_items import DELTAS, REQUESTS, cap, decision, item, problem, request, timing, turn
 from .codex_rpc import Rpc, executable
 from .errors import ApiError, bad, missing
 from .events import wake_on
@@ -20,6 +21,21 @@ def folder(files, raw):
     if not path.is_dir():
         raise bad('Choose a folder')
     return str(path)
+
+
+def one_line(value, limit):
+    if not isinstance(value, str) or not value.strip() or len(value) > limit or not value.isprintable():
+        raise bad(f'Enter a name of 1 to {limit} characters on one line')
+
+
+def codex_folder(files, raw):
+    if PLATFORM == 'windows' and isinstance(raw, str):
+        raw = raw.removeprefix('\\\\?\\')
+    return folder(files, raw)
+
+
+def label(value):
+    return value if isinstance(value, str) and value and len(value) <= 256 else None
 
 
 def inputs(files, data):
@@ -73,6 +89,7 @@ class Room:
         self.chat, self.key, self.path = chat, key, path
         self.state, self.since = 'idle', chat.state.clock()
         self.turn = self.last = self.timer = self.error = None
+        self.started = self.seconds = None
         self.loaded = self.new = self.starting = self.cut = False
         self.items, self.pending, self.settings = {}, {}, {}
         self.changes = {}  # Item ID to the text added since the last frame, or None to send the whole item.
@@ -87,7 +104,7 @@ class Room:
     def snapshot(self):
         return dict(type='snapshot', state=self.state, turn=self.turn or self.last, items=list(self.items.values()),
                     requests=[entry[1] for entry in self.pending.values()], cut=self.cut,
-                    error=self.error)
+                    error=self.error, started=self.started, seconds=self.seconds)
 
     def flush(self, full=False):
         if self.timer:
@@ -114,13 +131,17 @@ class Room:
                 else:
                     queue.put_nowait(frame)
 
-    def begin(self, key):
+    def begin(self, key, started=None):
         if self.turn == key:
+            if self.started is None and started is not None:
+                self.started = started
+                self.flush(full=True)
             return
         self.items.clear()
         self.changes.clear()
         self.cut = False
         self.turn, self.last, self.error = key, key, None
+        self.started, self.seconds = started, None
         self.new = False
         self.change('working')
 
@@ -131,13 +152,15 @@ class Room:
         self.chat.touch()
 
     def update(self, method, p):
-        if method == 'turn/started' and self.starting:
-            self.begin(p['turn']['id'])
+        if method == 'turn/started':
+            if self.starting or p['turn']['id'] == self.turn:
+                self.begin(p['turn']['id'], timing(p['turn'])[0])
             return
         if not self.turn or p.get('turnId', self.turn) != self.turn:
             return
         if method == 'turn/completed' and p['turn']['id'] == self.turn:
             self.error = problem(p['turn'])
+            self.started, self.seconds = timing(p['turn'], self.started)
             self.end('failed' if p['turn'].get('status') == 'failed' else 'idle')
             return
         if method == 'serverRequest/resolved':
@@ -154,6 +177,10 @@ class Room:
             kind, key, delta = DELTAS[method], p['itemId'], p.get('delta') or ''
             if key not in self.items:
                 self.items[key] = dict(id=key, kind=kind, cut=False)
+                if kind == 'assistant':
+                    self.items[key]['final'] = True
+                elif kind == 'command':
+                    self.items[key]['seconds'] = None
                 self.changes[key] = None
             row, field = self.items[key], 'output' if kind == 'command' else 'text'
             before, cut = row.get(field, ''), row['cut']
@@ -271,23 +298,62 @@ class CodexChat:
 
     def summary(self, raw):
         key = raw['id']
-        path = folder(self.files, raw.get('cwd'))
+        if not isinstance(key, str) or not ID.fullmatch(key):
+            raise bad('Invalid Codex thread')
+        path = codex_folder(self.files, raw.get('cwd'))
         room = self.rooms.get(key)
         title = raw.get('name') or raw.get('preview') or ''
         state = 'working' if (raw.get('status') or {}).get('type') == 'active' else 'idle'
+        git = raw.get('gitInfo')
         return dict(id=key, folder=path, title=title[:240], updated=raw.get('updatedAt') or 0,
-                    state=room.state if room else state)
+                    state=room.state if room and room.state != 'idle' else state,
+                    branch=label(git.get('branch')) if isinstance(git, dict) else None,
+                    **self.preferences(raw))
+
+    def preferences(self, raw):
+        row = self.state.one('SELECT value FROM meta WHERE key=?', 'codex_settings:' + raw['id'])
+        saved = json.loads(row[0]) if row else {}
+        return dict(model=label(raw.get('model')) or label(saved.get('model')),
+                    effort=label(raw.get('reasoningEffort', raw.get('effort'))) or label(saved.get('effort')))
+
+    def save_preferences(self, key, settings):
+        choices = {name: settings[name] for name in ('model', 'effort') if settings.get(name)}
+        if choices:
+            self.state.run('INSERT OR REPLACE INTO meta VALUES (?,?)', 'codex_settings:' + key, json.dumps(choices))
+
+    async def recent_projects(self):
+        await self.ready()
+        if not (await self.rpc.call('account/read', {'refreshToken': False})).get('account'):
+            return []
+        page = await self.rpc.call('thread/list', dict(limit=100, sortKey='updated_at', sortDirection='desc'))
+        return await self.summaries(page.get('data', [])[:100])
+
+    async def summaries(self, entries):
+        def visible():
+            rows = []
+            for raw in entries:
+                try:
+                    rows.append(self.summary(raw))
+                except (ApiError, OSError):
+                    pass
+            return rows
+
+        return await asyncio.to_thread(visible)
 
     async def threads(self, query):
+        archived = query.get('archived', 'false')
+        if archived not in ('true', 'false'):
+            raise bad('archived must be true or false')
+        path = await asyncio.to_thread(codex_folder, self.files, query['folder']) if 'folder' in query else None
         await self.ready()
-        page = await self.rpc.call('thread/list', dict(limit=30, sortKey='updated_at', sortDirection='desc',
-                                                        cursor=query.get('cursor'), searchTerm=query.get('search')))
-        rows = []
-        for raw in page.get('data', [])[:30]:
-            try:
-                rows.append(await asyncio.to_thread(self.summary, raw))
-            except ApiError:
-                pass
+        params = dict(limit=30, sortKey='updated_at', sortDirection='desc', searchTerm=query.get('search'),
+                      archived=archived == 'true', cursor=query.get('cursor'))
+        if path is not None:
+            params['cwd'] = path
+        page = await self.rpc.call('thread/list', params)
+        rows = await self.summaries(page.get('data', [])[:30])
+        if path is not None:
+            rows = [row for row in rows if row['folder'] == path]
         return dict(threads=rows, cursor=page.get('nextCursor'))
 
     async def create(self, data, *, alert=False):
@@ -305,7 +371,19 @@ class CodexChat:
                                         'alert_chat:' + summary['id'])
             room.loaded = room.new = True
             room.settings = {k: v for k, v in data.items() if k != 'folder'}
+            for name, field in (('model', 'model'), ('effort', 'reasoningEffort')):
+                value = label(result.get(field)) or summary[name]
+                if value:
+                    room.settings[name] = value
+            await asyncio.to_thread(self.save_preferences, room.key, room.settings)
+            summary.update({name: room.settings.get(name) for name in ('model', 'effort')})
             return summary
+
+    async def read_thread(self, key):
+        raw = (await self.rpc.call('thread/read', dict(threadId=key, includeTurns=False)))['thread']
+        if raw.get('id') != key:
+            raise missing('Unknown conversation')
+        return raw
 
     async def lookup(self, key):
         await self.ready()
@@ -313,11 +391,33 @@ class CodexChat:
         if room and (room.new or room.turn):
             await asyncio.to_thread(folder, self.files, room.path)
             return room, 0
-        raw = (await self.rpc.call('thread/read', dict(threadId=key, includeTurns=False)))['thread']
-        if raw.get('id') != key:
-            raise missing('Unknown conversation')
-        path = await asyncio.to_thread(folder, self.files, raw.get('cwd'))
-        return self.room(key, path), raw.get('updatedAt') or 0
+        raw = await self.read_thread(key)
+        path = await asyncio.to_thread(codex_folder, self.files, raw.get('cwd'))
+        room = self.room(key, path)
+        choices = await asyncio.to_thread(self.preferences, raw)
+        for name, value in choices.items():
+            if value is not None:
+                room.settings.setdefault(name, value)
+        return room, raw.get('updatedAt') or 0
+
+    async def change(self, key, data, authorize):
+        if data.keys() == {'name'}:
+            one_line(data['name'], 240)
+            method, params = 'thread/name/set', dict(threadId=key, name=data['name'])
+        elif data.keys() == {'archived'} and type(data['archived']) is bool:
+            method = 'thread/archive' if data['archived'] else 'thread/unarchive'
+            params = dict(threadId=key)
+        else:
+            raise bad('Choose a name or archived state')
+        async with self.lock:
+            await self.ready()
+            raw = await self.read_thread(key)
+            await asyncio.to_thread(codex_folder, self.files, raw.get('cwd'))
+            room = self.rooms.get(key)
+            if data.get('archived') and ((room and room.turn) or (raw.get('status') or {}).get('type') == 'active'):
+                raise ApiError(409, 'running', 'Stop the conversation before archiving it')
+            await authorize()
+            await self.rpc.call(method, params)
 
     async def alert_read_only(self, key):
         return await asyncio.to_thread(self.state.one, 'SELECT 1 FROM meta WHERE key=?', 'alert_chat:' + key) is not None
@@ -326,7 +426,8 @@ class CodexChat:
         room, _ = await self.lookup(key)
         page = {} if room.new else await self.rpc.call('thread/turns/list', dict(
             threadId=key, limit=10, cursor=cursor, itemsView='full', sortDirection='desc'))
-        result = dict(turns=[turn(t) for t in page.get('data', [])[:10]], cursor=page.get('nextCursor'))
+        result = dict(turns=[turn(t) for t in page.get('data', [])[:10]], cursor=page.get('nextCursor'),
+                      model=room.settings.get('model'), effort=room.settings.get('effort'))
         if await self.alert_read_only(key):
             result['alert_read_only'] = True
         return result
@@ -348,6 +449,8 @@ class CodexChat:
                 if recent and (not room.last or recent[0].get('id') != room.last):
                     raise ApiError(409, 'busy_elsewhere', 'This conversation was recently active elsewhere')
             settings = room.settings | {k: data[k] for k in ('access', 'effort', 'model') if k in data}
+            if 'model' in data and data['model'] != room.settings.get('model') and 'effort' not in data:
+                settings.pop('effort', None)
             protected = await self.alert_read_only(key)
             if protected and not data.get('change_access'):
                 if data.get('access') == 'ask':
@@ -357,19 +460,21 @@ class CodexChat:
             if not room.loaded:
                 result = await self.rpc.call('thread/resume', dict(threadId=key, **policy(room.path, settings)))
                 if result['thread']['id'] != key or await asyncio.to_thread(
-                        folder, self.files, result['thread'].get('cwd')) != room.path:
+                        codex_folder, self.files, result['thread'].get('cwd')) != room.path:
                     raise ApiError(409, 'changed', 'The thread folder changed')
                 room.loaded = True
             await authorize()
-            room.settings = settings
             room.starting = True
             try:
                 result = await self.rpc.call('turn/start', dict(threadId=key, input=content,
                                                                 **policy(room.path, settings, True)))
+                room.settings = settings
+                await asyncio.to_thread(self.save_preferences, key, settings)
                 if protected and data.get('change_access'):
                     await asyncio.to_thread(self.state.run, 'DELETE FROM meta WHERE key=?', 'alert_chat:' + key)
-                if room.last != result['turn']['id']:
-                    room.begin(result['turn']['id'])
+                started, _ = timing(result['turn'])
+                if room.last != result['turn']['id'] or room.turn == result['turn']['id']:
+                    room.begin(result['turn']['id'], started)
             finally:
                 room.starting = False
 

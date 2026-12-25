@@ -115,6 +115,7 @@ class ApiError implements Exception {
         'The update information is too large.' => tr('The update information is too large.'),
         'Couldn\'t verify the update signature.' => tr('Couldn\'t verify the update signature.'),
         'The update information is invalid.' => tr('The update information is invalid.'),
+        'Couldn\'t change the permissions of this device.' => tr('Couldn\'t change the permissions of this device.'),
         'Couldn\'t read the core installation details on this PC.' => tr('Couldn\'t read the core installation details on this PC.'),
         'The core on this PC has no startup task. Reinstall the core.' => tr('The core on this PC has no startup task. Reinstall the core.'),
         'Windows couldn\'t start the core.' => tr('Windows couldn\'t start the core.'),

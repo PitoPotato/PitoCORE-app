@@ -23,6 +23,7 @@ between, no PitoCORE account and nothing is collected: the app talks straight to
 | <img src="docs/images/phone-home.webp" width="160" alt="Home page with all machines"> | <img src="docs/images/phone-alerts.webp" width="160" alt="Alerts of all machines and a daily report"> | <img src="docs/images/phone-terminal.webp" width="160" alt="Terminal on the phone"> | <img src="docs/images/phone-docker.webp" width="160" alt="Docker containers"> | <img src="docs/images/phone-ai.webp" width="160" alt="A chat with Codex that asks before it runs a command"> |
 
 <p align="center"><img src="docs/images/wide-files.webp" width="425" alt="Editing a file in the Windows app"> <img src="docs/images/wide-docker.webp" width="425" alt="Docker in the Windows app"></p>
+<p align="center"><img src="docs/images/wide-ai.webp" width="425" alt="The AI page with Claude and Codex and what is left of each plan"> <img src="docs/images/wide-chat.webp" width="425" alt="Codex conversations by project folder in the Windows app"></p>
 
 The screenshots show made-up machines and data.
 
@@ -30,17 +31,19 @@ The screenshots show made-up machines and data.
 
 - **Terminal.** Sessions survive a lost connection or a closed app, and you can continue on another device. They run in
   tmux on Linux and in the core on Windows. The phone gets a row of helper keys.
-- **AI.** Chat with Codex on your own machine from the phone: live answers, commands and file changes. It works
-  in the folder you pick and asks you before it goes further. Turn on Claude Remote Control for a folder and talk to Claude in the Claude app. Both
-  use your own account on that machine.
+- **AI.** Two buttons, Claude and Codex, show what is left of each plan. Chat with Codex on your own machine, sorted by
+  project folder: live answers, commands and file changes. It works in the folder you pick and asks you before it goes
+  further. Turn on Claude Remote Control for a folder and talk to Claude in the Claude app. Both use your own account on
+  that machine.
 - **Ask about an alert.** Review what will be sent, with private details hidden, then let Codex look at it read-only.
-- **Files.** Browse, search, edit with colours for code, upload, download, and a trash to undo a delete.
+- **Files.** Browse, search, edit with colours for code, upload, download, and on Linux a trash to undo a delete. A
+  Windows PC shares your user folder, or every built-in drive if you turn that on at the PC.
 - **Docker.** Containers, Compose projects, images and logs. An image update goes back by itself when the new version
   does not become healthy. Install nine ready-made apps such as Immich, Jellyfin and Nextcloud on a Linux server.
 - **Logs.** Search Docker and system services together and follow new lines.
 - **Automatic fixes.** Start a crashed container again or clean a nearly full disk, and tell you about it. Everything is
   off until you turn it on.
-- **Android widget.** CPU, memory, disk, temperature and alerts on the home screen.
+- **Android widget.** CPU, memory, disk, temperature and alerts on the home screen, in four sizes and four styles.
 - **Monitoring.** CPU, memory, temperature and disks with up to a year of history, services, open ports and processes.
 - **Notifications.** Choose for each machine what your phone or PC tells you: high CPU, memory, disk or temperature, power
   and battery, containers that stop, fail or change, new versions, backups, a machine that disconnects or starts, and a
@@ -102,7 +105,8 @@ The [install guide](docs/install.md) has every step, updating, removing and trou
 - The core listens on the machine itself only. Tailscale Serve gives it an HTTPS address inside your tailnet, and no port
   is opened to the internet.
 - Being in the tailnet is not enough. Each device has its own keys, made on the device, and you approve it by comparing six digits.
-- You choose what a device may do: watch, control, files, terminal, AI and ports are separate permissions.
+- You choose what a device may do: watch, control, files, terminal, AI and ports are separate permissions. Only the PC
+  itself can open all its drives to your devices.
 - On Android, files, terminal and other powerful actions ask for your fingerprint or PIN. On Windows, being signed in to
   Windows is enough.
 - App and core install only releases signed with the PitoCORE release key.

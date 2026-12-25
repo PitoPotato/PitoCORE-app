@@ -1,6 +1,7 @@
 """Stable, bounded chat items and one-shot Codex decisions."""
 import json
 import secrets
+from io import StringIO
 
 from .errors import ApiError, bad
 
@@ -22,28 +23,69 @@ def cap(row, value, limit=TEXT, tail=False):
     return text
 
 
+def nonnegative(value):
+    return value if type(value) is int and 0 <= value <= 2**63 - 1 else None
+
+
+def timing(raw, started=None):
+    start = nonnegative(raw.get('startedAt'))
+    if start is not None:
+        started = start
+    duration = nonnegative(raw.get('durationMs'))
+    end = nonnegative(raw.get('completedAt'))
+    if duration is not None:
+        return started, duration / 1000
+    return started, end - started if end is not None and started is not None and end >= started else None
+
+
+def line_counts(kind, diff):
+    if not isinstance(diff, str):
+        return 0, 0
+    # Codex supplies the file contents for additions and deletions and a unified diff for edits.
+    if kind in ('add', 'delete'):
+        lines = diff.count('\n') + int(bool(diff) and not diff.endswith('\n'))
+        return (lines, 0) if kind == 'add' else (0, lines)
+    added = removed = 0
+    hunk = False
+    for line in StringIO(diff):
+        if line.startswith('@@ '):
+            hunk = True
+        elif line.startswith('diff --git '):
+            hunk = False
+        elif hunk or not line.startswith(('+++ ', '--- ')):
+            added += line.startswith('+')
+            removed += line.startswith('-')
+    return added, removed
+
+
 def item(raw):
     kind = KINDS.get(raw.get('type'), 'other')
     row = dict(id=raw.get('id'), kind=kind, cut=False)
     if kind == 'command':
+        duration = nonnegative(raw.get('durationMs'))
         row.update(command=cap(row, raw.get('command')), output=cap(row, raw.get('aggregatedOutput'), tail=True),
-                   exit=raw.get('exitCode'), status=raw.get('status'))
+                   exit=raw.get('exitCode'), status=raw.get('status'),
+                   seconds=duration / 1000 if duration is not None else None)
     elif kind == 'files':
         changes = raw.get('changes') or []
         row.update(status=raw.get('status'), changes=[])
         left = TEXT
         for change in changes[:64]:
             action = change.get('kind') or {}
+            change_kind = action.get('type') if isinstance(action, dict) else action
+            added, removed = line_counts(change_kind, change.get('diff'))
             path = cap(row, change.get('path'), 4096)
             diff = cap(row, change.get('diff'), left)
             left -= len(diff)
-            row['changes'].append(dict(path=path, kind=action.get('type') if isinstance(action, dict) else action,
+            row['changes'].append(dict(path=path, kind=change_kind, added=added, removed=removed,
                                        diff=diff, move=cap(row, action.get('move_path') or action.get('movePath'), 4096)
                                        if isinstance(action, dict) else ''))
         row['cut'] |= len(changes) > 64
     else:
         value = raw.get('text')
-        if kind == 'reasoning':
+        if kind == 'assistant':
+            row['final'] = raw.get('phase') != 'commentary'
+        elif kind == 'reasoning':
             value = '\n'.join(raw.get('summary') or [])
         elif kind == 'user':
             value = '\n'.join(c.get('text') or c.get('path') or '' for c in raw.get('content') or [])
@@ -74,8 +116,9 @@ def turn(raw):
         if size > 512 * 1024:
             break
         rows.append(row)
+    started, seconds = timing(raw)
     return dict(id=raw.get('id'), status=raw.get('status'), items=rows[::-1], cut=len(rows) < len(items),
-                error=problem(raw))
+                error=problem(raw), started=started, seconds=seconds)
 
 
 def request(kind, params, current):

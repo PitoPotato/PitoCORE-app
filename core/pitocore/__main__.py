@@ -144,7 +144,7 @@ async def check(config, runner=None):
             ready = Path(shells()['powershell'][0]).is_file()
             print(f"PowerShell: {'ok' if ready else 'unavailable'}")
             roots = WindowsFiles(config).places()
-            if len(roots) != len(config.roots):
+            if len(roots) != len(set(config.roots)):
                 print('One or more file roots cannot be used safely.')
                 return 1
             return int(not ready)
@@ -184,14 +184,20 @@ def main(argv=None):
 
     parser = argparse.ArgumentParser(prog='pitocore')
     commands = parser.add_subparsers(dest='command', required=True)
-    for name in ('serve', 'devices'):
-        commands.add_parser(name)
+    commands.add_parser('serve')
+    commands.add_parser('devices').add_argument('--app', action='store_true', help='print JSON for the PitoCORE app')
+    drives = commands.add_parser('drives', help='show or change fixed drive access on Windows')
+    drives.add_argument('setting', choices=('on', 'off'), nargs='?')
+    drives.add_argument('--app', action='store_true', help='print JSON for the PitoCORE app')
     commands.add_parser('check').add_argument('--update', metavar='VERSION')
     commands.add_parser('doctor').add_argument('--lang', choices=('en', 'vi'), default='en')
     pairing = commands.add_parser('pair')
     pairing.add_argument('--allow', default='')
     pairing.add_argument('--app', action='store_true', help='talk to the PitoCORE app on this machine')
     commands.add_parser('revoke').add_argument('id')
+    change = commands.add_parser('allow', help='replace what a paired device may do')
+    change.add_argument('id')
+    change.add_argument('allow', nargs='?', default='', metavar='PERMISSIONS')
     agents = commands.add_parser('agents').add_subparsers(dest='operation', required=True)
     agents.add_parser('install')
     agents.add_parser('uninstall')
@@ -200,16 +206,18 @@ def main(argv=None):
     release.add_parser('list')
     args = parser.parse_args(argv)
     permissions = ('view',)
-    if args.command == 'pair' and args.allow:
+    if args.command in ('pair', 'allow') and args.allow:
         allowed = set(args.allow.split(','))
         if not allowed <= set(PERMISSIONS[1:]):
-            parser.error(f'--allow accepts a comma-separated list of {",".join(PERMISSIONS[1:])}')
+            parser.error(f'permissions are a comma-separated list of {",".join(PERMISSIONS[1:])}')
         permissions += tuple(permission for permission in PERMISSIONS[1:] if permission in allowed)
     try:
         if args.command == 'doctor':
             from .doctor import doctor
 
             return doctor(args.lang)
+        if args.command == 'drives' and sys.platform != 'win32':
+            raise ValueError('The drives command requires Windows')
         config = Config.load()
         if args.command == 'check':
             if args.update is not None:
@@ -252,18 +260,34 @@ def main(argv=None):
                             handle_signals=sys.platform != 'win32')
             elif args.command == 'pair':
                 return (pair_app if args.app else pair)(config, state, permissions)
+            elif args.command == 'devices' and args.app:
+                import json
+
+                print(json.dumps([{key: d[key] for key in ('id', 'name', 'permissions')} for d in state.devices()]))
             elif args.command == 'devices':
                 for device in state.devices():
                     print(f"{device['id']}  {device['name']}  {','.join(device['permissions'])}")
-            elif args.command == 'revoke':
-                if not state.revoke(args.id):
+            elif args.command == 'drives':
+                if args.setting is not None:
+                    state.set_all_drives(args.setting == 'on')
+                enabled = state.all_drives()
+                if args.app:
+                    import json
+
+                    from .files import WindowsFiles
+
+                    print(json.dumps({'all': enabled, 'places': WindowsFiles(config, lambda: enabled).places()}))
+                else:
+                    print('All drives: ' + ('on' if enabled else 'off'))
+            elif args.command in ('revoke', 'allow'):
+                if not (state.allow(args.id, permissions) if args.command == 'allow' else state.revoke(args.id)):
                     print('Device not found.', file=sys.stderr)
                     return 1
                 if sys.platform == 'linux':
                     from .hooks import SOCKET_NAME, request
 
                     request(str(config.data_dir / SOCKET_NAME), {'agent': 'access_changed'})
-                print('Device revoked.')
+                print('Permissions changed.' if args.command == 'allow' else 'Device revoked.')
         finally:
             state.close()
     except (KeyboardInterrupt, EOFError):

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pitocore/core/app_state.dart';
 import 'package:pitocore/core/this_pc.dart';
 import 'package:pitocore/screens/pair_phone.dart';
+import 'package:pitocore/ui/common.dart';
 import 'package:pitocore/ui/glass.dart';
 
 import 'fakes.dart';
@@ -21,6 +22,26 @@ class _FakePc extends ThisPc {
 
   @override
   Future<String?> machineId() async => await localId;
+
+  List<Map<String, dynamic>> paired = [];
+  final allowed = <(String, Set<String>)>[];
+
+  @override
+  Future<List<Map<String, dynamic>>?> devices() async => paired;
+  @override
+  Future<void> allow(String id, Set<String> permissions) async {
+    allowed.add((id, {...permissions}));
+    paired = [for (final d in paired) d['id'] == id ? {...d, 'permissions': permissions.toList()} : d];
+  }
+
+  bool? all;
+  @override
+  Future<({bool all, List<String> places})?> drives() async => switch (all) {
+        null => null,
+        final on => (all: on, places: [r'C:\Users\me', if (on) ...[r'C:\', r'D:\']]),
+      };
+  @override
+  Future<void> allDrives(bool on) async => all = on;
 
   @override
   bool get canInstall => true;
@@ -42,6 +63,22 @@ class _FakePc extends ThisPc {
   Future<void> install() async => done.add('install');
   @override
   Future<void> update() async => done.add('update');
+}
+
+class _LaterApi extends FakeApi {
+  _LaterApi(super.machine, super.device);
+
+  var signIns = 0;
+
+  @override
+  Future<void> signIn() async {
+    signIns++;
+    unlocked.value = false;
+    permissions.value = {'view', 'agents'};
+  }
+
+  @override
+  Future<void> unlock() async => unlocked.value = true;
 }
 
 Future<_FakePc> _open(WidgetTester tester, [List<PairProblem> first = const []]) async {
@@ -120,7 +157,7 @@ void main() {
     final pc = await _open(tester);
     await _press(tester, 'Terminal');
     await _press(tester, 'Show QR code');
-    expect(pc.asked.single, {'control', 'files'});
+    expect(pc.asked.single, {'control', 'files', 'agents'});
     pc.steps.add(PairShown('pitocore://pair?x', const ['101', '010', '101']));
     await tester.pump();
     await tester.pump();
@@ -136,6 +173,60 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(find.text('Paired'), findsOneWidget);
+  });
+
+  testWidgets('a paired phone can be given AI without pairing again', (tester) async {
+    final pc = _FakePc([])
+      ..localId = Future.value()
+      ..paired = [
+        {'id': 'phone', 'name': 'Pixel', 'permissions': ['view', 'control', 'files', 'terminal']},
+      ];
+    thisPc = () => pc;
+    addTearDown(() => thisPc = ThisPc.new);
+    tester.view
+      ..physicalSize = const Size(460, 1400)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final app = AppState(FakeDevice(), NoFile(), '', connect: FakeApi.new)..setActive(false);
+    await tester.pumpWidget(Scope(
+      state: app,
+      child: MaterialApp(
+        theme: theme(Hue.orange),
+        home: Scaffold(
+          body: Builder(builder: (context) => TextButton(onPressed: () => pairPhone(context), child: const Text('Open'))),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pixel'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('AI').last);
+    await tester.pumpAndSettle();
+    expect(pc.allowed, isEmpty);
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(pc.allowed.single.$1, 'phone');
+    expect(pc.allowed.single.$2, {'view', 'control', 'files', 'terminal', 'agents'});
+    await tester.pumpWidget(const SizedBox());
+    app.dispose();
+  });
+
+  testWidgets('a permission granted later is found by trying again', (tester) async {
+    final api = _LaterApi(machine, FakeDevice())..permissions.value = {'view'};
+    await tester.pumpWidget(MaterialApp(
+      theme: theme(Hue.orange),
+      home: Scaffold(body: Gate(api: api, permission: 'agents', builder: (_) => const Text('Inside'))),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Inside'), findsNothing);
+    await _press(tester, 'Try again');
+    await tester.pumpAndSettle();
+    if (find.text('Unlock').evaluate().isNotEmpty) await _press(tester, 'Unlock');
+    await tester.pumpAndSettle();
+    expect(api.signIns, 1);
+    expect(find.text('Inside'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('a different code is refused and closing ends the pairing', (tester) async {
@@ -174,4 +265,34 @@ void main() {
       expect(find.byType(QrCode), findsOneWidget);
     });
   }
+
+  testWidgets('every drive is a choice made on the PC', (tester) async {
+    final pc = _FakePc([])
+      ..localId = Future.value()
+      ..all = false;
+    thisPc = () => pc;
+    addTearDown(() => thisPc = ThisPc.new);
+    tester.view
+      ..physicalSize = const Size(460, 1400)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final app = AppState(FakeDevice(), NoFile(), '', connect: FakeApi.new)..setActive(false);
+    await tester.pumpWidget(Scope(
+      state: app,
+      child: MaterialApp(
+        theme: theme(Hue.orange),
+        home: Scaffold(
+          body: Builder(builder: (context) => TextButton(onPressed: () => pairPhone(context), child: const Text('Open'))),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('only open your user folder'), findsOneWidget);
+    await tester.ensureVisible(find.text('All drives'));
+    await tester.tap(find.text('All drives'));
+    await tester.pumpAndSettle();
+    expect(pc.all, isTrue);
+    expect(find.textContaining(r'D:\'), findsOneWidget);
+  });
 }

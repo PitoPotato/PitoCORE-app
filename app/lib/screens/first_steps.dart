@@ -141,7 +141,7 @@ class _SetupListState extends State<SetupList> {
       if (backups) Item(icon: Ico.backup, title: tr('Backups'), onTap: () => enter(context, machine, Section.backups)),
       if (limits) Item(icon: Ico.tune, title: tr('Review default thresholds'), onTap: () => openNotices(nav)),
       if (codex)
-        Item(icon: Ico.spark, title: 'Codex', onTap: () => enter(context, machine, Section.ai, (n) => n.thread = null)),
+        Item(icon: Ico.spark, title: 'Codex', onTap: () => enter(context, machine, Section.ai, (n) => n..thread = null..agent = 'codex')),
     ];
     if (tasks.isEmpty) return const SizedBox.shrink();
     return Block(

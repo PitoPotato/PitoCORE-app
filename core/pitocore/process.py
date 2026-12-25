@@ -2,6 +2,7 @@
 import asyncio
 import os
 import signal
+import subprocess
 import sys
 from contextlib import suppress
 
@@ -64,10 +65,11 @@ async def run(*args, timeout=20, limit=2 * 1024 * 1024, tail=False, env=None, cw
     if limit <= 0:
         raise ValueError('Output limit must be positive')
     group = group and sys.platform == 'linux'
+    options = {'creationflags': subprocess.CREATE_NO_WINDOW} if sys.platform == 'win32' else {}
     output = Output(limit, tail, group, on_line)
     spawn = asyncio.create_task(asyncio.get_running_loop().subprocess_exec(
         lambda: output, *args, stdin=stdin, stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT, env=env, cwd=cwd, start_new_session=group))
+        stderr=asyncio.subprocess.STDOUT, env=env, cwd=cwd, start_new_session=group, **options))
     try:
         async with asyncio.timeout(timeout):
             await asyncio.shield(spawn)

@@ -77,8 +77,18 @@ class PitoApplication : Application() {
     internal var initialLink: String? = null
     internal var connected = false
     internal var readings: ScreenReadings? = null
+    private var widgetHistory = emptyMap<String, List<String>>()
+    internal fun widgetHistoryChanged() {
+        if (!ready) return
+        val needed = MachineWidget.history(this)
+        if (widgetHistory == needed) return
+        widgetHistory = needed
+        event(mapOf("type" to "widgetHistory", "metrics" to needed))
+    }
+
     internal fun widgetsOff() {
         readings?.pause()
+        widgetHistory = emptyMap()
         if (ready) event(mapOf("type" to "widget", "on" to false))
     }
     private var sharedKeyUntil = 0L
@@ -145,7 +155,10 @@ class PitoApplication : Application() {
         when (call.method) {
             "hasWidgets" -> result.success(MachineWidget.present(this))
             "exits" -> exits(this, result)
-            "pinWidget" -> result.success(MachineWidget.pin(this))
+            "pinWidget" -> result.success(MachineWidget.pin(this, call.arguments as Map<String, *>))
+            "widgetPreview" -> MachineWidget.preview(this, call.arguments as Map<String, *>, result)
+            "widgetSave" -> result.success(MachineWidget.saveChoice(this, call.arguments as Map<String, *>))
+            "widgetHistory" -> result.success(MachineWidget.history(this))
             "widgetData" -> {
                 MachineWidget.save(this, JSONObject(call.arguments as String))
                 result.success(null)
@@ -167,6 +180,7 @@ class PitoApplication : Application() {
                 ready = true
                 for ((event, reply) in pending) channel.invokeMethod("runtime", event, reply)
                 pending.clear()
+                widgetHistoryChanged()
                 result.success(null)
             }
             "publicKey" -> {

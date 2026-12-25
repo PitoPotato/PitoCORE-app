@@ -2,7 +2,6 @@
 import asyncio
 import hashlib
 import json
-import math
 import os
 import re
 import secrets
@@ -12,10 +11,8 @@ import struct
 import sys
 import time
 from contextlib import asynccontextmanager, suppress
-from datetime import UTC, datetime
 from pathlib import Path
 
-from . import codex
 from .config import AGENTS
 from .errors import ApiError, bad, missing
 from .events import wake_on
@@ -26,11 +23,6 @@ from .terminal import CONTROL, ID, is_shell
 SESSION_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,127}')
 TOOL = re.compile(r'[A-Za-z0-9_.:-]{1,200}')
 DISPLAY_LIMIT = 48 * 1024
-USAGE_TTL = 300
-CLAUDE_USAGE = re.compile(
-    r'(Current session|Current week \(all models\)): ([0-9]+(?:\.[0-9]+)?)% used (?:.* )?'
-    r'resets ([A-Z][a-z]{2}) ([0-9]{1,2}), ([0-9]{1,2})(?::([0-9]{2}))?(am|pm) \(UTC\)')
-MONTHS = {month: number for number, month in enumerate('Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(), 1)}
 LISTENER_GRACE = 15
 STATES = {'SessionStart': 'unknown', 'UserPromptSubmit': 'working', 'Stop': 'idle', 'StopFailure': 'unknown',
           'Interrupt': 'idle', 'SessionEnd': 'finished', 'PermissionRequest': 'waiting_permission',
@@ -46,36 +38,6 @@ def json_text(value):
 
 def known_path(value):
     return value if isinstance(value, str) and len(value) <= 4096 and value.isprintable() and Path(value).is_absolute() else None
-
-
-def rate_window(percent, reset):
-    if (type(percent) not in (int, float) or not 0 <= percent <= 100 or not math.isfinite(percent)
-            or type(reset) is not int or reset < 0):
-        return None
-    return {'used_percent': percent, 'resets_at': reset}
-
-
-def claude_windows(result, now):
-    year = datetime.fromtimestamp(now, UTC).year
-    windows = {}
-    for line in result.splitlines():
-        match = CLAUDE_USAGE.fullmatch(line)
-        if not match:
-            continue
-        label, percent, month, day, hour, minute, meridiem = match.groups()
-        if month not in MONTHS or not 1 <= int(hour) <= 12:
-            continue
-        hour = int(hour) % 12 + (12 if meridiem == 'pm' else 0)
-        resets = []
-        # Four years each way also cover leap day around a skipped century leap year.
-        for candidate in range(year - 4, year + 5):
-            with suppress(ValueError):
-                reset = datetime(candidate, MONTHS[month], int(day), hour, int(minute or 0), tzinfo=UTC)
-                resets.append(int(reset.timestamp()))
-        window = rate_window(float(percent), min(resets, key=lambda reset: abs(reset - now), default=None))
-        if window:
-            windows['five_hour' if label == 'Current session' else 'seven_day'] = window
-    return windows
 
 
 def complete_input(agent, tool, value):
@@ -122,14 +84,11 @@ def question_answers(tool_input, submitted):
 
 
 class Agents:
-    def __init__(self, config, state, terminal, events, clock=time.monotonic, wait=APPROVAL_SECONDS, rpc=codex.read):
+    def __init__(self, config, state, terminal, events, usage, clock=time.monotonic, wait=APPROVAL_SECONDS):
         self.config, self.state, self.terminal, self.events = config, state, terminal, events
-        self.clock, self.wait, self.rpc = clock, wait, rpc
+        self.clock, self.wait, self.usage = clock, wait, usage
         self.pending, self.connections = {}, set()
-        self.claude_usage = {'windows': {}, 'read_at': None, 'state': 'unknown'}
-        self.codex_usage = {'windows': {}, 'read_at': None, 'state': 'unknown'}
-        self.usage_due = None
-        self.usage_lock, self.panes_lock, self.start_lock = asyncio.Lock(), asyncio.Lock(), asyncio.Lock()
+        self.panes_lock, self.start_lock = asyncio.Lock(), asyncio.Lock()
         self.transitions = asyncio.Lock()
         self.panes_until, self.panes_cache = None, {}
         self.panes_changed = asyncio.Event()
@@ -288,15 +247,7 @@ class Agents:
         if not isinstance(event, dict):
             return {}
         if agent == 'status':
-            windows = {}
-            for name in ('five_hour', 'seven_day'):
-                window = event.get(name)
-                if isinstance(window, dict):
-                    parsed = rate_window(window.get('used_percentage'), window.get('resets_at'))
-                    if parsed:
-                        windows[name] = parsed
-            if windows:
-                self.claude_usage = {'windows': windows, 'read_at': self.state.clock(), 'state': 'known'}
+            self.usage.status_line(event)
             return {}
         if agent not in AGENTS:
             return {}
@@ -505,60 +456,6 @@ class Agents:
             item['result'].set_result((wire, key, requires_unlock))
         finally:
             item['claimed'] = False
-
-    async def usage(self):
-        async with self.usage_lock:
-            now = self.clock()
-            if self.usage_due is None or now >= self.usage_due:
-                self.usage_due = now + USAGE_TTL
-                await asyncio.gather(self.read_claude_usage(), self.read_codex_usage(), return_exceptions=True)
-        return {'claude': self.claude_usage, 'codex': self.codex_usage}
-
-    async def read_claude_usage(self):
-        executable = self.config.claude
-        if sys.platform != 'linux' or not await asyncio.to_thread(executable.is_file):
-            return
-        code, output = await run(str(executable), '-p', '/usage', '--safe-mode', '--output-format', 'json',
-                                 '--no-session-persistence', '--tools', '', timeout=15, cwd=self.config.data_dir,
-                                 env=dict(os.environ, TZ='UTC', DISABLE_AUTOUPDATER='1'))
-        if code:
-            return
-        reply = json.loads(output)
-        if not isinstance(reply, dict) or reply.get('is_error') is not False or not isinstance(reply.get('result'), str):
-            return
-        now = self.state.clock()
-        windows = claude_windows(reply['result'], now)
-        if windows:
-            self.claude_usage = {'windows': windows, 'read_at': now, 'state': 'known'}
-
-    async def read_codex_usage(self):
-        if not await asyncio.to_thread(self.config.codex.is_file):
-            return
-        result = await self.rpc(self.config.codex, 'account/rateLimits/read', {})
-        if not isinstance(result, dict):
-            return
-        block = result.get('rateLimits', {})
-        individual = block.get('individualLimit') if isinstance(block, dict) else None
-        windows = {}
-        if isinstance(block, dict):
-            for position in ('primary', 'secondary'):
-                window = block.get(position)
-                if not isinstance(window, dict):
-                    continue
-                minutes = window.get('windowDurationMins')
-                if type(minutes) is int and minutes > 0:
-                    name = {300: 'five_hour', 10080: 'seven_day'}.get(minutes, f'{minutes}_minutes')
-                    used, reset = window.get('usedPercent'), window.get('resetsAt')
-                    if type(used) is int and used >= 0 and (reset is None or type(reset) is int and reset >= 0):
-                        windows.setdefault(name, {'used_percent': used, 'resets_at': reset})
-        if isinstance(individual, dict) and individual.get('unit') in (None, 'usd'):
-            remaining = individual.get('remainingPercent')
-            limit = individual.get('limit')
-            if type(remaining) is int and isinstance(limit, str) and limit != 'unlimited':
-                monthly = rate_window(100 - remaining, individual.get('resetsAt'))
-                if monthly:
-                    windows['monthly'] = monthly
-        self.codex_usage = {'windows': windows, 'read_at': self.state.clock(), 'state': 'known' if windows else 'unknown'}
 
     async def _connection(self, reader, writer):
         task = asyncio.current_task()

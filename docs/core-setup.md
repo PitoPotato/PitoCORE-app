@@ -137,10 +137,11 @@ with `pair --allow control,files,terminal,agents,ports`, listing only the permis
 Those permissions also require a device unlock. Terminal access gives the
 device the same shell access as the service's Linux account.
 
-List or revoke devices from the same account.
+List devices, replace what one may do, or revoke it from the same account.
 
 ```sh
 "$HOME/.local/share/pitocore-venv/bin/pitocore" devices
+"$HOME/.local/share/pitocore-venv/bin/pitocore" allow DEVICE_ID control,files,terminal,agents,ports
 "$HOME/.local/share/pitocore-venv/bin/pitocore" revoke DEVICE_ID
 ```
 

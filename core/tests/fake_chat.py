@@ -9,8 +9,9 @@ def emit(**data):
 
 
 root = sys.argv[1]
-turn = dict(id='turn', items=[], status='inProgress')
-thread = dict(id='one', cwd=root, updatedAt=995)
+turn = dict(id='turn', items=[], status='inProgress', startedAt=1000)
+thread = dict(id='one', cwd=root, updatedAt=995, gitInfo={'branch': 'fixture'})
+archived = False
 params = dict(threadId='one', turnId='turn', itemId='item')
 responses = {}
 for line in sys.stdin:
@@ -29,20 +30,28 @@ for line in sys.stdin:
         result = dict(userAgent='pitocore/0.180.0-alpha.5')
     if method == 'account/read':
         result = {'account': {'type': 'chatgpt'}}
+    if method == 'account/rateLimits/read':
+        result = {'rateLimits': {'primary': {'usedPercent': 12, 'resetsAt': 2000, 'windowDurationMins': 300}}}
     if method == 'model/list':
         result = {'data': [{'id': 'small', 'isDefault': True}]}
     if method == 'thread/list':
-        result = dict(data=[thread, dict(thread, id='outside', cwd=str(Path(root).parent))], nextCursor='next')
+        result = dict(data=[thread, dict(thread, id='outside', cwd=str(Path(root).parent))]
+                      if p.get('archived', False) == archived else [], nextCursor='next')
     if method == 'thread/read':
         key = p['threadId']
         result = dict(thread=dict(thread, id=key, cwd=root if key == 'one' else str(Path(root).parent)))
     if method == 'thread/turns/list':
         result = dict(data=[dict(turn, id='foreign', status='completed')])
+    if method == 'thread/name/set':
+        thread['name'] = p['name']
+    if method in ('thread/archive', 'thread/unarchive'):
+        archived = method == 'thread/archive'
     if method in ('thread/start', 'thread/resume', 'turn/start'):
         assert p['approvalPolicy'] == 'on-request' and p['approvalsReviewer'] == 'user'
         if method != 'turn/start':
             assert p['sandbox'] == ('read-only' if method == 'thread/start' else 'workspace-write')
-            result = dict(thread=thread)
+            result = dict(thread=thread, model=p.get('model') or 'small',
+                          reasoningEffort=(p.get('config') or {}).get('model_reasoning_effort'))
         else:
             assert p['sandboxPolicy']['type'] == ('workspaceWrite' if p['input'][0]['text'] == 'force' else 'readOnly')
             result = dict(turn=turn)
@@ -63,4 +72,4 @@ for line in sys.stdin:
             emit(method='item/agentMessage/delta', params=dict(params, delta=delta))
         emit(method='item/commandExecution/requestApproval', id='cmd', params=dict(params, command='example'))
     if method == 'turn/interrupt':
-        emit(method='turn/completed', params=dict(threadId='one', turn=dict(turn, status='interrupted')))
+        emit(method='turn/completed', params=dict(threadId='one', turn=dict(turn, status='interrupted', durationMs=12345)))

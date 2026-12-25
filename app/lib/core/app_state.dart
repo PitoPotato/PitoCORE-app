@@ -127,6 +127,8 @@ class AppState extends ChangeNotifier {
   bool canNotify = true;
   (String, String)? pendingNotice;
   void Function(String machine, String place)? openNotice;
+  WidgetSettings? pendingWidgetSettings;
+  void Function(WidgetSettings)? openWidgetSettings;
   final commands = <String>[];
   final prefs = Prefs();
   final tunnels = <(String, int), Tunnel>{};
@@ -423,6 +425,16 @@ class AppState extends ChangeNotifier {
       switch (event['type']) {
         case 'widget':
           await widgets.refresh(event['on'] == true, active: _active, force: event['force'] == true);
+        case 'widgetHistory':
+          widgets.historyDemand(event['metrics']);
+        case 'widgetSettings':
+          final settings = WidgetSettings.fromJson(event);
+          final open = openWidgetSettings;
+          if (open == null) {
+            pendingWidgetSettings = settings;
+          } else {
+            open(settings);
+          }
         case 'network':
           for (final live in _live.values) {
             live.networkAvailable();

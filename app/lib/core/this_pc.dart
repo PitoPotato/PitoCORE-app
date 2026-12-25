@@ -111,6 +111,38 @@ class ThisPc {
     };
   }
 
+  /// The devices paired with this PC. Null when the core is missing or too old to tell.
+  Future<List<Json>?> devices() async {
+    if (!File(_python).existsSync()) return null;
+    final result = await Process.run(_python, ['-I', '-m', 'pitocore', 'devices', '--app'], stdoutEncoding: utf8);
+    return result.exitCode == 0 ? (jsonDecode(result.stdout as String) as List).cast<Json>() : null;
+  }
+
+  Future<void> allow(String id, Set<String> permissions) async {
+    final result = await Process.run(
+        _python, ['-I', '-m', 'pitocore', 'allow', id, permissions.where((p) => p != 'view').join(',')]);
+    if (result.exitCode != 0) throw const ApiError('core_devices', 'Couldn\'t change the permissions of this device.');
+  }
+
+  /// Null when the local core is missing or does not support the drives command.
+  Future<({bool all, List<String> places})?> drives() async {
+    if (!File(_python).existsSync()) return null;
+    final result = await Process.run(_python, ['-I', '-m', 'pitocore', 'drives', '--app'], stdoutEncoding: utf8);
+    if (result.exitCode != 0) return null;
+    final data = jsonDecode(result.stdout as String) as Json;
+    return (all: data['all'] as bool, places: (data['places'] as List).cast<String>());
+  }
+
+  Future<void> allDrives(bool on) async {
+    try {
+      final result = await Process.run(_python, ['-I', '-m', 'pitocore', 'drives', on ? 'on' : 'off']);
+      if (result.exitCode == 0) return;
+    } on ProcessException {
+      // The local core may have been removed since checking the choice.
+    }
+    throw ApiError('core_drives', tr('Could not finish. Try again.'));
+  }
+
   void answer(bool yes) => _process?.stdin.writeln(yes ? 'yes' : 'no');
 
   /// The core closes the pairing when its input ends.

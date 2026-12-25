@@ -69,8 +69,45 @@ class Nav extends ChangeNotifier {
   String? folder;
   Json? file;
   String? session;
+
+  /// The opened half of the AI section, `claude` or `codex`.
+  String? agent;
+
+  /// The open Codex conversation, or a new one that [drafting] prepares in the folder [project].
   String? thread;
+  bool drafting = false;
+  String? project;
   String? backupContainer;
+
+  /// Which agent fills the page. Codex has pages below its list.
+  String? get room => section != Section.ai ? null : (thread != null || drafting ? 'codex' : agent);
+
+  void _leaveRoom() {
+    agent = thread = project = null;
+    drafting = false;
+  }
+
+  Future<void> openRoom(String agent) => go(() {
+        section = Section.ai;
+        _leaveRoom();
+        this.agent = agent;
+      });
+
+  Future<void> closeRoom() => go(_leaveRoom);
+
+  Future<void> openThread(String id) => go(() {
+        section = Section.ai;
+        agent = 'codex';
+        thread = id;
+        drafting = false;
+      });
+
+  Future<void> draft([String? folder]) => go(() {
+        agent = 'codex';
+        thread = null;
+        drafting = true;
+        project = folder ?? project;
+      });
 
   /// Set by a page with unsaved work. It answers whether leaving is fine.
   Future<bool> Function()? leaving;
@@ -86,7 +123,8 @@ class Nav extends ChangeNotifier {
   Future<void> open(Section next) => go(() {
         // Pressing the current section again returns to its first page.
         if (next == section) {
-          file = service = session = thread = null;
+          file = service = session = null;
+          _leaveRoom();
         }
         history = false;
         backupContainer = null;
@@ -96,7 +134,8 @@ class Nav extends ChangeNotifier {
   /// A new machine shares nothing with the one before it.
   void forget() {
     tour = const [];
-    service = folder = session = thread = file = null;
+    service = folder = session = file = null;
+    _leaveRoom();
     backupContainer = null;
     history = false;
     leaving = null;
@@ -106,7 +145,7 @@ class Nav extends ChangeNotifier {
   bool get deep =>
       file != null && section == Section.files ||
       session != null && section == Section.terminal ||
-      thread != null && section == Section.ai ||
+      room != null ||
       history && section == Section.overview ||
       service != null && section == Section.docker ||
       section == Section.system;
@@ -120,8 +159,12 @@ class Nav extends ChangeNotifier {
           service = null;
         } else if (section == Section.terminal && session != null) {
           session = null;
-        } else if (section == Section.ai && thread != null) {
+        } else if (section == Section.ai && (thread != null || drafting)) {
+          agent = 'codex';
           thread = null;
+          drafting = false;
+        } else if (room != null) {
+          _leaveRoom();
         } else if (section == Section.overview && history) {
           history = false;
         } else {

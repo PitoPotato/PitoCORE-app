@@ -90,6 +90,8 @@ class WaitingCard extends StatelessWidget {
       Act(tr('Review and respond'), primary: true, onTap: () => nav.go(() {
         nav.section = Section.ai;
         nav.thread = first['state'] == 'waiting' ? first['id'] as String : null;
+        nav.drafting = false;
+        nav.agent = null;
       })),
     ]);
   }

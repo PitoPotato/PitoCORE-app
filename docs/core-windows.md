@@ -40,10 +40,15 @@ minutes. Use fewer permissions if the phone only needs to view the machine.
 
 ```powershell
 $pcPython = "$env:LOCALAPPDATA\PitoCORE\windows-setup\venv\Scripts\python.exe"
-& $pcPython -m pitocore pair --allow control,files,terminal
+& $pcPython -m pitocore pair --allow control,files,terminal,agents
 & $pcPython -m pitocore devices
+& $pcPython -m pitocore allow DEVICE_ID control,files,terminal,agents
 & $pcPython -m pitocore revoke DEVICE_ID
+& $pcPython -m pitocore drives
 ```
+
+`allow` replaces everything the device may do with the list you give. `agents` lets it read and continue your
+Codex conversations and use Claude Remote Control. The app has the same choices under **Devices paired with this PC**.
 
 The settings are in `%APPDATA%\PitoCORE\core\config.toml`. The paired devices, history and
 audit records are in `%LOCALAPPDATA%\PitoCORE\core`. Setup protects the settings folder,
@@ -54,9 +59,21 @@ and files. If protection fails, check the owner and permissions in Windows Explo
 
 Setup starts with your user folder as the file root. To restrict file access, change
 `roots` to the directories the app may use, then restart the core. Windows paths in
-TOML can use forward slashes, for example `roots = ["D:/Documents"]`. Files or folders
-behind junctions and cloud placeholders are blocked. Trash and local port tunnels are
-currently unavailable on Windows.
+TOML can use forward slashes, for example `roots = ["D:/Documents"]`.
+
+Run `pitocore drives on` as the Windows account running the core to add all fixed local
+drive roots. Run `pitocore drives off` to go back to the configured roots. A drive root
+you added to `roots` yourself stays available. The choice starts off and is saved with
+the core's private data across updates. Both changes apply without a restart. Fixed
+drives appear and disappear as Windows reports them. Network, removable, optical and RAM
+drives are excluded.
+
+The app runs the local command `pitocore drives --app` to read one JSON object with
+`all` and `places`. Only the local command changes the choice. File access uses the
+Windows account's existing rights. Private core data and settings, the managed core
+installation, the recycle bin and staging files are hidden. Junctions and cloud
+placeholders are blocked, and sensitive files still require confirmation. Trash and
+local port tunnels are currently unavailable on Windows.
 
 ## Terminal and screen
 
@@ -65,6 +82,10 @@ the usual PowerShell profile. Command Prompt is also available. A session keeps 
 recent output available when it reconnects. Stopping the core, signing out of Windows
 or rebooting the PC ends its sessions and their Windows processes. Pair only devices
 you trust with the Windows account's shell access.
+
+File roots apply to new terminal start folders and AI projects. Running shells and
+processes keep the Windows account's rights, including the ability to run local
+administration commands if the account can run them.
 
 If another device opens the same terminal session, it takes over the connection.
 The previous device shows a message and waits for you to reconnect manually.

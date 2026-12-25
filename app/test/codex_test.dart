@@ -7,7 +7,7 @@ import 'package:pitocore/core/api.dart';
 import 'package:pitocore/core/app_state.dart';
 import 'package:pitocore/core/live.dart';
 import 'package:pitocore/main.dart';
-import 'package:pitocore/screens/codex.dart' show chatFrame;
+import 'package:pitocore/screens/codex_chat.dart' show chatFrame;
 import 'package:pitocore/screens/codex_items.dart';
 import 'package:pitocore/ui/nav.dart';
 
@@ -75,6 +75,13 @@ class _Api extends FakeApi {
 
   @override
   Json get events => {};
+  @override
+  Future<dynamic> call(String method, String path, {Map<String, String>? query, Object? body, bool ask = true}) async {
+    final answer = await super.call(method, path, query: query, body: body, ask: ask);
+    if (method != 'POST' || path != '/codex/threads') return answer;
+    return {'id': 't1', 'title': '', 'state': 'idle', 'updated': 10000, 'folder': (body as Json)['folder']};
+  }
+
   final sockets = <FakeSocket>[];
   Json snapshot = frame('First');
   @override
@@ -90,13 +97,14 @@ void main() {
   late AppState state;
   late Nav nav;
 
-  Future<void> start(WidgetTester tester, {bool wide = false, bool list = false}) async {
+  Future<void> start(WidgetTester tester, {bool wide = false, bool list = false, void Function()? prepare}) async {
     tester.view
       ..physicalSize = wide ? const Size(1280, 800) : const Size(350, 770)
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final device = _Device();
     api = _Api(machine, device);
+    prepare?.call();
     state = AppState(device, NoFile(), '', connect: (_, _) => api)..machines.add(machine);
     nav = Nav()
       ..section = Section.ai
@@ -148,6 +156,7 @@ void main() {
     expect(body['text'], isNot(contains('Private excerpt')));
     expect(find.text('Read only'), findsOneWidget);
     await tester.enterText(find.byType(TextField), 'Next');
+    await tester.pump();
     await tester.tap(find.bySemanticsLabel('Send'));
     await settle(tester);
     expect((api.calls.lastWhere((c) => c.$2 == '$_path/messages').$3 as Json)['access'], 'read');
@@ -157,6 +166,7 @@ void main() {
     await tester.tap(find.text('Edit workspace'));
     await settle(tester);
     await tester.enterText(find.byType(TextField), 'Make a change');
+    await tester.pump();
     await tester.tap(find.bySemanticsLabel('Send'));
     await settle(tester);
     final change = api.calls.lastWhere((c) => c.$2 == '$_path/messages').$3 as Json;
@@ -205,7 +215,6 @@ void main() {
     expect(find.text('Unsent'), findsOneWidget);
     await nav.back();
     await settle(tester);
-    expect(find.textContaining('ChatGPT'), findsOneWidget);
     await tester.tap(find.text('My thread'));
     await settle(tester);
     expect(find.text('Unsent'), findsOneWidget);
@@ -313,8 +322,10 @@ void main() {
 
   testWidgets('Claude opens its official link and sends prompts to Terminal', (tester) async {
     await start(tester, wide: true, list: true);
-    await tester.ensureVisible(find.text('Open in Claude'));
-    await tester.tap(find.text('Open in Claude'));
+    await tester.tap(find.text('Claude'));
+    await settle(tester);
+    await tester.ensureVisible(find.text('Chat in the Claude app'));
+    await tester.tap(find.text('Chat in the Claude app'));
     await settle(tester);
     expect((api.device as _Device).url, 'https://claude.ai/code?demo');
     await tester.ensureVisible(find.text('Answer in the terminal'));
@@ -323,6 +334,139 @@ void main() {
     expect(nav.section, Section.terminal);
     expect(nav.session, r'$1');
     await finish(tester, state);
+  });
+
+  void projects() {
+    ((api.answers['/machine'] as Json)['core'] as Json)['features'] = ['codex_chat', 'claude_remote', 'ai_usage', 'projects'];
+    api.answers['/projects'] = {
+      'projects': [
+        {'folder': '/demo', 'name': 'Orchard', 'saved': true, 'updated': 10000, 'branch': 'main'},
+        {'folder': '/empty', 'name': null, 'saved': false, 'updated': null, 'branch': null},
+      ],
+    };
+  }
+
+  testWidgets('two buttons with quotas lead to conversations grouped by folder', (tester) async {
+    await start(tester, list: true, prepare: projects);
+    expect(find.text('Claude'), findsOneWidget);
+    expect(find.text('64% left'), findsOneWidget);
+    expect(find.text('38% left'), findsOneWidget);
+    expect(find.text('Orchard'), findsNothing);
+    await tester.tap(find.text('Codex'));
+    await settle(tester);
+    await settle(tester);
+    expect(find.text('Orchard'), findsOneWidget);
+    expect(find.text('empty'), findsOneWidget);
+    expect(find.text('My thread'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('New conversation in empty'));
+    await settle(tester);
+    expect(find.text('What should we work on?'), findsOneWidget);
+    expect(api.calls.where((c) => c.$1 == 'POST'), isEmpty);
+    await tester.enterText(find.byType(TextField), 'Plant a tree');
+    await tester.pump();
+    await tester.tap(find.bySemanticsLabel('Send'));
+    await settle(tester);
+    await settle(tester);
+    expect(api.calls.singleWhere((c) => c.$1 == 'POST' && c.$2 == '/codex/threads').$3, {
+      'folder': '/empty',
+      'model': 'm1',
+      'effort': 'low',
+      'access': 'ask',
+    });
+    expect((api.calls.singleWhere((c) => c.$2 == '$_path/messages').$3 as Json)['text'], 'Plant a tree');
+    expect(nav.thread, 't1');
+    await nav.back();
+    await settle(tester);
+    expect(find.text('Orchard'), findsOneWidget);
+    await nav.back();
+    await settle(tester);
+    expect(nav.room, isNull);
+    await finish(tester, state);
+  });
+
+  testWidgets('conversations and folders are renamed and put away', (tester) async {
+    await start(tester, wide: true, list: true, prepare: projects);
+    await tester.tap(find.text('Codex'));
+    await settle(tester);
+    await settle(tester);
+    await tester.longPress(find.text('My thread'));
+    await settle(tester);
+    await tester.tap(find.text('Archive'));
+    await settle(tester);
+    expect(api.calls.lastWhere((c) => c.$1 == 'PATCH').$3, {'archived': true});
+    expect(find.text('My thread'), findsNothing);
+    await tester.tap(find.text('Orchard').first);
+    await settle(tester);
+    await tester.tap(find.text('Rename'));
+    await settle(tester);
+    await tester.enterText(find.byType(TextField).last, 'Garden');
+    await tester.pump();
+    await tester.tap(find.text('Save'));
+    await settle(tester);
+    expect(api.calls.lastWhere((c) => c.$1 == 'PUT').$3, {'folder': '/demo', 'saved': true, 'name': 'Garden'});
+    await finish(tester, state);
+  });
+
+  testWidgets('a finished turn folds its work and lists the changed files', (tester) async {
+    await start(tester);
+    api.sockets.last.push(
+      jsonEncode({
+        ...frame(''),
+        'state': 'idle',
+        'turn': 'done',
+        'seconds': 63,
+        'items': [
+          {'id': 'u', 'kind': 'user', 'text': 'Fix it'},
+          {'id': 'c', 'kind': 'command', 'command': 'run check', 'output': 'fine', 'exit': 0},
+          {
+            'id': 'f',
+            'kind': 'files',
+            'status': 'completed',
+            'changes': [
+              {'path': '/demo/a.txt', 'kind': 'update', 'diff': '-old\n+new', 'move': '', 'added': 1, 'removed': 1},
+            ],
+          },
+          {'id': 'x', 'kind': 'assistant', 'text': 'Fixed.', 'final': true},
+        ],
+      }),
+    );
+    await settle(tester);
+    expect(find.text('Worked for 1 minute 3 seconds'), findsOneWidget);
+    expect(find.text('run check'), findsNothing);
+    expect(find.text('1 file changed'), findsOneWidget);
+    await tester.tap(find.text('a.txt'));
+    await settle(tester);
+    expect(find.textContaining('+new'), findsOneWidget);
+    await tester.ensureVisible(find.textContaining('Worked for'));
+    await tester.tap(find.textContaining('Worked for'));
+    await settle(tester);
+    expect(find.text('run check'), findsOneWidget);
+    await finish(tester, state);
+  });
+
+  testWidgets('Claude lists the project folders and asks before the first turn on', (tester) async {
+    await start(tester, wide: true, list: true, prepare: projects);
+    await tester.tap(find.text('Claude'));
+    await settle(tester);
+    await settle(tester);
+    expect(find.text('Orchard'), findsOneWidget);
+    expect(find.text('empty'), findsOneWidget);
+    await tester.tap(find.text('empty'));
+    await settle(tester);
+    expect(find.text('Turn on Claude Remote Control?'), findsOneWidget);
+    expect(api.calls.where((c) => c.$1 == 'PUT'), isEmpty);
+    await tester.tap(find.text('Turn on'));
+    await settle(tester);
+    expect(api.calls.lastWhere((c) => c.$1 == 'PUT').$3, {'folder': '/empty', 'on': true});
+    await finish(tester, state);
+  });
+
+  test('a command is shown without its shell', () {
+    expect(shortCommand(r'"C:\\windows\\v1.0\\powershell.exe" -Command ' "'curl.exe -fsS x'"), 'curl.exe -fsS x');
+    expect(shortCommand("/bin/bash -lc 'git log'"), 'git log');
+    expect(shortCommand('/usr/bin/zsh -lc ls'), 'ls');
+    expect(shortCommand('run check'), 'run check');
+    expect(shortCommand('python -c x'), 'python -c x');
   });
 
   test('live frames add to the snapshot and frames of another turn are ignored', () {

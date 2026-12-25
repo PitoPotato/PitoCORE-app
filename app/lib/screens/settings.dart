@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/app_state.dart';
 import '../core/journal.dart';
-import '../core/widget_feed.dart';
 import '../core/i18n.dart';
 import '../core/updates.dart' show appVersion;
 import '../ui/common.dart';
@@ -13,6 +12,7 @@ import '../ui/glass.dart';
 import '../ui/icons.dart';
 import '../ui/nav.dart';
 import 'notices.dart';
+import 'add_widget.dart';
 import 'devices.dart';
 import 'first_steps.dart';
 import 'machines.dart';
@@ -104,12 +104,7 @@ class _GeneralState extends State<_General> {
     return _Parts([
       if (Platform.isAndroid)
         Block(children: [
-          Item(icon: Ico.chart, title: tr('Add a home screen widget'),
-              detail: tr('Background notifications keep the widget fresh while the screen is on. Resize it to see more machines.'),
-              lines: 4, onTap: () async {
-                final offered = await pinWidget();
-                if (!offered && context.mounted) say(context, tr('Choose PitoCORE in the home screen widget picker.'));
-              }),
+          Item(icon: Ico.chart, title: tr('Add a home screen widget'), onTap: () => addWidget(context)),
         ]),
       Block(title: tr('On startup'), children: [
         if (state.live?.machine != null)

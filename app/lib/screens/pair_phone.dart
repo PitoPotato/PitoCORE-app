@@ -52,9 +52,91 @@ class _PhoneChoiceState extends State<_PhoneChoice> {
     builder: (context, value) {
       if (value.connectionState != ConnectionState.done) return Text(tr('Checking the core on this PC…'));
       final machine = value.data;
-      return machine == null ? const PhoneForm() : InviteDevicePage(machine: machine, single: const PhoneForm());
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        machine == null ? const PhoneForm() : InviteDevicePage(machine: machine, single: const PhoneForm()),
+        const _Paired(),
+        const _Drives(),
+      ]);
     },
   );
+}
+
+/// What a device may do on this PC.
+Widget _switches(Set<String> allowed, void Function(VoidCallback) update) => Column(children: ruled([
+      for (final (name, icon, title, detail) in [
+        ('control', Ico.tune, tr('Control'), tr('Change core settings, run backups and update.')),
+        ('files', Ico.folder, tr('Files'), tr('View, edit, upload and delete your files.')),
+        ('terminal', Ico.terminal, tr('Terminal'), tr('Run commands as your Windows user.')),
+        ('agents', Ico.spark, tr('AI'), tr('Read and continue Codex conversations and use Claude Remote Control.')),
+      ])
+        SwitchItem(
+            icon: icon,
+            title: title,
+            detail: detail,
+            on: allowed.contains(name),
+            onChange: (on) => update(() => on ? allowed.add(name) : allowed.remove(name))),
+    ]));
+
+/// The devices already paired with this PC. Only its own Windows user can change what they may do.
+class _Paired extends StatefulWidget {
+  const _Paired();
+
+  @override
+  State<_Paired> createState() => _PairedState();
+}
+
+class _PairedState extends State<_Paired> {
+  final _pc = thisPc();
+  List<Json> _devices = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final devices = await _pc.devices();
+      if (mounted) setState(() => _devices = devices ?? const []);
+    } on Exception {
+      // Pairing above says what is wrong with the core.
+    }
+  }
+
+  Future<void> _change(Json device) async {
+    final allowed = {...(device['permissions'] as List).cast<String>()};
+    final save = await sheet<bool>(
+      context,
+      title: device['name'] as String,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 12, children: [
+          _switches(allowed, update),
+          Act(tr('Save'), primary: true, onTap: () => Navigator.pop(context, true)),
+        ]),
+      ),
+    );
+    if (save != true || !mounted) return;
+    await attempt(context, () => _pc.allow(device['id'] as String, allowed));
+    await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) => _devices.isEmpty
+      ? const SizedBox.shrink()
+      : Padding(
+          padding: const EdgeInsets.only(top: 18),
+          child: Block(title: tr('Devices paired with this PC'), children: ruled([
+            for (final device in _devices)
+              Item(
+                icon: Ico.screen,
+                title: device['name'] as String,
+                detail: tr('Change permissions'),
+                end: const Icn(Ico.next),
+                onTap: () => _change(device),
+              ),
+          ])),
+        );
 }
 
 /// Opens the form. Null where the app does not run on a PC.
@@ -78,7 +160,7 @@ class PhoneForm extends StatefulWidget {
 
 class _PhoneFormState extends State<PhoneForm> {
   final _pc = thisPc();
-  final _allowed = {'control', 'files', 'terminal'};
+  final _allowed = {'control', 'files', 'terminal', 'agents'};
   StreamSubscription<PairStep>? _steps;
   PairStep? _step;
 
@@ -152,19 +234,7 @@ class _PhoneFormState extends State<PhoneForm> {
 
   Widget _choose() => _page([
         Text(tr('The phone and PC must be signed in to the same Tailscale network. Choose what the phone can do:')),
-        Column(children: ruled([
-          for (final (name, icon, title, detail) in [
-            ('control', Ico.tune, tr('Control'), tr('Change core settings, run backups and update.')),
-            ('files', Ico.folder, tr('Files'), tr('View, edit, upload and delete your files.')),
-            ('terminal', Ico.terminal, tr('Terminal'), tr('Run commands as your Windows user.')),
-          ])
-            SwitchItem(
-                icon: icon,
-                title: title,
-                detail: detail,
-                on: _allowed.contains(name),
-                onChange: (on) => setState(() => on ? _allowed.add(name) : _allowed.remove(name))),
-        ])),
+        _switches(_allowed, setState),
         Text(tr('The phone can always see the PC\'s status.'), style: small),
         Act(tr('Show QR code'), icon: Ico.qr, primary: true, onTap: _pair),
       ]);
@@ -262,4 +332,58 @@ class _PhoneFormState extends State<PhoneForm> {
       ],
     ]);
   }
+}
+
+/// Whether paired devices see the whole PC or only the user's folder. Only its own Windows user can change it.
+class _Drives extends StatefulWidget {
+  const _Drives();
+
+  @override
+  State<_Drives> createState() => _DrivesState();
+}
+
+class _DrivesState extends State<_Drives> {
+  final _pc = thisPc();
+  ({bool all, List<String> places})? _now;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final now = await _pc.drives();
+      if (mounted) setState(() => _now = now);
+    } on Exception {
+      // An older core does not have this choice.
+    }
+  }
+
+  Future<void> _change(bool on) async {
+    setState(() => _busy = true);
+    await attempt(context, () => _pc.allDrives(on));
+    await _load();
+    if (mounted) setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) => switch (_now) {
+        null => const SizedBox.shrink(),
+        (:final all, :final places) => Padding(
+            padding: const EdgeInsets.only(top: 18),
+            child: Block(title: tr('Files on this PC'), children: [
+              SwitchItem(
+                  icon: Ico.folder,
+                  title: tr('All drives'),
+                  detail: all
+                      ? tr('Devices with the Files permission can open {places}.', {'places': places.join(', ')})
+                      : tr('Devices with the Files permission only open your user folder. Turn on to add C:, D: and other built-in drives.'),
+                  on: all,
+                  onChange: _busy ? null : _change),
+            ]),
+          ),
+      };
 }

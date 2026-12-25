@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.appwidget.AppWidgetManager
 import android.content.pm.PackageManager
 import android.hardware.biometrics.BiometricManager.Authenticators
 import android.hardware.biometrics.BiometricPrompt
@@ -73,7 +74,7 @@ class MainActivity : FlutterActivity() {
 
     private fun accept(intent: Intent?) {
         when {
-            intent?.action == REVIEW || intent?.action == OPEN_ALERTS -> notice = intent
+            intent?.action == REVIEW || intent?.action == OPEN_ALERTS || intent?.action == EDIT_WIDGET -> notice = intent
             intent?.data?.scheme == "pitocore" -> intent.dataString?.let(app::link)
         }
     }
@@ -94,6 +95,10 @@ class MainActivity : FlutterActivity() {
         val intent = notice ?: return
         notice = null
         when (intent.action) {
+            EDIT_WIDGET -> {
+                val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+                MachineWidget.configure(this, id)?.let { app.event(it) }
+            }
             REVIEW -> {
                 val target = intent.data?.pathSegments ?: return
                 if (target.size == 2) app.event(mapOf("type" to "review", "machine" to target[0], "request" to target[1]))

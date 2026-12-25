@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
+from urllib.parse import urlencode
 
 from pitocore import codex_rpc
 from pitocore.codex_chat import IDLE, inputs
@@ -47,6 +48,27 @@ class Chat(CoreTest):
                 await asyncio.sleep(.01)
         return self.chat.rooms['one']
 
+    async def test_usage_is_available_with_independent_background_polls(self):
+        route = '/agents/usage'
+        release = asyncio.Event()
+
+        async def claude():
+            await release.wait()
+            raise OSError('Fixture unavailable')
+
+        self.core.usage.read_claude_usage = claude
+        first = await self.request('GET', route, headers=self.headers)
+        self.assertTrue(all(row['state'] == 'unknown' for row in first.values()))
+        await asyncio.wait_for(self.core.usage.tasks['codex'], 8)
+        second = await self.request('GET', route, headers=self.headers)
+        self.assertEqual(second['claude'], first['claude'])
+        self.assertEqual(second['codex']['windows'], {'five_hour': {'used_percent': 12, 'resets_at': 2000}})
+        self.assertFalse(self.core.usage.tasks['claude'].done())
+        release.set()
+        await self.core.usage.tasks['claude']
+        await self.request('POST', '/auth/lock', 204, headers=self.headers)
+        await self.request('GET', route, 403, headers=self.headers)
+
     async def test_alert_thread_needs_an_explicit_access_change(self):
         await self.chat.create(dict(folder=str(self.root), access='read'), alert=True)
         self.chat.rooms['one'].settings.clear()
@@ -55,6 +77,49 @@ class Chat(CoreTest):
         await self.post('/messages', 400, text='hello', access='ask')
         await self.post('/messages', text='force', access='ask', change_access=True)
         self.assertFalse(await self.chat.alert_read_only('one'))
+
+    async def test_projects_merge_sources_and_forget_names_only(self):
+        remote = self.root / 'remote'
+        remote.mkdir()
+        self.state.run("INSERT INTO meta VALUES ('claude_remote', ?)",
+                       json.dumps({str(remote): {'wanted': False}, str(self.root.parent): {'wanted': False}}))
+        folder = str(self.root)
+        route = '/projects'
+        for name, expected in [('Example', 204), ('Bad\nName', 400), ('x' * 81, 400)]:
+            await self.request('PUT', route, expected, headers=self.headers,
+                               json={'folder': folder, 'saved': True, 'name': name})
+        page = await self.request('GET', route, headers=self.headers)
+        self.assertEqual(page['projects'], [
+            dict(folder=folder, name='Example', saved=True, updated=995, branch='fixture'),
+            dict(folder=str(remote), name=None, saved=False, updated=None, branch=None),
+        ])
+        await self.request('PUT', route, 204, headers=self.headers, json={'folder': folder, 'saved': True, 'name': None})
+        page = await self.request('GET', route, headers=self.headers)
+        self.assertTrue(page['projects'][0]['saved'])
+        self.assertIsNone(page['projects'][0]['name'])
+        await self.request('PUT', route, 204, headers=self.headers, json={'folder': folder, 'saved': False})
+        page = await self.request('GET', route, headers=self.headers)
+        self.assertEqual(page['projects'][0], dict(folder=folder, name=None, saved=False, updated=995, branch='fixture'))
+        self.assertTrue(self.root.is_dir())
+        self.assertTrue(all(a['target'] is None for a in self.state.audits(20) if a['action'] == 'projects.save'))
+
+    async def test_project_limit_and_missing_codex(self):
+        projects = self.core.projects
+        self.chat.recent_projects = AsyncMock(side_effect=ApiError(503, 'codex_unavailable', 'Fixture unavailable'))
+        for index in range(65):
+            directory = self.root / f'project-{index}'
+            directory.mkdir()
+            data = {'folder': str(directory), 'saved': True}
+            if index < 64:
+                projects.change(data)
+            else:
+                with self.assertRaisesRegex(ApiError, 'Too many saved projects'):
+                    projects.change(data)
+        with self.assertRaises(ApiError):
+            projects.change({'folder': str(self.root.parent), 'saved': True})
+        page = await self.request('GET', '/projects', headers=self.headers)
+        self.assertEqual(len(page['projects']), 64)
+        self.assertTrue(all(row['saved'] and row['updated'] is None for row in page['projects']))
 
     async def test_stream_steer_lock_reconnect_stop(self):
         info = await self.request('GET', '/codex', headers=self.headers)
@@ -65,6 +130,8 @@ class Chat(CoreTest):
             async with self.client.ws_connect('/api/v1' + THREAD + '/events', headers=self.headers) as ws:
                 frame = await ws.receive_json(timeout=3)
                 self.assertEqual(frame['items'][0]['text'], 'abc')
+                self.assertEqual(frame['started'], 1000)
+                self.assertIsNone(frame['seconds'])
                 request, = frame['requests']
                 self.assertTrue(request['complete'])
         await self.post('/messages', text='steer')
@@ -80,7 +147,59 @@ class Chat(CoreTest):
         self.assertEqual(await self.chat.rpc.call('probe', {}), {'unknown': 'error', 'cmd': {'decision': 'decline'}})
         await self.post('/stop')
         self.assertEqual(room.state, 'idle')
+        self.assertEqual(room.snapshot()['seconds'], 12.345)
         self.assertTrue(all(r['target'] == 'one' for r in self.state.audits(30) if r['action'].startswith('codex.')))
+
+    async def test_thread_management_and_saved_settings(self):
+        listed = await self.request('GET', BASE + '?' + urlencode({'folder': str(self.root)}), headers=self.headers)
+        self.assertEqual([row['id'] for row in listed['threads']], ['one'])
+        self.assertIsNone(listed['threads'][0]['model'])
+        await self.request('GET', BASE + '?archived=maybe', 400, headers=self.headers)
+        with self.assertRaises(ApiError):
+            await self.chat.threads({'folder': str(self.root.parent)})
+        summary = await self.request('POST', BASE, 201, headers=self.headers, json={
+            'folder': str(self.root), 'access': 'read', 'model': 'custom', 'effort': 'high'})
+        self.assertEqual((summary['model'], summary['effort']), ('custom', 'high'))
+        self.chat.rooms.clear()
+        history = await self.request('GET', THREAD, headers=self.headers)
+        self.assertEqual((history['model'], history['effort']), ('custom', 'high'))
+        await self.request('PATCH', THREAD, 400, headers=self.headers, json={'name': 'New', 'archived': True})
+        await self.request('PATCH', THREAD, 400, headers=self.headers, json={'name': 'Bad\nname'})
+        await self.request('PATCH', THREAD, 204, headers=self.headers, json={'name': 'Edited'})
+        await self.request('PATCH', THREAD, 204, headers=self.headers, json={'archived': True})
+        page = await self.request('GET', BASE, headers=self.headers)
+        self.assertEqual(page['threads'], [])
+        page = await self.request('GET', BASE + '?archived=true', headers=self.headers)
+        self.assertEqual([r['title'] for r in page['threads']], ['Edited'])
+        await self.request('PATCH', THREAD, 204, headers=self.headers, json={'archived': False})
+        room = self.chat.rooms['one']
+        room.begin('fixture')
+        result = await self.request('PATCH', THREAD, 409, headers=self.headers, json={'archived': True})
+        self.assertEqual(result['error']['code'], 'running')
+
+    async def test_folder_query_checks_returned_rows_and_preserves_cursor(self):
+        await self.chat.ready()
+        child = self.root / 'other'
+        child.mkdir()
+        rpc = AsyncMock(return_value={'data': [dict(id='other', cwd=str(child))], 'nextCursor': 'next'})
+        with patch.object(self.chat.rpc, 'call', rpc):
+            page = await self.chat.threads({'folder': str(self.root), 'cursor': 'previous'})
+        self.assertEqual(page, {'threads': [], 'cursor': 'next'})
+        self.assertEqual(rpc.await_args.args[1]['cwd'], str(self.root))
+        self.assertEqual(rpc.await_args.args[1]['cursor'], 'previous')
+
+    async def test_windows_filter_matches_extended_and_case_changed_stored_paths(self):
+        if sys.platform != 'win32':
+            self.skipTest('Checks canonical Windows file paths')
+        await self.chat.ready()
+        prefix = '\\\\?\\'
+        rpc = AsyncMock(return_value={'data': [
+            dict(id='one', cwd=prefix + str(self.root).swapcase(), updatedAt=995),
+        ]})
+        with patch.object(self.chat.rpc, 'call', rpc):
+            page = await self.chat.threads({'folder': prefix + str(self.root).lower()})
+        self.assertEqual([r['id'] for r in page['threads']], ['one'])
+        self.assertEqual(rpc.await_args.args[1]['cwd'], str(self.root))
 
     async def test_live_frames_carry_only_changes(self):
         room = await self.start()
@@ -100,12 +219,17 @@ class Chat(CoreTest):
         self.assertEqual(frames((delta, dict(itemId='item', delta='d')), (delta, dict(itemId='item', delta='e'))),
                          [dict(type='items', turn='turn', items=[], added=[dict(id='item', text='de')])])
         frame, = frames((output, dict(itemId='run', delta='x')), (output, dict(itemId='run', delta='y')))
-        self.assertEqual((frame['items'], frame['added']), ([dict(id='run', kind='command', cut=False, output='xy')], []))
+        self.assertEqual((frame['items'], frame['added']),
+                         ([dict(id='run', kind='command', cut=False, output='xy', seconds=None)], []))
+        frame, = frames(('item/completed', dict(item=dict(id='run', type='commandExecution', durationMs=45))))
+        self.assertEqual(frame['items'][0]['seconds'], .045)
         self.assertEqual(frames(), [])
         frame, = frames((delta, dict(itemId='item', delta='z' * 40000)))
         self.assertEqual((len(frame['items'][0]['text']), frame['items'][0]['cut'], frame['added']), (32768, True, []))
-        frame, = frames(('item/completed', dict(item=dict(id='item', type='agentMessage', text='done'))))
+        frame, = frames(('item/completed', dict(item=dict(id='item', type='agentMessage', text='done',
+                                                         phase='commentary'))))
         self.assertEqual(frame['items'][0]['text'], 'done')
+        self.assertFalse(frame['items'][0]['final'])
         room.change('working')
         self.assertEqual(json.loads(queue.get_nowait())['type'], 'snapshot')
 

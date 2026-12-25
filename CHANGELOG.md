@@ -1,5 +1,22 @@
 # Changes
 
+## 0.8.0
+
+- New Android widget in four sizes (2x1, 4x1, 2x2, 4x2) and four styles: rings, pulse, water tubes and water orbs. Choose
+  the size, then what it shows (overview, one reading with its last hour, or alerts), then the style, with a live preview.
+  Hold a widget to change it later. Widgets already on the home screen keep their place and machine.
+- The AI page opens on two large buttons, Claude and Codex, each with what is left of its plan. Conversations, settings
+  and folders come after choosing one. Plan usage is shown on Windows as well as Linux.
+- Codex conversations are grouped by project folder. Add and name folders, search, rename and archive conversations.
+- A Codex chat folds finished work into one line with its time, lists the changed files with their lines, and keeps
+  model, effort and access next to the text box.
+- Reach every built-in drive of a Windows PC (C:, D: and so on), not only your user folder. It is off until you turn it on
+  under "Let a phone control this PC", or with `pitocore drives on`.
+- Pairing a phone with a Windows PC now offers the AI permission. It was missing, so Codex and Claude stayed blocked.
+- Change what a paired device may do without pairing again: in the Windows app under "Let a phone control this PC", or
+  with `pitocore allow`.
+- Project folders, the new Codex pages, usage on Windows, permission changes and all drives need this version of the core.
+
 ## 0.7.0
 
 - Chat with Codex in the app, on Linux and Windows machines: conversations with folder and state, live answers, commands

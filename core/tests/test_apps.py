@@ -37,7 +37,7 @@ class Apps(CoreTest):
     async def test_catalog_and_secrets(self):
         self.assertEqual(len((await apps.catalog(self.compose, [self.source]))['apps']), 9)
         self.assertEqual((await apps.catalog(self.compose, []))['apps'], [])
-        with patch.object(self.compose.docker.files, 'roots', ()), self.assertRaisesRegex(ApiError, 'outside'):
+        with patch.object(self.compose.docker.files, '_roots', ()), self.assertRaisesRegex(ApiError, 'outside'):
             await apps.catalog(self.compose, [self.source])
         for key, app in apps.CATALOG.items():
             code, result = await self.install(key)({})

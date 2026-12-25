@@ -101,6 +101,13 @@ class State:
         with self.lock:
             self.db.close()
 
+    def all_drives(self):
+        row = self.one("SELECT value FROM meta WHERE key='windows_all_drives'")
+        return row is not None and row['value'] == '1'
+
+    def set_all_drives(self, enabled):
+        self.run("INSERT OR REPLACE INTO meta VALUES ('windows_all_drives',?)", '1' if enabled else '0')
+
     def one(self, sql, *args):
         with self.lock:
             return self.db.execute(sql, args).fetchone()
@@ -181,6 +188,16 @@ class State:
                 return False
             self._remove_keys(self._device_keys(device), self._keyed_devices())
             self._audit(actor or device, 'device.revoke', device['name'], 'ok')
+        self.access_changed()
+        return True
+
+    def allow(self, device_id, permissions):
+        with self.write():
+            device = self.device(device_id)
+            if not device:
+                return False
+            self.db.execute('UPDATE devices SET permissions=? WHERE id=?', (json.dumps(permissions), device_id))
+            self._audit(device, 'device.permissions', ','.join(permissions), 'ok')
         self.access_changed()
         return True
 

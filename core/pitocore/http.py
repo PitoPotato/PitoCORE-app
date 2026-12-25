@@ -19,6 +19,8 @@ from .agents import Agents
 from .alerts import Alerts
 from .codex_chat import CodexChat, ID as THREAD_ID
 from .claude_remote import ClaudeRemote
+from .ai_usage import Usage
+from .projects import Projects
 from .backup_store import CLIENT as STORE_CLIENT, KIND as STORE_KIND, NAME as STORE_NAME, BackupStore
 from .backups import Backups
 from .auth import CHALLENGE_SECONDS, SESSION_IDLE, SESSION_MAX, UNLOCK_IDLE, Auth, digest
@@ -148,7 +150,7 @@ class Core:
         self.config, self.state, self.auth = config, state, auth
         self.metrics = metrics
         self.services = services
-        self.files = WindowsFiles(config) if PLATFORM == 'windows' else Files(config)
+        self.files = WindowsFiles(config, state.all_drives) if PLATFORM == 'windows' else Files(config)
         self.terminal = terminal if terminal is not None else (
             TerminalWindows(self.files) if PLATFORM == 'windows' else Terminal(self.files))
         self.events = Events(auth)
@@ -168,8 +170,10 @@ class Core:
         self.image_updates = ImageUpdates(self.docker, self.compose, state, self.alerts, self.backups, state.clock)
         self.docker_update = DockerUpdate(self.docker, self.compose, state, self.alerts, self.backups, state.clock,
                                           hold=self.watch.intentional_stop)
-        self.agents = Agents(config, state, self.terminal, self.events)
         self.chat = CodexChat(config, state, self.files, self.events)
+        self.projects = Projects(state, self.files, self.chat)
+        self.usage = Usage(config, state, self.chat)
+        self.agents = Agents(config, state, self.terminal, self.events, self.usage)
         self.remote = ClaudeRemote(config, state, self.terminal)
         self.sockets = set()
         self.tunnels = Counter()
@@ -193,7 +197,8 @@ class Core:
                                                           'terminal_rename', 'terminal_end', 'terminal_new_window',
                                                           'terminal_window_rename', 'terminal_pane_action',
                                                           'agent_start', 'agent_answer', 'docker_container_change',
-                                                          'codex_new', 'codex_message', 'codex_answer', 'claude_change',
+                                                          'codex_new', 'codex_message', 'codex_answer', 'codex_change',
+                                                          'claude_change', 'project_change',
                                                           'docker_image_update', 'image_update_settings',
                                                           'backup_repository_change', 'backup_plan_change',
                                                           'backup_restore',
@@ -685,7 +690,7 @@ class Core:
         return web.json_response(job, status=202)
 
     async def file_places(self, request):
-        return web.json_response({'places': self.files.places()})
+        return web.json_response({'places': await asyncio.to_thread(self.files.places)})
 
     async def file_list(self, request):
         path = string(request.query, 'path')
@@ -709,9 +714,10 @@ class Core:
         async with AsyncExitStack() as resources:
             async with self.audit(request, 'files.reveal', raw) if reveal else nullcontext():
                 path, handle, info = await resources.enter_async_context(disk_context(self.files.download(raw, reveal)))
-            return await self.stream_file(request, path.name, handle, info.st_size)
+            return await self.stream_file(request, path.name, handle, info.st_size,
+                                          path=path if PLATFORM == 'windows' else None)
 
-    async def stream_file(self, request, name, handle, size, *, permission='files'):
+    async def stream_file(self, request, name, handle, size, *, permission='files', path=None):
         status, start, stop = 200, 0, size
         headers = {'Content-Disposition': f"attachment; filename=download; filename*=UTF-8''{quote(name, safe='')}",
                    'X-Content-Type-Options': 'nosniff', 'Accept-Ranges': 'bytes',
@@ -736,6 +742,8 @@ class Core:
         await disk_work(handle.seek, start)
         check = self.transfer_check(request[AUTH_KEY], permission)
         await check(force=True)
+        if path is not None:
+            await asyncio.to_thread(self.files._canonical, path, True)
         try:
             await response.prepare(request)
             while start < stop:
@@ -745,6 +753,8 @@ class Core:
                         request.transport.close()
                     return response
                 await check()
+                if path is not None:
+                    await asyncio.to_thread(self.files._canonical, path, True)
                 await response.write(data)
                 start += len(data)
             await response.write_eof()
@@ -1116,6 +1126,14 @@ class Core:
     async def codex_info(self, request):
         return web.json_response(await self.chat.info())
 
+    async def project_list(self, request):
+        return web.json_response(await self.projects.listing())
+
+    async def project_change(self, request):
+        async with self.audit(request, 'projects.save', None):
+            await asyncio.to_thread(self.projects.change, await body(request, strict=True))
+        return web.Response(status=204)
+
     async def codex_threads(self, request):
         return web.json_response(await self.chat.threads(request.query))
 
@@ -1138,6 +1156,16 @@ class Core:
 
     async def codex_history(self, request):
         return web.json_response(await self.chat.history(self.chat_key(request), request.query.get('cursor')))
+
+    async def codex_change(self, request):
+        key = self.chat_key(request)
+
+        async def authorize():
+            await asyncio.to_thread(self.auth.require, request[AUTH_KEY], 'agents', False)
+
+        async with self.audit(request, 'codex.change', key):
+            await self.chat.change(key, await body(request, strict=True), authorize)
+        return web.Response(status=204)
 
     async def codex_message(self, request):
         key = self.chat_key(request)
@@ -1219,7 +1247,7 @@ class Core:
         return web.json_response(await self.agents.recent())
 
     async def agent_usage(self, request):
-        return web.json_response(await self.agents.usage())
+        return web.json_response(self.usage.read())
 
     async def agent_requests(self, request):
         return web.json_response({'requests': self.agents.requests()})
@@ -1414,9 +1442,12 @@ ROUTES = (
     ('DELETE', '/terminal/sessions/{id}/windows/{window}/panes/{pane}', 'terminal', 'terminal_pane_close'),
     ('GET', '/terminal/sessions/{id}/windows/{window}/panes/{pane}/scrollback', 'terminal', 'terminal_scrollback'),
     ('GET', '/codex', 'agents', 'codex_info'),
+    ('GET', '/projects', 'agents', 'project_list'),
+    ('PUT', '/projects', 'agents', 'project_change'),
     ('GET', '/codex/threads', 'agents', 'codex_threads'),
     ('POST', '/codex/threads', 'agents', 'codex_new'),
     ('GET', '/codex/threads/{id}', 'agents', 'codex_history'),
+    ('PATCH', '/codex/threads/{id}', 'agents', 'codex_change'),
     ('POST', '/codex/threads/{id}/messages', 'agents', 'codex_message'),
     ('POST', '/codex/threads/{id}/stop', 'agents', 'codex_stop'),
     ('POST', '/codex/threads/{id}/requests/{request}', 'agents', 'codex_answer'),
@@ -1514,6 +1545,7 @@ async def collect_events(app):
 
 async def close_sockets(app):
     core = app[CORE]
+    await core.usage.close()
     await core.chat.close()
     await asyncio.gather(core.docker.close(), *(close_socket(ws, WSCloseCode.GOING_AWAY) for ws in tuple(core.sockets)),
                          return_exceptions=True)
@@ -1569,6 +1601,7 @@ def create_app(config, state, *, auth=None, metrics=None, services=None, termina
         app.cleanup_ctx.append(collect_backup_store)
     app.on_shutdown.append(close_sockets)
     for method, path, permission, name in ROUTES:
-        unavailable = PLATFORM == 'windows' and path.startswith(('/logs', '/apps', '/docker', '/services/', '/ports', '/agents', '/backups', '/remedies'))
+        unavailable = (PLATFORM == 'windows' and name != 'agent_usage'
+                       and path.startswith(('/logs', '/apps', '/docker', '/services/', '/ports', '/agents', '/backups', '/remedies')))
         app.router.add_route(method, PREFIX + path, core.bind(name, permission, unavailable=unavailable))
     return app

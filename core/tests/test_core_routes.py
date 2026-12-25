@@ -134,6 +134,7 @@ EXPECTED = {
     ('GET', '/codex/threads'): 'agents',
     ('POST', '/codex/threads'): 'agents',
     ('GET', '/codex/threads/{id}'): 'agents',
+    ('PATCH', '/codex/threads/{id}'): 'agents',
     ('POST', '/codex/threads/{id}/messages'): 'agents',
     ('POST', '/codex/threads/{id}/stop'): 'agents',
     ('POST', '/codex/threads/{id}/requests/{request}'): 'agents',
@@ -147,6 +148,8 @@ EXPECTED = {
     ('GET', '/agents/requests'): 'agents',
     ('POST', '/agents/requests/{id}'): 'agents',
     ('GET', '/agents/usage'): 'agents',
+    ('GET', '/projects'): 'agents',
+    ('PUT', '/projects'): 'agents',
     ('GET', '/events'): 'view',
     ('GET', '/audit'): 'view',
 }

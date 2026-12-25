@@ -25,7 +25,11 @@ const _items = [
   {'id': '1', 'kind': 'user', 'text': 'The shop is slow since this morning. Can you find out why?'},
   {'id': '2', 'kind': 'assistant', 'text': 'I will look at the log of the **web** container first.'},
   {'id': '3', 'kind': 'command', 'command': 'docker compose logs --since 6h web', 'output': 'GET /products 200 2140ms', 'exit': 0, 'status': 'completed'},
-  {'id': '4', 'kind': 'assistant', 'text': '## Cause\n- `/products` takes about **2 seconds**\n- the query has no index on `category_id`\n\nThis adds it:\n\n```sql\nCREATE INDEX products_category\n  ON products (category_id);\n```'},
+  {'id': '5', 'kind': 'files', 'status': 'completed', 'changes': [
+    {'path': '/home/demo/webshop/db/index.sql', 'kind': 'add', 'diff': 'CREATE INDEX products_category\n  ON products (category_id);', 'move': '', 'added': 6, 'removed': 0},
+    {'path': '/home/demo/webshop/app/products.py', 'kind': 'update', 'diff': '-old\n+new', 'move': '', 'added': 12, 'removed': 4},
+  ]},
+  {'id': '4', 'kind': 'assistant', 'final': true, 'text': '## Cause\n`/products` takes about **2 seconds** because the query has no index on `category_id`. I added it.'},
 ];
 const _chat = <String, Object>{
   '/codex': {
@@ -34,12 +38,19 @@ const _chat = <String, Object>{
   },
   '/codex/threads': {
     'threads': [
-      {'id': 't1', 'title': 'Find out why the shop is slow', 'state': 'waiting', 'updated': _now, 'folder': '/home/demo/webshop'},
+      {'id': 't1', 'title': 'Find out why the shop is slow', 'state': 'waiting', 'updated': _now, 'folder': '/home/demo/webshop', 'branch': 'main'},
       {'id': 't2', 'title': 'Move the photos to the new disk', 'state': 'working', 'updated': _now - 900, 'folder': '/home/demo/photos'},
       {'id': 't3', 'title': 'Write tests for the order form', 'state': 'idle', 'updated': _now - 90000, 'folder': '/home/demo/webshop'},
     ],
   },
-  '/codex/threads/t1': {'turns': [{'id': 'turn', 'items': _items}]},
+  '/projects': {
+    'projects': [
+      {'folder': '/home/demo/webshop', 'name': null, 'saved': true, 'updated': _now, 'branch': 'main'},
+      {'folder': '/home/demo/photos', 'name': 'Family photos', 'saved': true, 'updated': _now - 900, 'branch': null},
+      {'folder': '/home/demo/bot', 'name': null, 'saved': true, 'updated': null, 'branch': null},
+    ],
+  },
+  '/codex/threads/t1': {'turns': [{'id': 'turn', 'items': _items, 'status': 'completed', 'seconds': 123}]},
   '/claude/remote': {
     'installed': true, 'signed_in': true,
     'folders': [
@@ -53,7 +64,7 @@ class _ShowApi extends FakeApi {
   _ShowApi(super.machine, super.device) {
     final pc = this.machine.id == _pc.id;
     final info = answers['/machine']! as Json;
-    info['core'] = {'version': '0.7.0', 'platform': pc ? 'windows' : 'linux', 'features': ['docker', 'agents', 'jobs', 'group', 'alert_events', 'codex_chat', 'claude_remote']};
+    info['core'] = {'version': '0.8.0', 'platform': pc ? 'windows' : 'linux', 'features': ['docker', 'agents', 'jobs', 'group', 'alert_events', 'codex_chat', 'claude_remote', 'ai_usage', 'projects']};
     answers.addAll(_chat);
     if (pc) {
       info
@@ -147,7 +158,7 @@ class _ShowApi extends FakeApi {
   Future<WebSocket> socket(String path, {Map<String, String>? query, bool ask = true}) async {
     if (path == '/codex/threads/t1/events') {
       return FakeSocket(jsonEncode({
-        'type': 'snapshot', 'turn': 'turn', 'state': 'waiting', 'items': _items,
+        'type': 'snapshot', 'turn': 'next', 'state': 'waiting', 'items': [{'id': '6', 'kind': 'user', 'text': 'Great, put it in the database.'}],
         'requests': [
           {'id': 'r', 'kind': 'command', 'complete': true, 'session': true, 'detail': jsonEncode({'command': 'docker compose exec db psql -f index.sql', 'reason': 'Add the missing index?'})},
         ],
@@ -185,6 +196,11 @@ void main() {
     ('phone-docker', phone, (n) => n.section = Section.docker),
     ('phone-ai', phone, (n) => n.section = Section.ai),
     ('phone-chat', phone, (n) => n..section = Section.ai..thread = 't1'),
+    ('phone-codex', phone, (n) => n..section = Section.ai..agent = 'codex'),
+    ('phone-draft', phone, (n) => n..section = Section.ai..drafting = true),
+    ('phone-claude', phone, (n) => n..section = Section.ai..agent = 'claude'),
+    ('wide-claude', wide, (n) => n..section = Section.ai..agent = 'claude'),
+    ('wide-draft', wide, (n) => n..section = Section.ai..agent = 'codex'),
     ('wide-chat', wide, (n) => n..section = Section.ai..thread = 't1'),
     ('wide-ai', wide, (n) => n.section = Section.ai),
     ('phone-overview', phone, (n) => n.section = Section.overview),

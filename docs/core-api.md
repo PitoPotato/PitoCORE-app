@@ -432,19 +432,21 @@ area count toward `size`. Last contact is recorded at most once per minute per c
 
 ## Files and uploads
 
-Paths must be absolute after home expansion and must stay within configured roots, including when they resolve symlinks. A path with a `..` component is invalid. Private Core data, trash and staging files are outside the allowed area. Sensitive names require confirmation through `reveal=true` where offered. In query parameters use the literal `true` or `false`. In JSON use a boolean. The default is `false`.
+Paths must be absolute after home expansion and must stay within the available roots, including when they resolve symlinks. A path with a `..` component is invalid. Private Core data, trash and staging files are outside the allowed area. Sensitive names require confirmation through `reveal=true` where offered. In query parameters use the literal `true` or `false`. In JSON use a boolean. The default is `false`.
+
+On Windows the available roots are the configured roots followed by the current fixed local drive roots when the owner enables `pitocore drives on` on the PC. Duplicates are omitted. The choice defaults to off and has no HTTP setter. The running core checks the current choice, including when publishing an upload and streaming a download. The same roots apply to new terminal and AI project folders. Windows still checks the service account's filesystem permissions, and root directories cannot be moved.
 
 File routes can return `400 bad_request` for invalid paths, names or wrong target types, `403 outside` for a path outside the allowed area, `403 sensitive` when confirmation is required, `403 denied` when the file or folder cannot be handled safely, and `404 not_found` for missing paths. The table adds operation-specific errors.
 
 | Route | Permission | Request | Success | Additional errors |
 | --- | --- | --- | --- | --- |
-| `GET /files/places` | `files` | None | `200` with `places`, an array of available root paths | Common errors |
+| `GET /files/places` | `files` | None | `200` with `places`, an array of available root paths in the order above | Common errors |
 | `GET /files/list` | `files` | Query `path` (folder), optional `reveal` | `200` with `path`, `parent` (nullable), `entries`, `more` (5,000-entry limit) | File errors |
-| `GET /files/search` | `files` | Query `path` (folder) and `q` (case-insensitive name substring, at least two characters after trimming, up to 256 before trimming) | `200` with `entries` and `more`. Search skips blocked or sensitive entries and common cache folders, and stops at its work or 200-result limit. | File errors |
+| `GET /files/search` | `files` | Query `path` (folder) and `q` (case-insensitive name substring, at least two characters after trimming, up to 256 before trimming) | `200` with `entries` and `more`. Search skips blocked or sensitive entries and common cache folders. It keeps its three-second work budget and 200-result limit on drive roots too. | File errors |
 | `GET /files/text` | `files` | Query `path`, optional `reveal` | `200` text entry below | `415 not_text` for non-text bytes in the preview. |
 | `PUT /files/text` | `files` | JSON `path`, `version`, `text` and optional `reveal`, or a raw UTF-8 `text/plain` body with `path`, `version` and optional `reveal` in the query | `200` updated text entry | `409 version_changed` if the file disappeared, changed or cannot be saved in full. `413 too_large` for body limits or oversized saved text. `415 not_text` if the current file fails validation. |
 | `PATCH /files/item` | `files` | JSON `path`, optional `folder` (destination directory), `name` (new basename), `reveal`. Supply at least one of `folder` or `name`. | `200` moved entry | `409 exists` if the destination exists. |
-| `DELETE /files/item` | `files` | Query `path`, optional `reveal` | `204` after moving to desktop trash | `409 exists` if no trash name is free. `503 unavailable` off Linux. |
+| `DELETE /files/item` | `files` | Query `path`, optional `reveal` | `204` after moving to desktop trash | `409 exists` if no trash name is free. `409 unsupported` on Windows. |
 | `GET /files/content` | `files` | Query `path`, optional `reveal`. Optional single `Range: bytes=…` header. | `200` full or `206` partial binary download | `416 bad_range` with `Content-Range: bytes */<size>` for an invalid or unavailable range. |
 | `PUT /files/content` | `files`, plus unlocked `terminal` for pane uploads or `agents` for chat | Query `name`, either `path` (existing folder), `pane` (tmux pane ID) or `codex=true` (chat). Optional `reveal` outside chat. Body is the file bytes. | `201` saved entry, with paste result for pane uploads | `413 too_large`, `409 exists`, `503 unavailable` for pane uploads off Linux, and tmux process errors on pane validation. |
 | `POST /files/folder` | `files` | JSON `path` (parent folder), `name`, optional `reveal` | `201` new folder entry | `409 exists` if the destination exists. |
@@ -519,11 +521,11 @@ The supported agent IDs are `claude` and `codex`. Agent conversations use their 
 | `GET /agents/recent` | `agents` | None | `200` with `sessions` (up to 50 inactive conversations, newest updates first) and `more`. Rows have `agent`, `id`, `folder`, `state`, `since` and `updated`. | Tmux errors |
 | `GET /agents/requests` | `agents` | None | `200` with `requests` as described below | Common errors |
 | `POST /agents/requests/{id}` | `agents`, unlock required for `allow`. `deny` and `terminal` also work while locked. | Request `id`, JSON `decision` (`allow`, `deny`, `terminal`) and `answers` for allowing a question | `204` after accepting the one-shot decision | `400 bad_request`, `409 request_closed`, `409 listener_required`, `409 truncated`, `409 unknown_input`. |
-| `GET /agents/usage` | `agents` | None | `200` with `claude` and `codex`, each with `state` (`known` or `unknown`), `read_at` (nullable), and `windows` | Common errors |
+| `GET /agents/usage` | Unlocked `agents` | None | `200` with `claude` and `codex`, each with `state` (`known` or `unknown`), `read_at` (Unix seconds or null), and `windows` (object keyed by window name) | Common errors |
 
 Agent session states are `unknown`, `working`, `idle`, `waiting_permission`, `waiting_answer`, and `finished`. Each usage window has `used_percent` and `resets_at` (which can be `null` for Codex). Names include `five_hour`, `seven_day`, and for Codex `monthly` or `<minutes>_minutes` when reported. Windows can be empty.
 
-Core polls Codex through its local app-server and Claude Code through its local `/usage` command in safe mode on Linux. The polls run in parallel at most once every five minutes. Claude's installed status line hook can also update the reading. Failed polls and status reports without a valid window leave the last known Claude reading in place.
+The `ai_usage` feature is available on Linux and Windows. A first read without a cached result returns `{"state":"unknown","read_at":null,"windows":{}}` for that agent while its poll runs. Polls are independent, at most once every five minutes per agent. Core reads Codex's local app-server rate limits and calls Claude Code's local `/usage` command in safe mode. Claude's installed status line hook can also update the reading on Linux. Failed polls and status reports without a valid window leave the last known reading in place.
 
 Each pending request has `id`, `agent`, `session` (agent conversation ID), `folder` (nullable), `pane`, `tool`, `kind` (`permission` or `question`), `input` (rendered JSON **string**), `truncated` and `complete`. An active events listener with `view` and `agents` is required to offer or answer a request. Unlock is required to fetch request details, approve or submit answers. `allow` requires full, untruncated tool input. `deny` and `terminal` take no answers. `terminal` defers to the native prompt. A `204` accepts the decision for delivery. The server rechecks the deciding session, its device permission and the agent pane before delivery, including unlock for `allow`. Locked listeners continue to receive only the request notice.
 
@@ -535,6 +537,15 @@ For a question, map the exact displayed question text to nonempty text or, for a
 
 There can be up to 32 pending requests. They last at most 120 seconds. A queued request can survive the loss of the last qualifying listener for up to 15 seconds while an eligible device reconnects. Expiry, local completion, lost access, pane loss or Core shutdown can end a pending request without an app decision. Refresh the queue when notified or after a conflict.
 
+### AI projects (`projects`, Linux and Windows)
+
+| Route | Permission | Request | Success | Route errors |
+| --- | --- | --- | --- | --- |
+| `GET /projects` | Unlocked `agents` | None | `200` with `{"projects":[{"folder":"/work/example","name":null,"saved":false,"updated":null,"branch":null}]}` | Common errors |
+| `PUT /projects` | Unlocked `agents` | JSON `folder` (absolute path), `saved` (boolean), optional `name` (string of 1–80 characters on one line, or null to clear it) | `204` | File errors, `400 bad_request`, `409 project_limit` |
+
+The list combines up to 64 saved folders, folders from the 100 newest unarchived Codex conversations, and Claude Remote Control folders. Each row has a canonical `folder`, nullable saved `name`, boolean `saved`, nullable `updated` (Unix seconds) and nullable `branch` from the newest conversation in that folder. Folders with conversations come first in descending update order, then other folders with saved ones last. Missing or unavailable Codex leaves saved and Remote Control folders in the list. Folders must pass the same checks as starting a conversation. Omission of `name` preserves a saved name. Setting `saved: false` forgets the saved entry only, so a folder can still appear through a conversation or Remote Control. Writes are audited without the folder or name.
+
 ### Codex chat (`codex_chat`, Linux and Windows)
 
 All routes require `agents` and unlock except that a locked device can deny. A thread ID is 1–128 ASCII letters, digits, underscores or hyphens starting with a letter or digit. Folders must exist under allowed roots and pass the same sensitive-path and Windows checks as Terminal. Start, message, stop and decision audits use only the thread ID as target. Codex owns sign-in. Unavailable, rejected and timed-out local calls return `503 codex_unavailable`, `502 codex_error` and `504 timeout`.
@@ -542,28 +553,32 @@ All routes require `agents` and unlock except that a locked device can deny. A t
 | Route | Permission | Request | Success | Route errors |
 | --- | --- | --- | --- | --- |
 | `GET /codex` | `agents` | None | `200` with booleans `installed`, `signed_in`, nullable `version`, and `models` with `id`, `name`, `efforts` (strings), nullable `default_effort`, boolean `default` | Common errors |
-| `GET /codex/threads` | `agents` | Optional `cursor`, `search` | `200` with `threads` (up to 30 summaries, newest first), nullable next `cursor` | Common errors |
+| `GET /codex/threads` | `agents` | Optional `cursor`, `search`, `folder` (absolute path), `archived` (`true` for archived only, otherwise `false` or omitted for active) | `200` with `threads` (up to 30 summaries, newest first), nullable next `cursor` | Common and file errors |
 | `POST /codex/threads` | `agents` | JSON `folder`, optional chat settings | `201` summary | File errors, `400 bad_request` |
-| `GET /codex/threads/{id}` | `agents` | Optional `cursor` | `200` with `turns` (up to 10, newest first), nullable next `cursor`. No resume. | File errors |
+| `GET /codex/threads/{id}` | `agents` | Optional `cursor` | `200` with `turns` (up to 10, newest first), nullable next `cursor` and nullable strings `model`, `effort`. No resume. | File errors |
+| `PATCH /codex/threads/{id}` | `agents` | JSON with exactly one of `name` (1–240 characters on one line) or `archived` (boolean) | `204` | File errors, `400 bad_request`, `409 running` when archiving a running conversation |
 | `POST /codex/threads/{id}/messages` | `agents` | JSON `text` (1–32768 characters), optional `files`, chat settings, boolean `force` | `204` started or steered | `409 busy_elsewhere` if the latest turn belongs elsewhere and the thread changed in the last 120 seconds. Retry with `force: true` only after confirmation. |
 | `POST /codex/threads/{id}/stop` | `agents` | None | `204` interrupt sent | `409 not_running` |
 | `POST /codex/threads/{id}/requests/{request}` | `agents` | JSON `decision` and optional `answers` | `204` one-shot reply | `409 request_closed`, `409 truncated`, `400 bad_request` |
 | `GET /codex/threads/{id}/events` | `agents` | WebSocket upgrade | `101` snapshot stream | `400 bad_request`, file errors |
 
-A summary contains `id`, `title`, `folder`, `updated` (Unix seconds), `state` (`working`, `waiting`, `idle` or `failed`). Settings are optional strings `model`, `effort`, `access` (`ask` workspace-write by default or `read` read-only). Starts, resumes and new turns set on-request approvals and user review explicitly. Steering uses the running turn's settings.
+A summary contains `id`, `title`, `folder`, `updated` (Unix seconds), `state` (`working`, `waiting`, `idle` or `failed`), and nullable strings `branch`, `model` and `effort`. Use thread settings when available and the app's defaults otherwise. Folder matching uses validated canonical paths. A page can be empty with a next cursor if all returned threads are outside the allowed folders. Thread changes are audited by thread ID. Settings are optional strings `model`, `effort`, `access` (`ask` workspace-write by default or `read` read-only). Starts, resumes and new turns set on-request approvals and user review explicitly. Steering uses the running turn's settings.
+
+Core remembers each thread's model and effort when it starts a thread or sends a new turn. Folder filtering uses Codex's own `cwd` filter on both platforms. On Windows the core accepts extended path prefixes and validates the underlying local path.
 
 For attachments use `PUT /files/content?codex=true&name=…` without path, pane or reveal. This requires unlocked `files` and `agents` plus `control` on Windows. Files use the same upload limits and collision checks in `~/Downloads/PitoCORE` as pane uploads. Send up to 16 returned paths in `files` with `files` access. PNG, JPEG, GIF and WebP are local images. Other paths accompany the text.
 
-Each turn has `id`, `status`, `items` in display order, `cut` and nullable `error`, Codex's own message for a failed turn (up to 500 characters). Each item has `id`, `kind`, `cut` and the following fields. Optional values may be null. Text and output are capped at 32768 characters, changes at 64, turns at 256 items and roughly 512 KiB.
+Each turn has `id`, `status`, `items` in display order, `cut`, nullable `started` (Unix seconds), nullable `seconds` (elapsed seconds), and nullable `error`, Codex's own message for a failed turn (up to 500 characters). Each item has `id`, `kind`, `cut` and the following fields. Optional values may be null. Text and output are capped at 32768 characters, changes at 64, turns at 256 items and roughly 512 KiB.
 
 | Kind | Fields |
 | --- | --- |
-| `user`, `assistant`, `reasoning`, `search`, `plan`, `other` | `text` (summary only for reasoning, type name for unknown items) |
+| `user`, `reasoning`, `search`, `plan`, `other` | `text` (summary only for reasoning, type name for unknown items) |
+| `assistant` | `text`, boolean `final` (false for commentary, true otherwise) |
 | `tool` | `text` (tool name), `status` |
-| `command` | `command`, `output` (tail), `exit` (integer or null), `status` |
-| `files` | `status`, `changes` with `path`, `kind`, `diff`, `move` (destination or empty) |
+| `command` | `command`, `output` (tail), `exit` (integer or null), `status`, nullable `seconds` (elapsed seconds) |
+| `files` | `status`, `changes` with `path`, `kind`, `diff`, `move` (destination or empty), integer `added` and `removed` (line counts before clipping, from file contents for adds and deletes and the unified diff for edits) |
 
-A frame with `type: snapshot` has `state`, nullable `turn` ID (running or latest local turn), `items`, `cut`, `requests`, `error`. It comes first and after every change of state, turn or requests, and replaces the live state. Between them, frames with `type: items` have `turn`, `items` (whole items that are new or replaced) and `added` (`id` and `text` to append to the item's `text`, or to the `output` of a command, of which the app keeps the last 32768 characters). Ignore an `items` frame for another turn. Refresh history on completion. Text updates are combined over 100 ms. Slow clients close with 1001 and lost authorization with 4001. The shared local process stops after 30 idle minutes without turns, requests or chat listeners.
+A frame with `type: snapshot` has `state`, nullable `turn` ID (running or latest local turn), `items`, `cut`, `requests`, `error`, and nullable `started` and `seconds` with the same units as history. It comes first and after every change of state, turn or requests, and replaces the live state. Between them, frames with `type: items` have `turn`, `items` (whole items that are new or replaced) and `added` (`id` and `text` to append to the item's `text`, or to the `output` of a command, of which the app keeps the last 32768 characters). Ignore an `items` frame for another turn. Refresh history on completion. Text updates are combined over 100 ms. Slow clients close with 1001 and lost authorization with 4001. The shared local process stops after 30 idle minutes without turns, requests or chat listeners.
 
 Each request has opaque `id`, `kind` (`command`, `files`, `permissions`, `question`), `detail` (formatted JSON string), booleans `complete`, `session`, and nullable `questions` with `id`, `question`, optional `header`, `options` (label and description), `isSecret`, `isOther`. Send `deny`, or if complete `allow` or `allow_session` (only if session is true). Answer questions with `allow` and `answers` mapping each question ID to nonempty text. Permission grants cover only the displayed permissions for this turn. Disconnection makes no decision.
 
@@ -606,7 +621,7 @@ Core opens one Docker event stream per configured source even when no device lis
 
 ## Windows, Wake-on-LAN and RustDesk
 
-Both platforms report `wake`, `codex_chat` and `claude_remote`. Windows reports `remote_screen` and omits the Docker, legacy agent and
+Both platforms report `wake`, `codex_chat`, `claude_remote`, `ai_usage` and `projects`. Windows reports `remote_screen` and omits the Docker, legacy agent and
 terminal window features. `GET /machine` adds `network`, an array of physical LAN adapters with `name`,
 `mac` (colon-separated), `wired` and `up`. Windows disk entries identify fixed volumes by drive letter
 (`device` such as `C:` and `mount` such as `C:\`). Windows temperature is `null`.

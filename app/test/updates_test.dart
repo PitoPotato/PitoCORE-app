@@ -262,7 +262,10 @@ void main() {
       },
     });
     await restored.saved;
-    await Future<void>.delayed(Duration.zero);
+    // The notice leaves only after the choices are on disk, which may take a moment on a busy machine.
+    for (var i = 0; i < 100 && !'${device.notifications.last.$2}'.contains('back to normal'); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
     expect(restored.alerts.length, 2);
     final recovery = device.notifications.last.$2.single;
     expect(recovery['id'], 'alert:42');
