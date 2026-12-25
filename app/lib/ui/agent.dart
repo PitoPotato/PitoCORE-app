@@ -1,12 +1,13 @@
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../core/api.dart';
+import '../core/app_state.dart';
 import '../core/i18n.dart';
+import '../core/page_work.dart';
 import 'common.dart';
 import 'glass.dart';
 import 'icons.dart';
+import 'readings.dart';
 import 'words.dart';
 
 /// The flat, quiet look of the Claude and Codex pages.
@@ -149,17 +150,23 @@ class Quietly extends StatefulWidget {
 
 class _QuietlyState extends State<Quietly> {
   final _answers = <String, Json>{};
-  late final List<Timer> _timers;
+  late final PageWork _work;
+  var _first = true;
 
   @override
   void initState() {
     super.initState();
-    _ask();
-    _timers = [
-      // The core reads the quotas only once somebody asks, which takes a few seconds.
-      for (final seconds in [5, 15]) Timer(Duration(seconds: seconds), _ask),
-      Timer.periodic(const Duration(minutes: 1), (_) => _ask()),
-    ];
+    _work = PageWork(Scope.pageVisibilityOf(context), every: const Duration(minutes: 1), tick: _ask, resume: () {
+      _ask();
+      if (!_first) return;
+      _first = false;
+      // The first quota answer may arrive a few seconds after the core is asked.
+      _work.after(const Duration(seconds: 5), () {
+        _ask();
+        _work.after(const Duration(seconds: 10), _ask);
+      });
+    });
+    _work.start();
   }
 
   void _ask() {
@@ -179,9 +186,7 @@ class _QuietlyState extends State<Quietly> {
 
   @override
   void dispose() {
-    for (final timer in _timers) {
-      timer.cancel();
-    }
+    _work.dispose();
     super.dispose();
   }
 
@@ -189,7 +194,7 @@ class _QuietlyState extends State<Quietly> {
   Widget build(BuildContext context) => widget.builder(context, [for (final path in widget.paths) _answers[path]]);
 }
 
-String _window(String name) => switch (name) {
+String quotaWindow(String name) => switch (name) {
       'five_hour' => tr('5 hours'),
       'seven_day' => tr('Week'),
       'monthly' => tr('Month'),
@@ -211,11 +216,17 @@ class Fold extends StatelessWidget {
 
 /// How much of a plan is left, one bar for each of its windows.
 class Quota extends StatelessWidget {
-  const Quota(this.usage, {super.key});
+  const Quota(this.usage, {super.key, this.hue, this.cells = false});
 
   final Json? usage;
 
-  static String _reset(num at) {
+  /// Small cells instead of a bar.
+  final bool cells;
+
+  /// White on the coloured card of the agent itself.
+  final Hue? hue;
+
+  static String reset(num at) {
     final time = fromSeconds(at), now = DateTime.now();
     return tr('Resets {date}', {
       'date': time.year == now.year && time.month == now.month && time.day == now.day ? clock(time) : dayMonth(time),
@@ -235,9 +246,9 @@ class Quota extends StatelessWidget {
               Expanded(
                   child: Text.rich(
                       TextSpan(children: [
-                        TextSpan(text: _window(key)),
+                        TextSpan(text: quotaWindow(key)),
                         if (value['resets_at'] case final num reset)
-                          TextSpan(text: '  ${_reset(reset)}', style: const TextStyle(fontSize: 12.5, color: faint)),
+                          TextSpan(text: '  ${Quota.reset(reset)}', style: const TextStyle(fontSize: 12.5, color: faint)),
                       ]),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -245,6 +256,9 @@ class Quota extends StatelessWidget {
               Text(tr('{n}% left', {'n': (100 - used).clamp(0, 100).round()}),
                   style: const TextStyle(fontSize: 14, height: 1.35, fontWeight: FontWeight.w600)),
             ]),
+            if (cells)
+              Cells((100 - used).clamp(0, 100).toDouble(), hue: hue)
+            else
             ClipRRect(
                 borderRadius: BorderRadius.circular(4),
                 child: Container(
@@ -258,7 +272,8 @@ class Quota extends StatelessWidget {
                         builder: (context, level, _) => FractionallySizedBox(
                             widthFactor: level,
                             child: Container(
-                                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(4))))))),
+                                decoration: BoxDecoration(
+                                    color: hue == null ? Colors.white : Look.signOf(context, hue).light, borderRadius: BorderRadius.circular(4))))))),
           ]),
     ]);
   }

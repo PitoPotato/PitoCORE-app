@@ -1,14 +1,17 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/api.dart';
 import '../core/app_state.dart';
 import '../core/i18n.dart';
 import '../core/live.dart';
+import '../core/page_work.dart';
 import '../ui/common.dart';
 import '../ui/glass.dart';
 import '../ui/icons.dart';
+import '../ui/layouts.dart';
 import '../ui/nav.dart';
 import '../ui/words.dart';
 import 'docker_updates.dart';
@@ -23,14 +26,14 @@ final _name = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$');
 
 /// What `/docker` says about one server, read only while a Docker page is open.
 class DockerData extends ChangeNotifier {
-  DockerData(this.live) : updates = DockerImageUpdates(live) {
-    _tick();
-    _timer = Timer.periodic(const Duration(seconds: 4), (_) => _tick());
+  DockerData(this.live, ValueListenable<bool>? visibility) : updates = DockerImageUpdates(live) {
+    _work = PageWork(visibility, resume: _tick, every: const Duration(seconds: 4));
+    _work.start();
   }
 
   final Live live;
   final DockerImageUpdates updates;
-  late final Timer _timer;
+  late final PageWork _work;
   var _updateTicks = 0;
   Future<void>? _reading;
   var _measuring = false, _over = false;
@@ -84,6 +87,7 @@ class DockerData extends ChangeNotifier {
 
   Future<void> _tick() async {
     await _read();
+    if (!_work.visible) return;
     if (!_over && !old && _updateTicks++ % 15 == 0) unawaited(updates.refresh());
     await _measure();
   }
@@ -142,7 +146,7 @@ class DockerData extends ChangeNotifier {
   @override
   void dispose() {
     _over = true;
-    _timer.cancel();
+    _work.dispose();
     updates.dispose();
     super.dispose();
   }
@@ -167,10 +171,16 @@ class DockerScreen extends StatefulWidget {
 }
 
 class _DockerScreenState extends State<DockerScreen> {
-  late final _data = DockerData(widget.live);
+  late final DockerData _data;
   final _search = TextEditingController();
   var _tab = 0, _lists = 0;
   int _filter = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _data = DockerData(widget.live, Scope.pageVisibilityOf(context));
+  }
 
   int _group(Json c) => switch (c['state']) {
     'running' when c['health'] != 'unhealthy' => 1,
@@ -243,6 +253,17 @@ class _DockerScreenState extends State<DockerScreen> {
       if (broken.isNotEmpty && query.isEmpty) return Column(children: broken);
       return Note(query.isEmpty ? tr('No containers yet.') : tr('No containers match that name.'), icon: Ico.layers);
     }
+    final layout = layoutOf(context, Part.docker);
+    if (layout == Layout.bars) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        ...broken,
+        ServiceRows(shown,
+            memory: {for (final s in _data.stats.values) s['id']: s['memory'] as num? ?? 0},
+            look: ServiceLook.bars,
+            chosen: chosen,
+            onPick: (c) => nav.go(() => nav.service = c['id'] as String)),
+      ]);
+    }
     final groups = <(Object?, String), List<Json>>{};
     for (final c in shown) {
       groups.putIfAbsent((c['source'], '${c['project'] ?? ''}'), () => []).add(c);
@@ -254,9 +275,57 @@ class _DockerScreenState extends State<DockerScreen> {
       for (final (i, key) in keys.indexed) ...[
         if (i > 0) const SizedBox(height: 14),
         _GroupHead(_data, key, groups[key]!),
-        for (final c in groups[key]!..sort((a, b) => '${a['name']}'.compareTo('${b['name']}'))) _row(nav, c, c['id'] == chosen),
+        if (groups[key]!..sort((a, b) => '${a['name']}'.compareTo('${b['name']}')) case final rows)
+          if (layout == Layout.grid)
+            _grid(nav, rows, chosen)
+          else
+            for (final c in rows) _row(nav, c, c['id'] == chosen),
       ],
     ]);
+  }
+
+  Widget _grid(Nav nav, List<Json> rows, String? chosen) => LayoutBuilder(builder: (context, box) {
+        final columns = (box.maxWidth / 190).floor().clamp(2, 8), width = ((box.maxWidth - 10 * (columns - 1)) / columns).floorToDouble();
+        return Wrap(spacing: 10, runSpacing: 10, children: [
+          for (final c in rows) SizedBox(width: width, child: _card(nav, c, c['id'] == chosen)),
+        ]);
+      });
+
+  Widget _card(Nav nav, Json c, bool chosen) {
+    final (state, color) = containerState(c);
+    final (icon, hue) = serviceLook(c);
+    final use = _data.stats[c['id']], memory = use?['memory'] as num?, face = SizedBox.square(dimension: 38, child: Center(child: Icn(icon, size: 19)));
+    return Tap(
+        onTap: () => nav.go(() => nav.service = c['id'] as String),
+        selected: chosen,
+        radius: 20,
+        child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+                color: chosen ? const Color(0x33ffffff) : const Color(0x12ffffff),
+                border: Border.all(color: chosen ? Colors.white : const Color(0x24ffffff)),
+                borderRadius: BorderRadius.circular(Look.corner(context, 20))),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Beat(
+                    on: c['state'] == 'restarting',
+                    color: Look.hueOf(context, hue).light,
+                    child: isUp(c)
+                        ? Lit(hue: hue, radius: 19, child: face)
+                        : DecoratedBox(decoration: const BoxDecoration(color: Color(0x1fffffff), shape: BoxShape.circle), child: face)),
+                const Spacer(),
+                if (_data.updates.supported) DockerUpdateMark(_data.updates, c['id']),
+              ]),
+              const SizedBox(height: 10),
+              Text('${c['name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: strong),
+              Row(children: [
+                Dot(color),
+                const SizedBox(width: 6),
+                Expanded(
+                    child: Text(isUp(c) && memory != null ? size(memory) : state,
+                        maxLines: 1, overflow: TextOverflow.ellipsis, style: small)),
+              ]),
+            ])));
   }
 
   Widget _row(Nav nav, Json c, bool chosen) {
@@ -317,6 +386,8 @@ class _DockerScreenState extends State<DockerScreen> {
           _ => null,
         };
         if (big) {
+          // The list leaves half of the page to the container. The others use all of it until one is opened.
+          final split = layoutOf(context, Part.docker) == Layout.list;
           return Column(children: [
             Row(children: [
               if (tabs != null) SizedBox(width: 460, child: tabs),
@@ -340,12 +411,20 @@ class _DockerScreenState extends State<DockerScreen> {
                                   const SizedBox(height: 10),
                                   Expanded(child: SingleChildScrollView(child: _containers(context, chosen: nav.service))),
                                 ]))),
-                        const SizedBox(width: 16),
-                        Expanded(
+                        if (split || view != null) const SizedBox(width: 16),
+                        if (split || view != null) Expanded(
                             flex: 6,
                             child: Glass(
+                                pane: true,
                                 padding: const EdgeInsets.all(18),
-                                child: view ??
+                                child: view != null && !split
+                                    ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                                        Align(
+                                            alignment: AlignmentDirectional.centerEnd,
+                                            child: Round(Ico.close, size: 40, label: tr('Close'), onTap: () => nav.go(() => nav.service = null))),
+                                        Expanded(child: view),
+                                      ])
+                                    : view ??
                                     Note(tr('Select a container to view logs, control it, and change settings.'), icon: Ico.layers))),
                       ])),
           ]);
@@ -906,9 +985,15 @@ class _VolumeList extends StatefulWidget {
 }
 
 class _VolumeListState extends State<_VolumeList> {
-  Timer? _retry;
+  late final PageWork _work;
   var _measuring = false;
   var _remaining = 65;
+
+  @override
+  void initState() {
+    super.initState();
+    _work = PageWork(Scope.pageVisibilityOf(context))..start();
+  }
 
   Future<Json> _load(bool ask) async {
     _measuring = false;
@@ -919,7 +1004,7 @@ class _VolumeListState extends State<_VolumeList> {
 
   @override
   void dispose() {
-    _retry?.cancel();
+    _work.dispose();
     super.dispose();
   }
 
@@ -930,11 +1015,10 @@ class _VolumeListState extends State<_VolumeList> {
       from: _load,
       builder: (context, data, reload) {
         if (_measuring && _remaining > 0) {
-          _retry ??= Timer(const Duration(seconds: 2), () {
-            _retry = null;
+          _work.after(const Duration(seconds: 2), () {
             _remaining--;
             unawaited(reload());
-          });
+          }, replace: false);
         }
         return widget.builder((data['volumes'] as List).cast<Json>());
       });
@@ -1105,6 +1189,7 @@ class _JobView extends StatelessWidget {
   Widget build(BuildContext context) => Load<Json>(
       api: api,
       every: const Duration(seconds: 1),
+      whileHidden: true,
       from: (ask) => api.get('/docker/jobs/${segment(id)}', ask: ask),
       builder: (context, job, _) {
         final state = job['state'], output = '${job['output'] ?? ''}'.trimRight();

@@ -152,16 +152,16 @@ class UpdateMaintenanceTests(IsolatedAsyncioTestCase):
             setup.side_effect = FileNotFoundError
             self.assertEqual((await self.updates.get())['core']['problem'], 'windows_setup_required')
             setup.side_effect = ValueError
-            self.assertEqual((await self.updates.get())['core']['problem'], 'windows_setup_mismatch')
+            self.assertEqual(await self.updates.problem(), 'windows_setup_mismatch')
             task.assert_not_called()
             setup.side_effect = None
             task.return_value = ''
-            self.assertEqual((await self.updates.get())['core']['problem'], 'windows_task_required')
+            self.assertEqual(await self.updates.problem(), 'windows_task_required')
             task.side_effect = ValueError
-            self.assertEqual((await self.updates.get())['core']['problem'], 'windows_setup_mismatch')
+            self.assertEqual(await self.updates.problem(), 'windows_setup_mismatch')
             task.side_effect = None
             task.return_value = 'fixture-task-instance'
-            self.assertTrue((await self.updates.get())['core']['can_update'])
+            self.assertIsNone(await self.updates.problem())
 
 
 class RestartTimingTests(TestCase):

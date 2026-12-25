@@ -41,6 +41,9 @@ class FileTests(CoreTest):
         await self.file_request('text', '../docs/notes.txt', 400)
         await self.file_request('list', '../private', 400)
         await self.request('GET', '/files/list', 403, headers=self.headers, params={'path': str(self.config.data_dir)})
+        (self.docs / 'signing.DPAPI').write_text('synthetic', encoding='utf-8')
+        await self.file_request('text', 'signing.DPAPI', 403)
+        (self.docs / 'signing.DPAPI').unlink()
         await self.file_request('text', '.env', 403)
         self.assertEqual((await self.file_request('text', '.env', reveal='true'))['text'], 'synthetic')
         entries = (await self.file_request('list'))['entries']

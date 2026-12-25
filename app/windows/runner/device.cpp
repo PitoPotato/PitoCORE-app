@@ -198,7 +198,19 @@ void TellApp(const char* method) {
   if (g_channel) g_channel->InvokeMethod(method, nullptr);
 }
 
-void RegisterDevice(flutter::BinaryMessenger* messenger, HWND window) {
+static bool window_visible = true;
+
+void TellWindowVisibility(bool visible) {
+  if (!g_channel || window_visible == visible) return;
+  window_visible = visible;
+  g_channel->InvokeMethod("runtime", std::make_unique<EncodableValue>(EncodableMap{
+      {EncodableValue("type"), EncodableValue("windowVisibility")},
+      {EncodableValue("visible"), EncodableValue(visible)},
+  }));
+}
+
+void RegisterDevice(flutter::BinaryMessenger* messenger, HWND window, bool visible) {
+  window_visible = visible;
   g_channel = std::make_unique<flutter::MethodChannel<EncodableValue>>(
       messenger, "pitocore/device", &flutter::StandardMethodCodec::GetInstance());
   g_channel->SetMethodCallHandler([window](const auto& call, auto reply) {
@@ -206,7 +218,9 @@ void RegisterDevice(flutter::BinaryMessenger* messenger, HWND window) {
     const auto* map = std::get_if<EncodableMap>(call.arguments());
     const EncodableMap arguments = map ? *map : EncodableMap();
     const std::string name = Argument<std::string>(arguments, "name");
-    if (call.method_name() == "shareText") {
+    if (call.method_name() == "windowVisible") {
+      result->Success(EncodableValue(window_visible));
+    } else if (call.method_name() == "shareText") {
       try {
         ShareText(window, arguments);
         result->Success();

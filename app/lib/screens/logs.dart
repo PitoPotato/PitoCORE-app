@@ -9,6 +9,7 @@ import '../core/api.dart';
 import '../core/app_state.dart';
 import '../core/i18n.dart';
 import '../core/live.dart';
+import '../core/page_work.dart';
 import '../ui/common.dart';
 import '../ui/glass.dart';
 import '../ui/icons.dart';
@@ -36,8 +37,11 @@ class _LogsState extends State<Logs> {
   final _scroll = ScrollController();
   late Set<String> _ids;
   WebSocket? _socket;
+  late final PageWork _work;
+  int? _resumeFrom;
   int _level = 0, _range = 0, _serial = 0, _dropped = 0;
   bool _live = false, _cut = false, _busy = false;
+  bool _shown = false;
   String? _error;
   Api get api => widget.live.api;
 
@@ -45,13 +49,23 @@ class _LogsState extends State<Logs> {
   void initState() {
     super.initState();
     _ids = widget.service == null ? {...Scope.read(context).logServices(api.machine.id)} : {widget.service!};
-    if (_ids.isNotEmpty) _load();
+    _work = PageWork(Scope.pageVisibilityOf(context), pause: _pause, resume: () {
+      if (_ids.isNotEmpty && (!_shown || _live || _busy)) _load(resume: _shown);
+      _shown = true;
+    });
+    _work.start();
+  }
+
+  void _pause() {
+    _serial++;
+    unawaited(_socket?.close());
+    _socket = null;
   }
 
   @override
   void dispose() {
-    _serial++;
-    _socket?.close();
+    _work.dispose();
+    _pause();
     _scroll.dispose();
     _search.dispose();
     super.dispose();
@@ -101,34 +115,52 @@ class _LogsState extends State<Logs> {
     });
   }
 
-  Future<void> _load() async {
-    final serial = ++_serial;
-    _socket?.close();
-    setState(() {
-      _busy = _ids.isNotEmpty;
-      _rows.clear();
-      _error = null;
-      _cut = false;
-      _dropped = 0;
-    });
-    if (_ids.isEmpty) return;
+  Future<void> _load({bool resume = false}) async {
+    if (!_work.visible) return;
+    _pause();
+    final serial = _serial;
     final at = widget.at?.millisecondsSinceEpoch, now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final end = at != null && _range == 0 && !_live ? at ~/ 1000 + 300 : now;
+    final range = const [600, 3600, 86400][_range];
+    final cursor = resume && _live ? _resumeFrom : null;
+    final catchUp = cursor != null && cursor <= end && end - cursor < range;
+    final start = catchUp ? cursor : end - range;
+    if (!catchUp) _resumeFrom = null;
+    setState(() {
+      _busy = _ids.isNotEmpty;
+      _error = null;
+      if (!catchUp) {
+        _rows.clear();
+        _cut = false;
+        _dropped = 0;
+      }
+    });
+    if (_ids.isEmpty) return;
     final query = {
       'id': _ids.join(','),
       'lines': '5000',
-      'since': '${end - const [600, 3600, 86400][_range]}',
+      'since': '$start',
       'until': '$end',
       if (_level > 0) 'level': const ['', 'error', 'warning', 'other'][_level],
       if (_search.text.isNotEmpty) 'search': _search.text,
     };
     try {
-      final page = await api.get('/logs', query: query);
-      if (serial != _serial) return;
-      _append(page);
+      if (start < end) {
+        final page = await api.get('/logs', query: query, ask: !resume);
+        if (serial != _serial) return;
+        if (catchUp && (page['cut'] == true || (page['errors'] as Json).isNotEmpty)) {
+          _resumeFrom = null;
+          await _load(resume: true);
+          return;
+        }
+        _append(page);
+      } else {
+        setState(() => _busy = false);
+      }
+      _resumeFrom = end;
       if (!_live) return;
       // Resume at the exclusive end, including time spent loading the first page.
-      final socket = await api.socket('/logs/live', query: {...query, 'since': '$end'}..remove('until'));
+      final socket = await api.socket('/logs/live', query: {...query, 'since': '$end'}..remove('until'), ask: !resume);
       if (serial != _serial) {
         await socket.close();
         return;
@@ -136,7 +168,9 @@ class _LogsState extends State<Logs> {
       _socket = socket;
       await for (final raw in socket) {
         if (serial != _serial) return;
-        _append(jsonDecode(raw as String) as Json);
+        final page = jsonDecode(raw as String) as Json;
+        _append(page);
+        _resumeFrom = page['until'] as int?;
       }
       if (serial == _serial) {
         setState(() {

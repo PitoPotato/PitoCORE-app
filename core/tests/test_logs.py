@@ -9,6 +9,26 @@ from pitocore.errors import ApiError
 
 
 class Logs(unittest.IsolatedAsyncioTestCase):
+    async def test_live_sends_the_exclusive_cursor_even_for_empty_pages(self):
+        sent = asyncio.Event()
+        page = {}
+
+        class Socket:
+            async def __aiter__(self):
+                await sent.wait()
+                return
+                yield
+
+            async def send_json(self, data):
+                page.update(data)
+                sent.set()
+
+        with patch.object(logs, 'collect', AsyncMock(return_value={'rows': []})) as collect, \
+                patch.object(logs, 'time', Mock(time=Mock(side_effect=[10, 12]))):
+            await asyncio.wait_for(logs.live(Socket(), Mock(), {'lines': 500, 'since': 7}, AsyncMock()), 4)
+            self.assertEqual((collect.await_args.kwargs['since'], collect.await_args.kwargs['until']), (7, 12))
+        self.assertEqual(page, {'rows': [], 'until': 12})
+
     async def test_filters_before_limit_and_errors(self):
         services = Mock()
         services._parse.side_effect = [('local', 'one'), (None, 'unit'), ApiError(404, 'missing', 'missing')]

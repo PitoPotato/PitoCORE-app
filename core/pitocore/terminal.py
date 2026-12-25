@@ -148,8 +148,12 @@ class Terminal:
             if no_server(out) or out.strip() == 'no sessions':
                 return []
             raise ApiError(502, 'tmux_failed', 'The tmux sessions cannot be read')
+        return self._session_fields(out.splitlines())
+
+    @staticmethod
+    def _session_fields(lines):
         found = []
-        for line in out.splitlines():
+        for line in lines:
             try:
                 session, windows, attached, created, activity, pid, name = line.split('\t', 6)
                 if session.startswith('$') and ID.fullmatch(session[1:]):
@@ -209,25 +213,38 @@ class Terminal:
         raise missing('This session ended before it could be attached')
 
     async def remote_screen(self, marker, stop=False):
+        result = (await self.remote_screens({marker}, stop=stop))[marker]
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    async def remote_screens(self, markers, *, stop=False):
         async with self.managing:
-            code, out = await self._tmux('list-sessions', '-F', '#{session_id} #{@pitocore_remote}', existing=True)
-            if code and not no_server(out) and out.strip() != 'no sessions':
-                raise ApiError(502, 'tmux_failed', 'Cannot check Remote Control sessions')
-            for line in out.splitlines():
-                key, _, owner = line.partition(' ')
-                if owner != marker or not key.startswith('$') or not ID.fullmatch(key[1:]):
-                    continue
-                panes = await self._panes(key)
-                if not panes:
-                    raise missing('Remote Control has no pane')
-                pane = panes[0]
-                screen = await self._change('capture-pane', '-p', '-J', '-t', pane['id'], tail=True)
-                if stop or pane['dead']:
-                    if (await self._change('show-options', '-qv', '-t', key, '@pitocore_remote')).strip() == marker:
-                        await self._change('kill-session', '-t', key)
-                    return None, screen
-                return key, screen
-            return None, ''
+            marked, panes = await self._snapshot('#{session_id}\t#{s/[\x01-\x1f\x7f]/?/:@pitocore_remote}')
+            sessions = {}
+            for line in marked:
+                key, _, marker = line.partition('\t')
+                if marker in markers and key.startswith('$') and ID.fullmatch(key[1:]):
+                    sessions.setdefault(marker, key)
+            first_panes = {}
+            for pane in sorted(panes, key=lambda p: (p['window_index'], p['index'])):
+                first_panes.setdefault(pane['session'], pane)
+            results = dict.fromkeys(markers, (None, ''))
+            for marker, key in sessions.items():
+                pane = first_panes.get(key)
+                try:
+                    if pane is None and not stop:
+                        raise missing('Remote Control has no pane')
+                    screen = '' if stop else await self._change('capture-pane', '-p', '-J', '-t', pane['id'], tail=True)
+                    if stop or pane['dead']:
+                        if (await self._change('show-options', '-qv', '-t', key, '@pitocore_remote')).strip() == marker:
+                            await self._change('kill-session', '-t', key)
+                        results[marker] = None, screen
+                    else:
+                        results[marker] = key, screen
+                except (ApiError, OSError) as error:
+                    results[marker] = error
+            return results
 
     async def agent_panes(self):
         sessions = await self._sessions()
@@ -240,10 +257,21 @@ class Terminal:
                 if pane['session'] in servers and not pane['dead']]
 
     async def event_snapshot(self):
-        sessions = await self._sessions()
-        panes = await self._panes() if sessions else []
+        lines, panes = await self._snapshot(FORMAT)
+        sessions = self._session_fields(lines)
         agents = self._agent_panes(sessions, panes)
         return self._session_rows(sessions, panes), agents
+
+    async def _snapshot(self, session_format):
+        code, out = await self._tmux('list-sessions', '-F', 's\t' + session_format, ';',
+                                     'list-panes', '-a', '-F', 'p\t' + PANES, existing=True)
+        if code:
+            if no_server(out) or out.strip() == 'no sessions':
+                return [], []
+            raise ApiError(502, 'tmux_failed', 'The tmux snapshot cannot be read')
+        lines = out.splitlines()
+        return ([line[2:] for line in lines if line.startswith('s\t')],
+                self._pane_fields(line[2:] for line in lines if line.startswith('p\t')))
 
     async def recent_input(self, session):
         code, output = await self._tmux(
@@ -282,8 +310,12 @@ class Terminal:
             if session is None and (no_server(out) or out.strip() == 'no sessions'):
                 return []
             raise missing('These tmux panes do not exist any more')
+        return self._pane_fields(out.splitlines())
+
+    @staticmethod
+    def _pane_fields(lines):
         result = []
-        for line in out.splitlines():
+        for line in lines:
             try:
                 (sid, wid, pid, wi, pi, wa, pa, zoom, bell, activity,
                  dead, dead_since, process, window_title, title, folder, program) = line.split('\t', 16)

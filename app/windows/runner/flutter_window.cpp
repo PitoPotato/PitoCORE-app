@@ -29,7 +29,7 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
-  RegisterDevice(flutter_controller_->engine()->messenger(), GetHandle());
+  RegisterDevice(flutter_controller_->engine()->messenger(), GetHandle(), !quietly_);
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -56,6 +56,17 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (flutter_controller_) {
+    if (message == WM_SHOWWINDOW) {
+      TellWindowVisibility(wparam && !IsIconic(hwnd));
+    } else if (message == WM_SIZE) {
+      if (wparam == SIZE_MINIMIZED) {
+        TellWindowVisibility(false);
+      } else if (IsWindowVisible(hwnd)) {
+        TellWindowVisibility(true);
+      }
+    }
+  }
   // Before Flutter, which would start to exit on WM_CLOSE.
   if (desktop::Handle(hwnd, message, wparam, lparam, TellApp)) {
     return 0;

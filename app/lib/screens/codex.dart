@@ -1,10 +1,11 @@
-import 'dart:async';
-
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/api.dart';
+import '../core/app_state.dart';
 import '../core/i18n.dart';
 import '../core/live.dart';
+import '../core/page_work.dart';
 import '../ui/agent.dart';
 import '../ui/common.dart';
 import '../ui/glass.dart';
@@ -22,7 +23,12 @@ String threadTitle(Json row) => switch (row['title']) {
 
 /// The conversations and project folders of one machine, shared by the list, the chat and a new conversation.
 class ChatBook extends ChangeNotifier {
-  ChatBook(this.live);
+  ChatBook(this.live, ValueListenable<bool>? visibility) {
+    _work = PageWork(visibility, resume: () {
+      if (started || _pendingSearch) fetch(quiet: !_pendingSearch);
+    });
+    _work.start();
+  }
 
   Live live;
   final rows = <String, Json>{};
@@ -39,7 +45,8 @@ class ChatBook extends ChangeNotifier {
   String? cursor;
   ApiError? error;
   int _generation = 0;
-  Timer? _timer;
+  late final PageWork _work;
+  bool _pendingSearch = false;
 
   Api get api => live.api;
 
@@ -52,7 +59,7 @@ class ChatBook extends ChangeNotifier {
   @override
   void dispose() {
     _gone = true;
-    _timer?.cancel();
+    _work.dispose();
     search.dispose();
     super.dispose();
   }
@@ -64,13 +71,15 @@ class ChatBook extends ChangeNotifier {
   void changed() => _tell();
 
   void searchSoon() {
-    _timer?.cancel();
     _generation++;
-    _timer = Timer(const Duration(milliseconds: 300), fetch);
+    _pendingSearch = true;
+    _work.after(const Duration(milliseconds: 300), fetch);
   }
 
   /// Reads the newest conversations and the folders. A [quiet] read keeps what is on screen.
   Future<void> fetch({bool more = false, bool quiet = false}) async {
+    if (!_work.visible) return;
+    _pendingSearch = false;
     started = true;
     final generation = ++_generation, query = search.text.trim();
     if (!quiet) loading = true;
@@ -208,11 +217,17 @@ class CodexRoom extends StatefulWidget {
 }
 
 class _CodexRoomState extends State<CodexRoom> {
-  late final _book = ChatBook(widget.live);
+  late final ChatBook _book;
   late String _seen = _states();
 
   /// Changes whenever a turn starts, waits or ends.
   String _states() => [for (final row in widget.live.codex) '${row['id']} ${row['state']} ${row['since']}'].join(',');
+
+  @override
+  void initState() {
+    super.initState();
+    _book = ChatBook(widget.live, Scope.pageVisibilityOf(context));
+  }
 
   @override
   void didUpdateWidget(CodexRoom old) {

@@ -13,6 +13,7 @@ class FakeTerminal:
         self.files = files
         self.running = {}
         self.calls = []
+        self.observations = []
         self.screen = ''
 
     async def create(self, name, folder, command, *, remote):
@@ -24,6 +25,10 @@ class FakeTerminal:
         if stop:
             self.running.pop(marker, None)
         return self.running.get(marker), self.screen
+
+    async def remote_screens(self, markers):
+        self.observations.append(set(markers))
+        return {marker: await self.remote_screen(marker) for marker in markers}
 
 
 class Remote(CoreTest):
@@ -101,6 +106,24 @@ class Remote(CoreTest):
         await self.remote.status(background=True)
         self.assertEqual(len(self.terminal.calls), 5)
         self.assertEqual((await self.remote.status())['folders'][0]['state'], 'needs_answer')
+
+    async def test_steady_folders_share_a_read_every_fifteen_seconds(self):
+        await self.change(True)
+        other = self.root / 'other'
+        other.mkdir()
+        await self.remote.change({'folder': str(other), 'on': True})
+        self.terminal.screen = 'Open https://claude.ai/code?session=fixture'
+        rows = (await self.remote.status())['folders']
+        self.assertEqual([row['state'] for row in rows], ['on', 'on'])
+        markers = {row['marker'] for row in self.remote.rows.values()}
+        self.assertEqual(self.terminal.observations, [markers])
+        self.now += 5
+        await self.remote.status(background=True)
+        self.assertEqual((await self.remote.status())['folders'], rows)
+        self.assertEqual(self.terminal.observations, [markers])
+        self.now += 10
+        await self.remote.status(background=True)
+        self.assertEqual(self.terminal.observations, [markers, markers])
 
     async def test_sign_in_and_outside_root(self):
         self.signed = False

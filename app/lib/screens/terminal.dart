@@ -8,10 +8,12 @@ import '../core/api.dart';
 import '../core/app_state.dart';
 import '../core/i18n.dart';
 import '../core/live.dart';
+import '../core/page_work.dart';
 import '../core/terminal_link.dart';
 import '../ui/common.dart';
 import '../ui/glass.dart';
 import '../ui/icons.dart';
+import '../ui/layouts.dart';
 import '../ui/nav.dart';
 import '../ui/term_view.dart';
 import '../ui/words.dart';
@@ -150,6 +152,27 @@ Future<void> _sessionMenu(BuildContext context, Live live, Json session) async {
   };
 }
 
+/// One row for each session. [compact] fits the narrow list next to an open terminal.
+List<Widget> sessionItems(BuildContext context, Live live, List<Json> sessions, {bool compact = false}) {
+  final nav = NavScope.of(context);
+  return [
+    for (final session in sessions)
+      if (_describe(live, session) case (final icon, final detail, final badge, final lit))
+        Item(
+            icon: icon,
+            lit: lit,
+            title: '${session['name']}',
+            detail: detail,
+            chosen: compact && session['id'] == (nav.session ?? newest(live)?['id']),
+            end: compact ? null : Pill(badge, on: lit),
+            onTap: () => nav.go(() {
+                  nav.section = Section.terminal;
+                  nav.session = session['id'] as String;
+                }),
+            onLongPress: () => _sessionMenu(context, live, session)),
+  ];
+}
+
 class TerminalScreen extends StatefulWidget {
   const TerminalScreen(this.live, {super.key});
 
@@ -162,23 +185,6 @@ class TerminalScreen extends StatefulWidget {
 class _TerminalScreenState extends State<TerminalScreen> {
   var _filter = 0;
 
-  List<Widget> _rows(BuildContext context, List<Json> sessions, {bool compact = false}) {
-    final live = widget.live, nav = NavScope.of(context);
-    return [
-      for (final session in sessions)
-        if (_describe(live, session) case (final icon, final detail, final badge, final lit))
-          Item(
-              icon: icon,
-              lit: lit,
-              title: '${session['name']}',
-              detail: detail,
-              chosen: compact && session['id'] == (nav.session ?? newest(live)?['id']),
-              end: compact ? null : Pill(badge, on: lit),
-              onTap: () => nav.go(() => nav.session = session['id'] as String),
-              onLongPress: () => _sessionMenu(context, live, session)),
-    ];
-  }
-
   @override
   Widget build(BuildContext context) {
     final live = widget.live, nav = NavScope.of(context);
@@ -188,22 +194,42 @@ class _TerminalScreenState extends State<TerminalScreen> {
           permission: 'terminal',
           builder: (context) {
             final chosen = nav.session ?? newest(live)?['id'] as String?;
+            final add = Round(Ico.plus, label: tr('New terminal'), size: 44, on: true, onTap: () => newSession(context, live));
+            final open = chosen == null
+                ? Glass(
+                    dark: true,
+                    child: Note(tr('No sessions yet.\nSessions keep running on the server when you close the app.'),
+                        icon: Ico.terminal, action: tr('New terminal'), onTap: () => newSession(context, live)))
+                : SessionScreen(live, chosen, key: ValueKey(chosen));
+            if (layoutOf(context, Part.terminal) == Layout.tabs) {
+              final sessions = live.sessions;
+              return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Row(children: [
+                  Flexible(
+                      child: sessions.isEmpty
+                          ? Text(tr('Sessions'), style: heading)
+                          : Segments([for (final s in sessions) '${s['name']}'],
+                              icons: [for (final s in sessions) _describe(live, s).$1],
+                              scroll: true,
+                              index: sessions.indexWhere((s) => s['id'] == chosen),
+                              onHold: (i) => _sessionMenu(context, live, sessions[i]),
+                              onChange: (i) => nav.go(() => nav.session = sessions[i]['id'] as String))),
+                  const SizedBox(width: 10),
+                  add,
+                ]),
+                const SizedBox(height: 12),
+                Expanded(child: open),
+              ]);
+            }
             return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               SizedBox(
                   width: 250,
                   child: Panel(
                       title: tr('Sessions'),
-                      end: Round(Ico.plus,
-                          label: tr('New terminal'), size: 44, on: true, onTap: () => newSession(context, live)),
-                      child: ListView(children: _rows(context, live.sessions, compact: true)))),
+                      end: add,
+                      child: ListView(children: sessionItems(context, live, live.sessions, compact: true)))),
               const SizedBox(width: 16),
-              Expanded(
-                  child: chosen == null
-                      ? Glass(
-                          dark: true,
-                          child: Note(tr('No sessions yet.\nSessions keep running on the server when you close the app.'),
-                              icon: Ico.terminal, action: tr('New terminal'), onTap: () => newSession(context, live)))
-                      : SessionScreen(live, chosen, key: ValueKey(chosen))),
+              Expanded(child: open),
             ]);
           });
     }
@@ -237,7 +263,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                   ? tr('No sessions yet.\nSessions keep running on the server when you close the app.')
                                   : tr('No sessions in this view.'))
                             ]
-                          : ruled(_rows(context, sessions))),
+                          : ruled(sessionItems(context, live, sessions))),
                   const SizedBox(height: 14),
                   Row(children: [
                     Expanded(
@@ -298,7 +324,7 @@ class SessionScreen extends StatefulWidget {
 class _SessionScreenState extends State<SessionScreen> {
   final _control = TermControl();
   List<Json> _windows = const [];
-  Timer? _timer;
+  late final PageWork _work;
   String? _sending;
 
   Api get _api => widget.live.api;
@@ -308,17 +334,13 @@ class _SessionScreenState extends State<SessionScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.live.terminalWindows) {
-      _refresh();
-      _timer = Timer.periodic(const Duration(seconds: 4), (_) => _refresh());
-    }
+    _work = PageWork(Scope.pageVisibilityOf(context), resume: _refresh,
+        every: widget.live.terminalWindows ? const Duration(seconds: 4) : null);
+    _work.start();
   }
 
   Future<void> _refresh() async {
-    if (!widget.live.terminalWindows) {
-      _timer?.cancel();
-      return;
-    }
+    if (!widget.live.terminalWindows || !_work.visible) return;
     try {
       final data = await _api.get(_path, ask: false);
       if (mounted) setState(() => _windows = (data['windows'] as List).cast<Json>());
@@ -329,7 +351,7 @@ class _SessionScreenState extends State<SessionScreen> {
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _work.dispose();
     _control.dispose();
     super.dispose();
   }
@@ -464,17 +486,20 @@ class _SessionScreenState extends State<SessionScreen> {
     final name = '${session?['name'] ?? 'Terminal'}';
     final term = SessionTerm(live, widget.session, control: _control, autofocus: true);
     if (wide(context)) {
+      final tight = MediaQuery.sizeOf(context).width < 1100 * MediaQuery.textScalerOf(context).scale(1);
+      Widget act(String text, Ico icon, VoidCallback? onTap) =>
+          tight ? Round(icon, size: 44, label: text, onTap: onTap) : Act(text, icon: icon, height: 44, onTap: onTap);
       return Column(children: [
         Row(children: [
           if (live.terminalWindows) ...[
             Flexible(child: Align(alignment: AlignmentDirectional.centerStart, child: _tabs())),
             const SizedBox(width: 12),
-            Act(tr('Split pane'), icon: Ico.split, height: 44, onTap: _paneMenu),
+            act(tr('Split pane'), Ico.split, _paneMenu),
             const SizedBox(width: 10),
-            Act(_sending ?? tr('Send file'), icon: Ico.clip, height: 44, onTap: _sending == null ? _attach : null),
+            act(_sending ?? tr('Send file'), Ico.clip, _sending == null ? _attach : null),
             const SizedBox(width: 10),
           ],
-          Act(tr('Saved commands'), icon: Ico.layers, height: 44, onTap: () => savedCommands(context, _control)),
+          act(tr('Saved commands'), Ico.layers, () => savedCommands(context, _control)),
         ]),
         const SizedBox(height: 14),
         Expanded(

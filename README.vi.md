@@ -17,6 +17,7 @@
   Jellyfin, Nextcloud.
 - **Log** của Docker và dịch vụ hệ thống ở một chỗ.
 - **Tự khắc phục**: chạy lại container bị lỗi, dọn ổ đĩa sắp đầy rồi báo cho bạn. Mặc định tắt.
+- **Giao diện theo ý bạn**: bốn phong cách, chọn mẫu cho từng mục và tinh chỉnh từng chi tiết trong Cài đặt, Giao diện.
 - **Widget Android**: tài nguyên và cảnh báo ngay trên màn hình chính, bốn kích thước và bốn mẫu.
 - **Theo dõi**: CPU, RAM, nhiệt độ, ổ đĩa, dịch vụ, cổng đang mở, lịch sử tới một năm.
 - **Thông báo**: chọn riêng cho từng máy: tài nguyên vượt ngưỡng, nguồn điện và pin, Docker, sao lưu, bản mới, mất kết nối,

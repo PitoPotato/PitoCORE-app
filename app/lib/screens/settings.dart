@@ -14,9 +14,9 @@ import '../ui/nav.dart';
 import 'notices.dart';
 import 'add_widget.dart';
 import 'devices.dart';
+import 'looks.dart';
 import 'first_steps.dart';
 import 'machines.dart';
-import 'pair_phone.dart';
 import 'terminal.dart';
 import 'updates.dart';
 import 'problem.dart';
@@ -26,6 +26,7 @@ export '../core/updates.dart' show appVersion;
 /// The parts of the settings, in the order of [Nav.settings].
 List<(Ico, String)> get settingsParts => [
   (Ico.tune, tr('General')),
+  (Ico.spark, tr('Appearance')),
   (Ico.screen, tr('Display')),
   (Ico.bell, tr('Notifications')),
   (Ico.server, tr('Paired machines')),
@@ -46,10 +47,11 @@ class SettingsScreen extends StatelessWidget {
     void pick(int i) => nav.go(() => nav.settings = i);
     final part = switch (at) {
       0 => const _General(),
-      1 => const _Display(),
+      1 => const Looks(),
+      2 => const _Display(),
       noticesPart => const Notices(),
-      3 => const _Machines(),
-      4 => const _About(),
+      machinesPart => const _Machines(),
+      5 => const _About(),
       updatesPart => const UpdatesPane(),
       _ => const _Keys(),
     };
@@ -155,7 +157,6 @@ class _Display extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final state = Scope.of(context), prefs = state.prefs;
-    final only = Hue.named(prefs.hue);
     final preview = tr('The quick brown fox');
     return _Parts([
       Block(children: [
@@ -164,28 +165,8 @@ class _Display extends StatelessWidget {
           title: tr('Language'),
           detail: languages[prefs.language],
           end: const Icn(Ico.next),
-          onTap: () async {
-            final code = await choose(context, tr('Language'), [
-              for (final entry in languages.entries)
-                (entry.key, entry.value, entry.key == prefs.language ? Ico.check : Ico.screen),
-            ]);
-            if (code != null && context.mounted && code != prefs.language) {
-              await attempt(context, () => state.setLanguage(code));
-            }
-          },
+          onTap: () => chooseLanguage(context),
         ),
-      ]),
-      Block(title: tr('Color'), children: [
-        Segments([tr('A color for each section'), tr('One color')],
-            index: only == null ? 0 : 1,
-            onChange: (i) => state.setPrefs((p) => p.hue = i == 0 ? null : (p.hue ?? Hue.orange.name))),
-        if (only != null) ...[
-          const SizedBox(height: 14),
-          Swatches(only, onPick: (hue) => state.setPrefs((p) => p.hue = hue.name)),
-        ] else
-          Padding(
-              padding: const EdgeInsetsDirectional.fromSTEB(10, 10, 10, 2),
-              child: Text(tr('Change each machine’s color under Paired machines.'), style: small)),
       ]),
       Block(title: tr('Motion'), children: [
         Segments([tr('Off'), tr('Reduced'), tr('Full')], index: prefs.motion, onChange: (i) => state.setPrefs((p) => p.motion = i)),
@@ -196,15 +177,6 @@ class _Display extends StatelessWidget {
             less: prefs.text < .85 ? null : () => state.setPrefs((p) => p.text = ((p.text * 10).round() - 1) / 10),
             more: prefs.text > 1.35 ? null : () => state.setPrefs((p) => p.text = ((p.text * 10).round() + 1) / 10)),
       ]),
-      if (!Platform.isAndroid)
-        Block(children: [
-          SwitchItem(
-              icon: Ico.split,
-              title: tr('Collapse the sidebar'),
-              detail: tr('Show icons only. The sidebar collapses automatically in narrow windows.'),
-              on: prefs.compact,
-              onChange: (on) => state.setPrefs((p) => p.compact = on)),
-        ]),
       Block(title: 'Terminal', children: [
         _Stepper(tr('Terminal text size'), '${prefs.terminal.round()}',
             decreaseLabel: tr('Decrease terminal text size'), increaseLabel: tr('Increase terminal text size'),
@@ -269,7 +241,6 @@ class _Machines extends StatelessWidget {
       Block(children: [
         Item(icon: Ico.screen, title: tr('My devices'), end: const Icn(Ico.next), onTap: () => showDevices(context)),
       ]),
-      if (phoneItem(context) case final item?) Block(children: [item]),
       Padding(
           padding: const EdgeInsets.symmetric(horizontal: 10),
           child: Text(tr('Select a machine to rename it, change its color, or remove it from the app.'), style: small)),

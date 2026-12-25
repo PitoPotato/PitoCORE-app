@@ -3,6 +3,7 @@ import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'details.dart';
 import 'icons.dart';
 import 'look.dart';
 
@@ -11,9 +12,8 @@ import '../core/i18n.dart';
 export 'look.dart';
 
 abstract final class Tint {
-  static const ground = Color(0xff1b1b1d);
-  static const hill = Color(0xff2a2a2d);
-  static const nearHill = Color(0xff3a3a3e);
+  static const ground = Color(0xff141417);
+  static const raised = Color(0xff2a2a2d);
   static const muted = Color(0xffc9c7c4);
   /// Something waits for the person.
   static const edge = Color(0xffffc857);
@@ -49,53 +49,36 @@ ThemeData theme(Hue hue) => ThemeData(
     },
     scaffoldBackgroundColor: Tint.ground,
     colorScheme: ColorScheme.dark(
-        primary: hue.light, onPrimary: hue.ink, secondary: hue.light, surface: Tint.hill, error: Tint.removed),
+        primary: hue.light, onPrimary: hue.ink, secondary: hue.light, surface: Tint.raised, error: Tint.removed),
     textSelectionTheme: TextSelectionThemeData(
         cursorColor: hue.light, selectionColor: hue.deep.withValues(alpha: .4), selectionHandleColor: hue.light),
     textTheme: const TextTheme(
         bodyMedium: TextStyle(fontSize: 15, height: 1.4, color: Colors.white),
         bodyLarge: TextStyle(fontSize: 15, height: 1.4, color: Colors.white)));
 
-/// The graphite ground with its two hills.
+/// The calm ground behind every page.
 class Backdrop extends StatelessWidget {
   const Backdrop({super.key, required this.child});
 
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => ColoredBox(
-      color: Tint.ground,
-      child: Stack(fit: StackFit.expand, children: [
-        const RepaintBoundary(child: CustomPaint(painter: _Hills())),
-        child,
-      ]));
+  Widget build(BuildContext context) => DecoratedBox(
+      decoration: switch ((Look.finishOf(context).ground, Look.styleOf(context))) {
+        (Kind.black, _) => const BoxDecoration(color: Color(0xff000000)),
+        (Kind.gray, _) => const BoxDecoration(color: Tint.ground),
+        (_, Style.sheet) => const BoxDecoration(
+            gradient: LinearGradient(
+                begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xff1f1f23), Color(0xff151518)])),
+        _ => const BoxDecoration(
+            color: Tint.ground,
+            gradient: RadialGradient(center: Alignment(.4, -1.2), radius: 1.3, colors: [Color(0xff2f2f38), Tint.ground])),
+      },
+      child: child);
 }
 
-class _Hills extends CustomPainter {
-  const _Hills();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    void hill(double left, double a, double b, double right, Color color) {
-      final w = size.width, h = size.height;
-      canvas.drawPath(
-          Path()
-            ..moveTo(0, h * left)
-            ..cubicTo(w * .4, h * a, w * .6, h * b, w, h * right)
-            ..lineTo(w, h)
-            ..lineTo(0, h),
-          Paint()..color = color);
-    }
-
-    hill(.3, .12, .5, .25, Tint.hill);
-    hill(.62, .5, .85, .6, Tint.nearHill);
-  }
-
-  @override
-  bool shouldRepaint(_Hills old) => false;
-}
-
-/// A pane of glass. The ground behind it is already smooth, so only [blur] panes that float over content filter it.
+/// A surface of the app. A [pane] holds a part of a page, anything else is something to press or to type in.
+/// The ground behind it is already smooth, so only [blur] panes that float over content filter it.
 class Glass extends StatelessWidget {
   const Glass(
       {super.key,
@@ -104,6 +87,7 @@ class Glass extends StatelessWidget {
       this.padding = EdgeInsets.zero,
       this.edge,
       this.dark = false,
+      this.pane = false,
       this.blur = false});
 
   final Widget child;
@@ -111,62 +95,84 @@ class Glass extends StatelessWidget {
   final EdgeInsets padding;
   final Color? edge;
   final bool dark;
+  final bool pane;
   final bool blur;
 
   @override
   Widget build(BuildContext context) {
-    Widget pane = CustomPaint(painter: _Pane(radius, edge, dark, Look.hueOf(context).light), child: Padding(padding: padding, child: child));
+    final style = Look.styleOf(context), radius = Look.corner(context, this.radius);
+    Widget result = CustomPaint(
+        painter: _Pane(style, radius, edge, dark, pane && !blur, Look.hueOf(context), Look.finishOf(context).glow), child: Padding(padding: padding, child: child));
     if (blur) {
-      pane = Stack(children: [
+      result = Stack(children: [
         Positioned.fill(
             child: ClipRRect(
                 borderRadius: BorderRadius.circular(radius),
-                child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                    child: const ColoredBox(color: Color(0x99303034))))),
-        pane,
+                child: style == Style.plain
+                    ? const ColoredBox(color: Color(0xff202024))
+                    : BackdropFilter(
+                        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                        child: const ColoredBox(color: Color(0x99303034))))),
+        result,
       ]);
     }
-    return pane;
+    return result;
   }
 }
 
 class _Pane extends CustomPainter {
-  _Pane(this.radius, this.edge, this.dark, this.tint);
+  _Pane(this.style, this.radius, this.edge, this.dark, this.pane, this.hue, this.glow);
 
-  /// A breath of the colour of its area.
-  final Color tint;
-
+  final Style style;
   final double radius;
   final Color? edge;
-  final bool dark;
+  final bool dark, pane, glow;
+  final Hue hue;
 
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
+    if (pane && style.flat && !dark && edge == null) {
+      canvas.drawRect(Rect.fromLTWH(0, 0, size.width, 1), Paint()..color = Tint.line);
+      return;
+    }
     final shape = RRect.fromRectAndRadius(rect, Radius.circular(min(radius, size.shortestSide / 2)));
-    // The shadow must not show through the glass itself.
-    canvas.save();
-    canvas.clipPath(Path()
-      ..fillType = PathFillType.evenOdd
-      ..addRect(rect.inflate(60))
-      ..addRRect(shape));
-    canvas.drawRRect(
-        shape.shift(const Offset(0, 12)),
-        Paint()
-          ..color = const Color(0x42000000)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 14));
-    canvas.restore();
+    final tile = pane && style == Style.tiles;
+    if (style == Style.water && glow) {
+      // The shadow must not show through the glass itself.
+      canvas.save();
+      canvas.clipPath(Path()
+        ..fillType = PathFillType.evenOdd
+        ..addRect(rect.inflate(60))
+        ..addRRect(shape));
+      canvas.drawRRect(
+          shape.shift(const Offset(0, 12)),
+          Paint()
+            ..color = const Color(0x42000000)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 14));
+      canvas.restore();
+    }
+    final fill = dark
+        ? const [Color(0xf00c0c0e), Color(0xf0101012)]
+        : tile
+            ? [Color.lerp(Tint.ground, hue.deep, .34)!, Color.lerp(Tint.ground, hue.deep, .15)!]
+            : style == Style.plain
+                ? (pane ? const [Color(0xff1d1d21), Color(0xff1d1d21)] : const [Color(0xff2b2b30), Color(0xff2b2b30)])
+            : style == Style.water
+                ? const [Color(0x20ffffff), Color(0x0effffff)]
+                : pane
+                    ? const [Color(0x12ffffff), Color(0x0affffff)]
+                    : const [Color(0x1affffff), Color(0x1affffff)];
     canvas.drawRRect(
         shape,
-        Paint()
-          ..shader = LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: dark
-                  ? const [Color(0xf0161617), Color(0xf01a1a1b)]
-                  : [Color.lerp(Colors.white, tint, .75)!.withValues(alpha: .19), const Color(0x0effffff)]).createShader(rect));
-    final light = min(1.0, 60 / max(size.height, 1));
+        Paint()..shader = LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: fill).createShader(rect));
+    final rim = edge != null
+        ? [edge!, edge!]
+        : tile
+            ? [hue.light.withValues(alpha: .4), hue.light.withValues(alpha: .14)]
+            : style == Style.water
+                ? const [Color(0x73ffffff), Color(0x24ffffff)]
+                : const [Color(0x1fffffff), Color(0x1fffffff)];
     canvas.drawRRect(
         shape.deflate(.5),
         Paint()
@@ -175,16 +181,13 @@ class _Pane extends CustomPainter {
           ..shader = LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              stops: [0, light],
-              colors: edge != null
-                  ? [edge!, edge!]
-                  : dark
-                      ? const [Color(0x66ffffff), Color(0x26ffffff)]
-                      : const [Color(0x80ffffff), Color(0x33ffffff)]).createShader(rect));
+              stops: [0, min(1.0, 60 / max(size.height, 1))],
+              colors: rim).createShader(rect));
   }
 
   @override
-  bool shouldRepaint(_Pane old) => old.radius != radius || old.edge != edge || old.dark != dark || old.tint != tint;
+  bool shouldRepaint(_Pane old) =>
+      old.style != style || old.radius != radius || old.edge != edge || old.dark != dark || old.pane != pane || old.hue != hue || old.glow != glow;
 }
 
 /// The logo.
@@ -200,23 +203,35 @@ class Mark extends StatelessWidget {
 
 /// The lit surface of whatever is on or chosen, in the colour of its area.
 class Lit extends StatelessWidget {
-  const Lit({super.key, required this.child, this.radius = 100, this.rim = false, this.hue});
+  const Lit({super.key, required this.child, this.radius = 100, this.rim = false, this.hue, this.sign = false});
 
   final Widget child;
   final double radius;
   final bool rim;
   final Hue? hue;
 
+  /// Keeps its colour in every style, see [Look.signOf].
+  final bool sign;
+
   @override
   Widget build(BuildContext context) {
-    final hue = Look.hueOf(context, this.hue);
+    final hue = sign ? Look.signOf(context, this.hue) : Look.hueOf(context, this.hue), radius = Look.corner(context, this.radius);
+    if (Look.styleOf(context) == Style.plain) {
+      return AnimatedContainer(
+          duration: Look.time(context, 260),
+          decoration: BoxDecoration(
+              color: hue == Hue.slate ? const Color(0xfff2f2f5) : hue.light, borderRadius: BorderRadius.circular(radius)),
+          child: DefaultTextStyle.merge(style: TextStyle(color: hue.ink), child: child));
+    }
     return AnimatedContainer(
         duration: Look.time(context, 260),
         decoration: BoxDecoration(
             gradient: hue.gradient,
             borderRadius: BorderRadius.circular(radius),
             border: Border.all(color: rim ? const Color(0xe6ffffff) : const Color(0x73ffffff), width: rim ? 1.5 : .8),
-            boxShadow: [BoxShadow(color: hue.deep.withValues(alpha: .3), blurRadius: 22, offset: const Offset(0, 8))]),
+            boxShadow: [
+              if (Look.finishOf(context).glow) BoxShadow(color: hue.deep.withValues(alpha: .3), blurRadius: 22, offset: const Offset(0, 8)),
+            ]),
         child: DefaultTextStyle.merge(style: TextStyle(color: hue.ink), child: child));
   }
 }
@@ -252,7 +267,7 @@ class _TapState extends State<Tap> {
 
   @override
   Widget build(BuildContext context) {
-    final enabled = widget.onTap != null, motion = Look.motionOf(context);
+    final enabled = widget.onTap != null, motion = Look.motionOf(context), radius = Look.corner(context, widget.radius);
     Widget result = FocusableActionDetector(
         enabled: enabled,
         mouseCursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
@@ -285,10 +300,10 @@ class _TapState extends State<Tap> {
                     child: DecoratedBox(
                     position: DecorationPosition.foreground,
                     decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(widget.radius),
+                        borderRadius: BorderRadius.circular(radius),
                         border: _focus ? Border.all(color: Colors.white, width: 2) : null),
-                    child: CustomPaint(foregroundPainter: _Sheen(_pointer, widget.radius), child: widget.child))))));
-    if (enabled && motion == 2) {
+                    child: CustomPaint(foregroundPainter: _Sheen(_pointer, radius), child: widget.child))))));
+    if (enabled && motion == 2 && Look.styleOf(context) != Style.plain) {
       result = MouseRegion(
           onHover: (event) => _pointer.value = event.localPosition,
           onExit: (_) => _pointer.value = null,
@@ -540,59 +555,6 @@ class Pill extends StatelessWidget {
   }
 }
 
-/// A filled column for one reading.
-class Level extends StatelessWidget {
-  const Level({super.key, required this.name, required this.color, required this.hue, required this.value, this.unit = '%', this.detail, this.height = 150});
-
-  final String name;
-  final Color color;
-  final Hue hue;
-  final double? value;
-  final String unit;
-  final String? detail;
-  final double height;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-      label: value == null
-          ? tr('{name}: no reading', {'name': name})
-          : tr('{name}: {value}{unit}', {'name': name, 'value': value!.round(), 'unit': unit}),
-      excludeSemantics: true,
-      child: Column(children: [
-        Glass(
-            radius: 28,
-            child: SizedBox(
-                height: height,
-                width: double.infinity,
-                child: ClipRRect(
-                    borderRadius: BorderRadius.circular(28),
-                    child: Align(
-                        alignment: Alignment.bottomCenter,
-                        child: TweenAnimationBuilder(
-                            tween: Tween(begin: 0.0, end: ((value ?? 0) / 100).clamp(0.0, 1.0)),
-                            duration: Look.time(context, 700),
-                            curve: Curves.easeOutCubic,
-                            builder: (context, level, _) => FractionallySizedBox(
-                                heightFactor: level,
-                                widthFactor: 1,
-                                child: DecoratedBox(
-                                    decoration: BoxDecoration(
-                                        gradient: LinearGradient(
-                                            begin: Alignment.topCenter,
-                                            end: Alignment.bottomCenter,
-                                            colors: [hue.light, hue.deep]),
-                                        border: const Border(top: BorderSide(color: Color(0xb3ffffff), width: 2)))))))))),
-        const SizedBox(height: 8),
-        Count(value, unit: unit, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600, height: 1.2)),
-        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          Dot(color),
-          const SizedBox(width: 5),
-          Flexible(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13))),
-        ]),
-        if (detail != null) FittedBox(fit: BoxFit.scaleDown, child: Text(detail!, maxLines: 1, style: small)),
-      ]));
-}
-
 class Dot extends StatelessWidget {
   const Dot(this.color, {super.key});
 
@@ -618,25 +580,65 @@ class Meter extends StatelessWidget {
           Count(value, unit: '%', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
         ]),
         const SizedBox(height: 5),
-        ClipRRect(
-            borderRadius: BorderRadius.circular(4),
-            child: Container(
-                height: 8,
-                color: const Color(0x2effffff),
-                alignment: AlignmentDirectional.centerStart,
-                child: TweenAnimationBuilder(
-                    tween: Tween(begin: 0.0, end: ((value ?? 0) / 100).clamp(0.0, 1.0)),
-                    duration: Look.time(context, 700),
-                    curve: Curves.easeOutCubic,
-                    child: DecoratedBox(
-                        decoration: BoxDecoration(
-                            gradient: LinearGradient(colors: [
-                          Look.hueOf(context, hue).light,
-                          Look.hueOf(context, hue).deep,
-                        ])),
-                        child: const SizedBox.expand()),
-                    builder: (context, level, child) => FractionallySizedBox(widthFactor: level, child: child)))),
+        Bar(value, hue: hue),
       ]);
+}
+
+/// A thin bar that is as long as [value] percent.
+class Bar extends StatelessWidget {
+  const Bar(this.value, {super.key, this.hue, this.height = 8});
+
+  final double? value;
+  final Hue? hue;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+      borderRadius: BorderRadius.circular(height / 2),
+      child: Container(
+          height: height,
+          color: const Color(0x2effffff),
+          alignment: AlignmentDirectional.centerStart,
+          child: TweenAnimationBuilder(
+              tween: Tween(begin: 0.0, end: ((value ?? 0) / 100).clamp(0.0, 1.0)),
+              duration: Look.time(context, 700),
+              curve: Curves.easeOutCubic,
+              child: DecoratedBox(
+                  decoration: BoxDecoration(
+                      gradient: LinearGradient(colors: [Look.signOf(context, hue).light, Look.signOf(context, hue).deep])),
+                  child: const SizedBox.expand()),
+              builder: (context, level, child) => FractionallySizedBox(widthFactor: level, child: child))));
+}
+
+/// The icon of a line, on the ground the person likes.
+class Face extends StatelessWidget {
+  const Face(this.icon, {super.key, this.hue, this.lit = false, this.kind});
+
+  final Ico icon;
+  final Hue? hue;
+  final bool lit;
+
+  /// Instead of the chosen one.
+  final Kind? kind;
+
+  @override
+  Widget build(BuildContext context) {
+    final finish = Look.finishOf(context), kind = this.kind ?? finish.icons, hue = Look.signOf(context, this.hue);
+    final face = SizedBox.square(
+        dimension: finish.tight ? 36 : 44,
+        child: Center(child: Icn(icon, size: finish.tight ? 18 : 20, color: lit && kind == Kind.disc ? null : hue.light)));
+    return switch (kind) {
+      Kind.bare => face,
+      Kind.disc when lit => Lit(hue: hue, sign: true, radius: Look.disc, child: face),
+      Kind.disc => DecoratedBox(
+          decoration: BoxDecoration(color: hue.deep.withValues(alpha: .26), shape: BoxShape.circle), child: face),
+      _ => DecoratedBox(
+          decoration: BoxDecoration(
+              color: lit ? hue.deep.withValues(alpha: .32) : const Color(0x14ffffff),
+              borderRadius: BorderRadius.circular(Look.corner(context, 12))),
+          child: face),
+    };
+  }
 }
 
 /// One line of a list: a round mark, two lines of words and something at the end.
@@ -664,11 +666,9 @@ class Item extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final hue = Look.hueOf(context, this.hue);
-    final face = SizedBox.square(
-        dimension: 44, child: icon == null ? null : Center(child: Icn(icon!, color: lit ? null : hue.light)));
+    final hue = Look.signOf(context, this.hue), tight = Look.finishOf(context).tight;
     final row = Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        padding: EdgeInsets.symmetric(horizontal: 10, vertical: tight ? 5 : 10),
         decoration: BoxDecoration(
             color: chosen ? const Color(0x29ffffff) : null, borderRadius: BorderRadius.circular(18)),
         child: Row(children: [
@@ -677,11 +677,7 @@ class Item extends StatelessWidget {
             Beat(
                 on: beat,
                 color: hue.light,
-                child: lit
-                    ? Lit(hue: hue, child: face)
-                    : DecoratedBox(
-                        decoration: BoxDecoration(color: hue.deep.withValues(alpha: .26), shape: BoxShape.circle),
-                        child: face)),
+                child: Face(icon!, hue: hue, lit: lit)),
             const SizedBox(width: 12),
           ],
           Expanded(

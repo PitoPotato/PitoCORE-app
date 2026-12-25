@@ -37,6 +37,7 @@ class Watch:
         self.job_stops = Counter()
         self.settled, self.changing, self.failed, self.counts = {}, {}, {}, {}
         self.pending = asyncio.Event()
+        self.dirty = set()
         self.sample_lock = asyncio.Lock()
         self.current = None
         self.mute_changed = asyncio.Event()
@@ -112,7 +113,7 @@ class Watch:
                 self.muted = settings['mute_until'] is not None
                 await self.alerts.start()
                 self.mute_changed.set()
-        self.pending.set()
+        self.rescan()
         return settings
 
     def monitor(self, interval):
@@ -259,14 +260,14 @@ class Watch:
 
     async def stopped(self, source, instances):
         await disk_work(self._intentional, source, None, instances)
-        self.pending.set()
+        self.rescan()
 
     @asynccontextmanager
     async def intentional_stop(self, source, instances):
         """Suppress stopped alerts for the listed Docker instances during a job."""
         keys = {(source, instance) for instance in instances}
         self.job_stops.update(keys)
-        self.pending.set()
+        self.rescan()
         try:
             yield
         finally:
@@ -278,7 +279,7 @@ class Watch:
                     self.job_stops[key] -= 1
                     if not self.job_stops[key]:
                         del self.job_stops[key]
-                self.pending.set()
+                self.rescan()
 
     def _inventory(self, source, current=None):
         with self.state.lock, self.state.db as db:
@@ -446,40 +447,61 @@ class Watch:
                 revisit.append(now + 60)
         return min(revisit, default=None)
 
+    def rescan(self, source=None):
+        if source is None:
+            self.dirty.update(self.docker.services.sources if self.docker else ())
+        else:
+            self.dirty.add(source)
+        self.pending.set()
+
     async def run(self, publish, interested):
         services = self.docker.services
         if not services.sources:
             return
 
-        def changed():
-            services.invalidate()
-            self.pending.set()
-
-        tasks = [asyncio.create_task(services.watch_docker(source, changed)) for source in services.sources.values()]
-        changed()
-        deadline = None
+        services.on_change = self.rescan
+        tasks = [asyncio.create_task(services.watch_docker(source)) for source in services.sources.values()]
+        self.rescan()
+        deadlines = {}
+        skipped = Counter()
         try:
             while True:
-                try:
-                    await asyncio.wait_for(self.pending.wait(), None if deadline is None else max(0, deadline - self.clock()))
-                    await asyncio.sleep(EVENT_JOIN)
-                except TimeoutError:
-                    pass
+                deadline = min(deadlines.values(), default=None)
+                delay = None if deadline is None else max(0, deadline - self.clock())
+                if delay != 0:
+                    try:
+                        await asyncio.wait_for(self.pending.wait(), delay)
+                        await asyncio.sleep(EVENT_JOIN if delay is None else min(EVENT_JOIN, max(0, deadline - self.clock())))
+                    except TimeoutError:
+                        pass
                 self.pending.clear()
+                dirty, self.dirty = self.dirty, set()
+                expired = {name for name, at in deadlines.items() if at <= self.clock()}
+                names = sorted(dirty | expired)
                 settings = await self.settings()
-                deadline = None
-                inventories = await asyncio.gather(*(self.docker.inventory(source) for source in services.sources.values()),
+                generations = services.generation.copy()
+                inventories = await asyncio.gather(*(self.docker.inventory(services.sources[name], cached=True,
+                                                                           fresh=name in expired and name not in dirty)
+                                                     for name in names),
                                                    return_exceptions=True)
-                for source, inventory in zip(services.sources, inventories):
+                for source, inventory in zip(names, inventories):
+                    deadlines.pop(source, None)
+                    if generations[source] != services.generation[source]:
+                        self.rescan(source)
+                        skipped[source] += 1
+                        if skipped[source] < 3:
+                            continue
+                    skipped.pop(source, None)
                     due = await self.containers(source, inventory, settings)
                     if due is not None:
-                        deadline = due if deadline is None else min(deadline, due)
+                        deadlines[source] = due
                 if interested.is_set():
                     try:
-                        publish(await services.list())
+                        publish(await services.list(use_last=True))
                     except (ApiError, OSError) as error:
                         LOG.warning('Docker event snapshot failed: %s', type(error).__name__)
         finally:
+            services.on_change = None
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)

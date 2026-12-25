@@ -73,7 +73,7 @@ class ServiceTests(CoreTest):
         self.assertEqual(calls(), 3)
         await self.action()
         await self.request('GET', '/services', headers=self.headers)
-        self.assertEqual(calls(), 8)
+        self.assertEqual(calls(), 6)
         result = await self.request('GET', '/services/' + quote(SERVICE, safe='') + '/logs?lines=3000',
                                     headers=self.headers)
         self.assertEqual(len(result['text']), LOG_LIMIT)

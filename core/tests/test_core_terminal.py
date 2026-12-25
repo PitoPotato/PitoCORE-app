@@ -28,6 +28,20 @@ class TerminalStartTests(unittest.IsolatedAsyncioTestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.files = Files(Config(self.root / 'private', roots=(self.root,)))
 
+    async def test_periodic_snapshot_batches_sessions_and_panes_without_starting_tmux(self):
+        runner = AsyncMock(return_value=(0, 's\t$1\t1\t0\t1\t2\t3\tdemo\n'
+                                           'p\t$1\t@0\t%0\t0\t0\t1\t1\t0\t0\t2\t0\t0\t4\tmain\tmain\t/\tclaude'))
+        terminal = Terminal(self.files, runner=runner)
+        sessions, panes = await terminal.event_snapshot()
+        self.assertEqual(sessions[0]['id'], '$1')
+        self.assertEqual((panes[0]['id'], panes[0]['server']), ('%0', 3))
+        runner.assert_awaited_once()
+        command = runner.await_args.args
+        self.assertIn('-N', command)
+        self.assertEqual(command[command.index(';') + 1], 'list-panes')
+        runner.return_value = 1, 'no server running'
+        self.assertEqual(await terminal.event_snapshot(), ([], []))
+
     def runner(self, scope_failure=None, mouse_failure=None):
         calls, sessions = [], []
 

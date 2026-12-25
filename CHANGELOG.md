@@ -1,5 +1,24 @@
 # Changes
 
+## 0.9.0
+
+- Choose how the app looks. Four styles for the whole app: water glass, color tiles, one sheet and minimal. Then a layout for
+  each part: Home, Overview, Docker, the sidebar, Files, Terminal, AI, Alerts and System. Any layout goes with any style.
+- The app asks once, step by step and with a drawing of each choice, before it opens for the first time or after this
+  update. Everything can be changed later in Settings, under Appearance, which now also holds the colors.
+- Fine-tuning, next to the styles in Settings, for the small things: readings as water orbs, rings, dials, columns, segments,
+  bars, a line of the past or only numbers, apart for Home and Overview; what Home shows; how AI usage, containers, small
+  charts and icons are drawn; corners, spacing, background and shadows. Each choice has a sample.
+- Home and Overview are redesigned. Home shows what needs you, every machine, open AI sessions and what is left of the AI
+  plans. Overview shows the readings, long-term monitoring, containers with their memory and terminal sessions.
+- The sidebar shows icons, icons with names, or a bar at the bottom of the window.
+- Marking all alerts as read and clearing them is at the top of the Alerts page.
+- The current machine has a card of its own in the Windows sidebar, apart from the sections of that machine.
+- "Pair a new machine" on Windows holds both directions: pairing with a PC or server, and letting a phone control this PC.
+- The app and the core do less while idle. The core asks Docker, tmux and the update source less often. A minimized or hidden
+  Windows app stops refreshing its pages and asks each machine once a minute, and live logs catch up when shown again.
+- Files ending in `.dpapi` count as sensitive and ask before they open.
+
 ## 0.8.0
 
 - New Android widget in four sizes (2x1, 4x1, 2x2, 4x2) and four styles: rings, pulse, water tubes and water orbs. Choose

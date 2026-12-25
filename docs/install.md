@@ -66,8 +66,8 @@ Serve address. You can run Setup again later to add this. The PC must be on and 
 1. In the app choose **Pair a new machine** and scan the QR code, or paste the `pitocore://pair` link. It lasts 5 minutes.
 2. App and machine both show six digits. If they match, type `yes` on the machine.
 
-**Windows PC:** open PitoCORE on the PC, press **Let a phone control this PC** on the main
-page and scan the code. No command is needed. If the core is missing, off or old, the app has a button for it there.
+**Windows PC:** open PitoCORE on the PC, press **Pair a new machine**, choose
+**Let a phone control this PC** and scan the code. No command is needed. If the core is missing, off or old, the app has a button for it there.
 
 To pair another device with a Linux machine later:
 

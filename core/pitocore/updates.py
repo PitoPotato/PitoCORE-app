@@ -183,15 +183,21 @@ def add_release(root, folder):
 
 
 class Updates:
-    def __init__(self, config, alerts, jobs, runner=run, clock=time.monotonic, wall=time.time, *, loopback=False):
+    def __init__(self, config, alerts, jobs, runner=run, clock=time.monotonic, wall=time.time, *, loopback=False,
+                 events=None):
         self.config, self.alerts, self.run = config, alerts, runner
         self.jobs, self.clock, self.wall = jobs, clock, wall
+        self.events = events
         self.folder = config.data_dir / 'updates'
         self.root = config.data_dir / 'releases'
         self.windows = sys.platform == 'win32'
         self.lock = asyncio.Lock()
         self.scan_lock = asyncio.Lock()
         self.public_lock = asyncio.Lock()
+        self.problem_lock = asyncio.Lock()
+        self.problem_due = float('-inf')
+        self.last_problem = self.failed_status = None
+        self.update_status = {}
         self.scan_due = float('-inf')
         self.recover_due = float('-inf')
         self.windows_recovery_due = float('-inf')
@@ -229,6 +235,15 @@ class Updates:
 
     def _windows_install(self):
         return updater.windows_install(Path(sys.prefix).resolve(), self.config.port, sys._base_executable)
+
+    async def installation_problem(self, status=None, *, fresh=False):
+        async with self.problem_lock:
+            failed = status if status and status.get('state') in ('failed', 'rolled_back') else None
+            if fresh or self.clock() >= self.problem_due or failed != self.failed_status:
+                self.last_problem = await self.problem()
+                self.problem_due = self.clock() + 600
+                self.failed_status = failed
+            return self.last_problem
 
     async def problem(self):
         if problem := self._platform_problem():
@@ -318,6 +333,7 @@ class Updates:
                 await self.alert()
 
     async def alert(self):
+        self.announce()
         core, _ = self._offer()
         if core and version(core['version']) > version(VERSION):
             await self.alerts.set('core_update', 'core', 'info', 'A core update is available',
@@ -325,12 +341,22 @@ class Updates:
         else:
             await self.alerts.clear('core_update', 'core')
 
+    def announce(self):
+        if self.events is None:
+            return
+        core, source = self._offer()
+        versions = [row[1]['version'] for row in self.rows]
+        self.events.publish('updates', {
+            'releases': versions, 'core': core['version'] if core else None, 'source': source,
+            'state': self.update_status.get('state'), 'finished': self.update_status.get('finished'),
+        }, snapshot=True)
+
     async def get(self, platform=None):
         if platform not in (None, 'android', 'windows'):
             raise bad('platform must be android or windows')
         rows, status = await asyncio.gather(self.scan(requested=True), self.recover())
         core, source = self._offer()
-        problem = await self.problem()
+        problem = await self.installation_problem(status)
         available = core['version'] if core and version(core['version']) > version(VERSION) else None
         result = {'core': dict(version=VERSION, available=available, notes=core['notes'] if available else None,
                                source=source if available else None,
@@ -440,7 +466,7 @@ class Updates:
         except ValueError as error:
             raise bad(str(error)) from None
         async with self.lock:
-            if await self.problem():
+            if await self.installation_problem(fresh=True):
                 message = ('Core updates require the recorded Windows setup and its running sign-in task'
                            if self.windows else 'Core updates require a Linux systemd user service and virtual environment')
                 raise ApiError(409, 'update_unsupported', message)
@@ -479,6 +505,8 @@ class Updates:
                     await disk_work(self._failed_launch, error.message)
                 # A timeout leaves the queued state intact. The unit may already own it.
                 raise
+            self.update_status = {'state': 'updating'}
+            self.announce()
             return {'state': 'updating', 'version': requested}
 
     async def _queue(self, release, machine_id, wheel):
@@ -505,7 +533,9 @@ class Updates:
         if self.lock.locked():
             return await asyncio.to_thread(updater.status, self.folder)
         async with self.lock:
-            return await self._recover()
+            self.update_status = await self._recover()
+            self.announce()
+            return self.update_status
 
     def _clean_finished(self):
         try:

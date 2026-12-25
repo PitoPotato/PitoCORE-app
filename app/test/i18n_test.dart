@@ -447,7 +447,7 @@ void main() {
       await tester.idle();
       await tester.pump();
       expect(slow.started, isTrue);
-      expect(nav.settings, 1);
+      expect(nav.settings, 2);
       expect(find.text('Language'), findsNothing);
       expect(find.text('Ngôn ngữ'), findsOneWidget);
       expect(find.text('Tiếng Việt'), findsOneWidget);

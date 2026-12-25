@@ -54,6 +54,7 @@ class ClaudeRemote:
         self.config, self.state, self.terminal = config, state, terminal
         self.lock = asyncio.Lock()
         self.rows = {}
+        self.readings = {}
         self.cache = {}
         self.until = 0
         self.program = None
@@ -98,8 +99,8 @@ class ClaudeRemote:
             i = min(row['attempt'], len(DELAYS) - 1)
             row.update(attempt=i + 1, due=self.state.clock() + DELAYS[i])
 
-    async def check(self, path, row, start=False):
-        terminal, text = await self.terminal.remote_screen(row['marker'])
+    async def check(self, path, row, start=False, reading=None):
+        terminal, text = await self.terminal.remote_screen(row['marker']) if reading is None else reading
         state, url = classify(text)
         if terminal:
             self.mark(row, state)
@@ -111,6 +112,8 @@ class ClaudeRemote:
         if not start and (row['due'] is None or row['due'] > self.state.clock()):
             self.retry(row)
             return None, None
+        if reading is not None:
+            return await self.check(path, row, start=start)
         row['due'] = None
         info = await self.info()
         if not info['installed']:
@@ -137,6 +140,7 @@ class ClaudeRemote:
             if path not in self.rows and len(self.rows) >= 64:
                 raise ApiError(409, 'folder_limit', 'Too many Remote Control folders')
             row = self.rows.setdefault(path, dict(marker=secrets.token_hex(16)))
+            self.readings.pop(path, None)
             if not data['on']:
                 await self.terminal.remote_screen(row['marker'], stop=True)
             row.update(wanted=data['on'], due=None, attempt=0)
@@ -154,16 +158,36 @@ class ClaudeRemote:
                 return
             result = []
             before = json.dumps(self.rows)
+            now = self.state.clock()
+            paths = {}
+            markers = set()
             for path, row in self.rows.items():
                 try:
                     if await asyncio.to_thread(folder, self.terminal.files, path) != path:
                         continue
                 except ApiError:
                     continue
+                paths[path] = row
+                last = self.readings.get(path)
+                if row['wanted'] and (row['state'] != 'on' or row['due'] is not None or last is None
+                                      or not 0 <= now - last[0] < 15):
+                    markers.add(row['marker'])
+            try:
+                screens = await self.terminal.remote_screens(markers) if markers else {}
+            except (ApiError, OSError) as error:
+                screens = dict.fromkeys(markers, error)
+            for path, row in paths.items():
                 terminal = url = None
                 if row['wanted']:
                     try:
-                        terminal, url = await self.check(path, row)
+                        if row['marker'] in screens:
+                            screen = screens[row['marker']]
+                            if isinstance(screen, Exception):
+                                raise screen
+                            terminal, url = await self.check(path, row, reading=screen)
+                            self.readings[path] = now, terminal, url
+                        else:
+                            _, terminal, url = self.readings[path]
                     except (ApiError, OSError):
                         self.mark(row, 'failed')
                 result.append(dict(folder=path, wanted=row['wanted'], state=row['state'], since=row['since'],

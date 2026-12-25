@@ -5,7 +5,8 @@
 #include <windows.h>
 
 // Serves the "pitocore/device" channel: keys kept by Windows, the file dialog and the desktop.
-void RegisterDevice(flutter::BinaryMessenger* messenger, HWND window);
+void RegisterDevice(flutter::BinaryMessenger* messenger, HWND window, bool visible);
+void TellWindowVisibility(bool visible);
 
 // Calls |method| of the app without arguments.
 void TellApp(const char* method);

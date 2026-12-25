@@ -65,7 +65,7 @@ chạy lại bộ cài sau này để thêm phần này. PC phải đang bật v
 1. Trong app, chọn **Ghép máy mới**, quét mã QR hoặc dán liên kết `pitocore://pair`. Mã dùng được 5 phút.
 2. App và máy chủ cùng hiện sáu số. Nếu giống nhau, gõ `yes` trên máy chủ.
 
-**PC Windows:** mở PitoCORE trên PC, bấm **Cho điện thoại điều khiển PC này** ở Trang chính rồi quét mã. Không cần gõ lệnh.
+**PC Windows:** mở PitoCORE trên PC, bấm **Ghép máy mới**, chọn **Cho điện thoại điều khiển PC này** rồi quét mã. Không cần gõ lệnh.
 Nếu lõi chưa cài, đang tắt hoặc cũ, app có nút để xử lý ngay tại đó.
 
 Ghép thêm thiết bị với máy Linux sau này:

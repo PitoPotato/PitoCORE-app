@@ -19,6 +19,7 @@ import 'screens/machines.dart';
 import 'screens/notices.dart';
 import 'screens/updates.dart';
 import 'ui/common.dart';
+import 'ui/details.dart';
 import 'ui/glass.dart';
 import 'ui/nav.dart';
 import 'ui/shell.dart';
@@ -104,17 +105,28 @@ class _PitoAppState extends State<PitoApp> {
     }
   }
 
+  void _lifecycleChanged(AppLifecycleState state) {
+    if (!Platform.isAndroid) return;
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+      widget.state.pageVisible.value = false;
+      widget.state.setActive(false);
+    }
+    if (state == AppLifecycleState.resumed) {
+      widget.state.setActive(true);
+      widget.state.pageVisible.value = true;
+      _askOnce();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
-    _life = AppLifecycleListener(onExitRequested: () async => await _mayLeave() ? AppExitResponse.exit : AppExitResponse.cancel, onStateChange: (state) {
-      if (!Platform.isAndroid) return;
-      if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) widget.state.setActive(false);
-      if (state == AppLifecycleState.resumed) {
-        widget.state.setActive(true);
-        _askOnce();
-      }
-    });
+    _life = AppLifecycleListener(
+        onExitRequested: () async => await _mayLeave() ? AppExitResponse.exit : AppExitResponse.cancel,
+        onStateChange: _lifecycleChanged);
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+      _lifecycleChanged(AppLifecycleState.resumed);
+    }
     widget.state.mayInstall = _mayLeave;
     widget.state.reviewRequest = (machine, request) => unawaited(_review(machine, request));
     widget.state.openAlerts = () => _nav.open(Section.alerts);
@@ -234,7 +246,7 @@ class _PitoAppState extends State<PitoApp> {
                 final media = MediaQuery.of(context), prefs = Scope.of(context).prefs;
                 return MediaQuery(
                     data: media.copyWith(textScaler: TextScaler.linear(media.textScaler.scale(14) / 14 * prefs.text)),
-                    child: Look(hue: Hue.orange, only: Hue.named(prefs.hue), motion: prefs.motion, child: child!));
+                    child: Look(hue: Hue.orange, only: Hue.named(prefs.hue), motion: prefs.motion, style: Style.named(prefs.style), finish: finishOf(prefs), child: child!));
               },
               home: const AnnotatedRegion(value: SystemUiOverlayStyle.light, child: Shell())))));
 }

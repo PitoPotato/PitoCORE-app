@@ -1,8 +1,11 @@
-import 'dart:async';
+import 'dart:math' show min;
 
 import 'package:flutter/widgets.dart';
 
+import '../core/app_state.dart';
 import '../core/i18n.dart';
+import '../core/page_work.dart';
+import 'details.dart';
 
 /// The colours of areas and machines. Green, yellow and red are kept for states.
 enum Hue {
@@ -40,9 +43,46 @@ enum Hue {
   static Hue? named(String? name) => values.where((h) => h.name == name).firstOrNull;
 }
 
-/// The colour of this part of the app and how much of it moves.
+/// How every surface of the app is drawn. The layout of a page is chosen apart from it, see `layouts.dart`.
+enum Style {
+  /// Clear glass.
+  water,
+
+  /// A pane is a tile in the colour of its area.
+  tiles,
+
+  /// One sheet of glass with thin rules instead of panes.
+  sheet,
+
+  /// Flat cards without light. Only readings and icons have a colour.
+  plain;
+
+  String get title => switch (this) {
+      water => tr('Water glass'),
+      tiles => tr('Color tiles'),
+      sheet => tr('One sheet'),
+      plain => tr('Minimal'),
+    };
+
+  String get detail => switch (this) {
+      water => tr('Clear glass, readings as drops of water'),
+      tiles => tr('A color for each subject, large numbers'),
+      sheet => tr('Tables and charts on one sheet of glass'),
+      plain => tr('Flat cards and clear words, color only where it says something'),
+    };
+
+  /// Whether a pane is only a part of the page, with a rule above it.
+  bool get flat => this == sheet;
+
+  static Style named(Object? name) => values.where((s) => s.name == name).firstOrNull ?? water;
+}
+
+/// The small choices about surfaces, see `details.dart`.
+typedef Finish = ({Kind icons, Kind corners, Kind ground, bool tight, bool glow});
+
+/// The colour of this part of the app, how it is drawn and how much of it moves.
 class Look extends InheritedWidget {
-  const Look({super.key, required this.hue, this.only, this.motion = 2, required super.child});
+  const Look({super.key, required this.hue, this.only, this.motion = 2, this.style = Style.water, this.finish = _finish, required super.child});
 
   final Hue hue;
 
@@ -52,6 +92,11 @@ class Look extends InheritedWidget {
   /// 0 is still, 1 only fades, 2 is everything.
   final int motion;
 
+  final Style style;
+  final Finish finish;
+
+  static const Finish _finish =
+      (icons: Kind.disc, corners: Kind.round, ground: Kind.light, tight: false, glow: true);
   static const _plain = Look(hue: Hue.orange, child: SizedBox.shrink());
 
   static Look _of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<Look>() ?? _plain;
@@ -59,8 +104,29 @@ class Look extends InheritedWidget {
   /// The colour to draw with. A person's single colour wins over [asked].
   static Hue hueOf(BuildContext context, [Hue? asked]) {
     final look = _of(context);
-    return look.only ?? asked ?? look.hue;
+    return look.only ?? (look.style == Style.plain ? Hue.slate : asked ?? look.hue);
   }
+
+  /// The colour of something that is told by its colour, such as a reading or an icon. It stays in every style.
+  static Hue signOf(BuildContext context, [Hue? asked]) => _of(context).only ?? asked ?? _of(context).hue;
+
+  /// The single colour of the whole app, if the person chose one.
+  static Hue? onlyOf(BuildContext context) => _of(context).only;
+
+  static Style styleOf(BuildContext context) => _of(context).style;
+
+  static Finish finishOf(BuildContext context) => _of(context).finish;
+
+  /// [roomy], or [tight] where the person wants more on the screen.
+  static double space(BuildContext context, double roomy, double tight) => finishOf(context).tight ? tight : roomy;
+
+  /// Stays round, whatever corners the person likes.
+  static const disc = 1000.0;
+
+  /// The corners of [radius] as the person likes them.
+  static double corner(BuildContext context, double radius) => radius == disc
+      ? radius
+      : min(radius, switch (finishOf(context).corners) { Kind.soft => 14, Kind.square => 4, _ => radius });
 
   static int motionOf(BuildContext context) => MediaQuery.disableAnimationsOf(context) ? 0 : _of(context).motion;
 
@@ -68,7 +134,7 @@ class Look extends InheritedWidget {
       motionOf(context) == 0 ? Duration.zero : Duration(milliseconds: milliseconds);
 
   @override
-  bool updateShouldNotify(Look old) => old.hue != hue || old.only != only || old.motion != motion;
+  bool updateShouldNotify(Look old) => old.hue != hue || old.only != only || old.motion != motion || old.style != style || old.finish != finish;
 }
 
 /// Gives a part of the app its colour.
@@ -81,7 +147,7 @@ class Tinted extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final look = Look._of(context);
-    return hue == null ? child : Look(hue: hue!, only: look.only, motion: look.motion, child: child);
+    return hue == null ? child : Look(hue: hue!, only: look.only, motion: look.motion, style: look.style, finish: look.finish, child: child);
   }
 }
 
@@ -181,19 +247,20 @@ class Beat extends StatefulWidget {
 
 class _BeatState extends State<Beat> with SingleTickerProviderStateMixin {
   late final _run = AnimationController(vsync: this, duration: const Duration(milliseconds: 800));
-  Timer? _timer;
+  PageWork? _work;
 
   void _set() {
     final on = widget.on && Look.motionOf(context) == 2;
     if (!on) {
-      _timer?.cancel();
-      _timer = null;
+      _work?.dispose();
+      _work = null;
       _run.value = 0;
     } else {
-      _timer ??= Timer.periodic(const Duration(seconds: 6), (_) {
-        final life = WidgetsBinding.instance.lifecycleState;
-        if (life == null || life == AppLifecycleState.resumed) _run.forward(from: 0);
-      });
+      _work ??= PageWork(Scope.pageVisibilityOf(context), every: const Duration(seconds: 6),
+          tick: () {
+            final life = WidgetsBinding.instance.lifecycleState;
+            if (life == null || life == AppLifecycleState.resumed) _run.forward(from: 0);
+          }, pause: () => _run.stop())..start();
     }
   }
 
@@ -211,7 +278,7 @@ class _BeatState extends State<Beat> with SingleTickerProviderStateMixin {
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _work?.dispose();
     _run.dispose();
     super.dispose();
   }

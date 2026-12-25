@@ -18,7 +18,7 @@ from .errors import ApiError, bad, missing
 
 SENSITIVE = ('.env', '.env.*', '.ssh', '.gnupg', '.secrets', '.aws', '.kube', '.docker', '.netrc', '.pgpass',
              '.git-credentials', '.kaggle', '*.pem', '*.key', '*.p12', '*.pfx', '*.jks', '*.keystore', '*.kdbx',
-             'id_rsa*', 'id_ed25519*', 'id_ecdsa*', 'auth.json', 'credentials', 'credentials.json', '*_history')
+             '*.dpapi', 'id_rsa*', 'id_ed25519*', 'id_ecdsa*', 'auth.json', 'credentials', 'credentials.json', '*_history')
 HARMLESS = ('.env.example', '.env.sample', '.env.template', '*.pub')
 SENSITIVE_PATTERN = re.compile('|'.join(map(fnmatch.translate, SENSITIVE)))
 HARMLESS_PATTERN = re.compile('|'.join(map(fnmatch.translate, HARMLESS)))

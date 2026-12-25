@@ -92,7 +92,7 @@ final _file = (FakeApi(machine, FakeDevice()).answers['/files/list']! as Json)['
 final places = <String, void Function(Nav)>{
   'main': (_) {},
   'alerts': (n) => n.section = Section.alerts,
-  for (final (i, name) in ['general', 'display', 'notices', 'machines', 'about', 'updates', 'keys'].indexed)
+  for (final (i, name) in ['general', 'looks', 'display', 'notices', 'machines', 'about', 'updates', 'keys'].indexed)
     'settings-$name': (n) {
       n.section = Section.settings;
       n.settings = i;
@@ -293,17 +293,76 @@ void main() {
       for (final place in ['main', 'settings-machines']) {
         final (state, _) = await show(tester, _wide, places[place]!);
         expect(find.byType(ScanItem), findsNothing);
-        await tester.ensureVisible(find.text('Let a phone control this PC'));
+        expect(find.text('Let a phone control this PC'), findsNothing);
         await shot(tester, 'windows-$place-phone');
+        await tester.tap(find.text('Pair a new machine'));
+        await settle(tester);
+        expect(find.byType(PairForm), findsOneWidget);
+        await shot(tester, 'windows-$place-pair');
         await tester.tap(find.text('Let a phone control this PC'));
         await settle(tester);
         expect(find.byType(PhoneForm), findsOneWidget);
+        expect(find.byType(PairForm), findsNothing);
         await shot(tester, 'windows-$place-phone-form');
         await finish(tester, state);
       }
     } finally {
       thisPc = ThisPc.new;
       debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('the pairing page of a PC fits every language', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    thisPc = _MissingLocalCore.new;
+    try {
+      for (final locale in languages.keys) {
+        final (state, _) = await show(tester, const Size(900, 640), (_) {}, locale: locale, text: 1.3);
+        await tester.tap(find.text(tr('Pair a new machine')));
+        await settle(tester);
+        await tester.tap(find.text(tr('Let a phone control this PC')));
+        await settle(tester);
+        expect(find.byType(PhoneForm), findsOneWidget);
+        await finish(tester, state);
+      }
+    } finally {
+      thisPc = ThisPc.new;
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('alerts are marked and cleared above a long list', (tester) async {
+    for (final size in [_phone, _wide]) {
+      final (state, _) = await show(tester, size, places['alerts']!);
+      state.alerts.addAll([
+        for (var i = 0; i < 40; i++) Alert(AlertKind.limit, 'Alert $i', 'homeserver', DateTime(2026, 12, 11)),
+      ]);
+      state.refreshed();
+      await settle(tester);
+      expect(tester.getRect(find.text('Clear all')).bottom, lessThan(260));
+      await shot(tester, '${size == _phone ? 'phone' : 'wide'}-alerts-long');
+      await tester.tap(find.text('Mark all as read'));
+      await settle(tester);
+      expect(state.unseen, 0);
+      await tester.tap(find.text('Clear all'));
+      await settle(tester);
+      await tester.tap(find.text('Delete'));
+      await settle(tester);
+      expect(state.alerts, isEmpty);
+      await finish(tester, state);
+    }
+  });
+
+  testWidgets('the current machine stands apart from its sections in the sidebar', (tester) async {
+    for (final (size, name) in [(const Size(1000, 800), 'narrow'), (_wide, 'wide')]) {
+      final (state, _) = await show(tester, size, places['overview']!);
+      final machine = find.bySemanticsLabel(RegExp('Current machine: homeserver'));
+      expect(machine, findsOneWidget);
+      await shot(tester, 'side-$name');
+      await tester.tap(machine);
+      await settle(tester);
+      expect(find.text('Choose machine'), findsOneWidget);
+      await finish(tester, state);
     }
   });
 
@@ -359,6 +418,7 @@ void main() {
 
   testWidgets('quick search finds without marks and shortcuts move around', (tester) async {
     final (state, nav) = await show(tester, _wide, (_) {}, locale: 'vi');
+    state.setPrefs((p) => p.layouts['side'] = 'names');
     Future<void> press(LogicalKeyboardKey key) async {
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
       await tester.sendKeyEvent(key);

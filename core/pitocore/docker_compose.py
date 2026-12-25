@@ -79,8 +79,9 @@ class Compose:
 
     async def overview(self):
         async def summary(source):
-            inventory = await self.docker.inventory(source)
-            version = (await self.docker.read(source, 'version', '--format', '{{.Server.Version}}')).strip()
+            inventory, version = await asyncio.gather(
+                self.docker.shared_inventory(source), self.docker.read(source, 'version', '--format', '{{.Server.Version}}'))
+            version = version.strip()
             projects = []
             for name, members in sorted(self.projects(inventory).items()):
                 paths, _ = self.inputs(members)
@@ -92,7 +93,7 @@ class Compose:
                         running=sum(item['State']['Status'] == 'running' for _, item in inventory)), projects
 
         sources = self.docker.services.sources
-        found, errors = await self.docker.services.source_results([(s.name, summary(s)) for s in sources.values()])
+        found, errors = await self.docker.read_sources(summary)
         messages = {row['source']: row['message'] for row in errors}
         return dict(sources=[
             dict(name=name, ok=name in found, message=messages.get(name), manage=source.manage,

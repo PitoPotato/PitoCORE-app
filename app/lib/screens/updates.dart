@@ -15,7 +15,7 @@ import '../ui/icons.dart';
 import '../ui/nav.dart';
 import '../ui/words.dart';
 
-const updatesPart = 5;
+const updatesPart = 6;
 
 String get _androidAsks => tr('Android will ask you to confirm before installing.');
 
@@ -109,6 +109,18 @@ class UpdatesPane extends StatefulWidget {
 
 class _UpdatesPaneState extends State<UpdatesPane> {
   final _starting = <String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final state = Scope.read(context);
+      for (final machine in state.machines) {
+        unawaited(state.liveOf(machine).loadUpdates());
+      }
+    });
+  }
 
   Future<void> _updateCore(Live live, String version) async {
     if (!await confirm(

@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -7,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/api.dart';
 import '../core/app_state.dart';
 import '../core/i18n.dart';
+import '../core/page_work.dart';
 import '../ui/agent.dart';
 import '../ui/code.dart';
 import '../ui/common.dart';
@@ -296,17 +296,18 @@ class _Elapsed extends StatefulWidget {
 }
 
 class _ElapsedState extends State<_Elapsed> {
-  late final Timer _timer;
+  late final PageWork _work;
 
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
+    _work = PageWork(Scope.pageVisibilityOf(context), resume: () => setState(() {}), every: const Duration(seconds: 1));
+    _work.start();
   }
 
   @override
   void dispose() {
-    _timer.cancel();
+    _work.dispose();
     super.dispose();
   }
 

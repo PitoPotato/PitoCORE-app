@@ -16,7 +16,7 @@ import '../ui/words.dart';
 import 'updates.dart' show updatesPart;
 import 'remedies.dart';
 
-const noticesPart = 2;
+const noticesPart = 3;
 
 Future<void> openNotices(Nav nav) => nav.go(() {
   nav.section = Section.settings;

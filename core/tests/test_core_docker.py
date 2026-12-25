@@ -4,12 +4,12 @@ import sys
 import unittest
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from aiohttp import ClientSession, TCPConnector
 
 from pitocore.config import Config, DockerSource
-from pitocore.docker import COMPOSE
+from pitocore.docker import COMPOSE, Docker
 from pitocore.http import CORE
 from pitocore.process import run
 from pitocore.services import Services
@@ -49,6 +49,7 @@ class FakeDocker:
         }.items()}
         self.items = {'app': container('app', INSTANCE, labels)}
         self.calls = []
+        self.ps_hosts = []
         self.warning = ''
         self.image_tags, self.retarget = ['latest'], False
         self.live, self.event_lines, self.event_attempts = set(), asyncio.Queue(), []
@@ -70,6 +71,8 @@ class FakeDocker:
     async def __call__(self, tool, host_flag, host, *args, **options):
         self.calls.append((args, options))
         command, *rest = args
+        if command == 'ps':
+            self.ps_hosts.append(host)
         if command == 'events':
             self.event_attempts.append((host, asyncio.get_running_loop().time()))
             if not host.endswith('offline') and self.local_available:
@@ -205,7 +208,7 @@ class DockerTests(CoreTest):
                 await asyncio.sleep(0.01)
 
         def reads():
-            return sum(args[0] == 'ps' for args, _ in self.fake.calls)
+            return sum(not host.endswith('offline') for host in self.fake.ps_hosts)
 
         async with self.client.ws_connect('/api/v1/events', headers=self.headers) as first:
             await self.service_event(first, lambda data: bool(data['services']))
@@ -215,8 +218,9 @@ class DockerTests(CoreTest):
                 self.assertTrue(all('type=container' in args and 'event=health_status' in args for args in events))
                 self.assertFalse(any('event=top' in args or 'event=exec_start' in args for args in events))
                 async with asyncio.timeout(5):
-                    while reads() < 4:
+                    while 'local' not in self.client.server.app[CORE].services.streaming:
                         await asyncio.sleep(0.01)
+                await asyncio.sleep(0.55)
                 before = reads()
                 for noise in ('top', 'exec_create: true', 'exec_start: true'):
                     self.fake.event_lines.put_nowait(noise)
@@ -228,7 +232,7 @@ class DockerTests(CoreTest):
                 for event in ('health_status: unhealthy', 'start', 'health_status: unhealthy'):
                     self.fake.event_lines.put_nowait(event)
                 await self.service_event(first, lambda data: any(row['health'] == 'unhealthy' for row in data['services']))
-                self.assertEqual(reads() - before, 4)
+                self.assertEqual(reads() - before, 1)
                 await first.close()
                 state['Status'] = 'exited'
                 self.fake.event_lines.put_nowait('die')
@@ -590,6 +594,96 @@ class DockerTests(CoreTest):
 
 
 original_resolve = Path.resolve
+
+
+class DockerReadTests(unittest.IsolatedAsyncioTestCase):
+    async def test_list_retries_only_the_busy_source_and_does_not_cache_its_last_read(self):
+        busy, quiet = (DockerSource(name, 'unix:///fake/' + name) for name in ('busy', 'quiet'))
+        services = Services(Config(Path('.'), docker=(busy, quiet)))
+        reads = {'busy': 0, 'quiet': 0}
+
+        async def read(source):
+            name = source.name
+            reads[name] += 1
+            if name == 'busy':
+                services.invalidate(name)
+            return [dict(name=name, detail=reads[name], ok=True, project=None)]
+
+        with patch.object(services, '_containers', side_effect=read):
+            result = await asyncio.wait_for(services.list(), 2)
+        self.assertEqual(reads, {'busy': 3, 'quiet': 1})
+        self.assertEqual([row['detail'] for row in result['services']], [3, 1])
+        self.assertNotIn('busy', services.cache)
+
+    async def test_inventory_has_one_budget_for_list_and_inspect_invalidations(self):
+        source = DockerSource('busy', 'unix:///fake/busy')
+        services = Services(Config(Path('.'), docker=(source,)))
+        docker = Docker(services, None, None, None, jobs=object())
+        reads = 0
+
+        async def listed(source):
+            nonlocal reads
+            reads += 1
+            services.invalidate(source.name)
+            return [dict(name='app', instance=INSTANCE, detail=reads)]
+
+        async def inspected(source, kind, ids):
+            services.invalidate(source.name)
+            return [dict(Id=INSTANCE, Name='/app')]
+
+        with patch.object(services, '_containers', side_effect=listed) as listing, \
+                patch.object(docker, 'inspect', side_effect=inspected) as inspection:
+            found, errors = await asyncio.wait_for(docker.read_sources(docker.shared_inventory), 2)
+        self.assertEqual((listing.await_count, inspection.await_count), (3, 3))
+        self.assertEqual(errors, [])
+        self.assertEqual(found['busy'][0][0]['detail'], 3)
+        self.assertNotIn('busy', services.cache)
+
+    async def test_lists_age_by_stream_health_and_invalidate_one_source(self):
+        first, second = (DockerSource(name, 'unix:///fake/' + name) for name in ('first', 'second'))
+        now = 0
+        services = Services(Config(Path('.'), docker=(first, second)), clock=lambda: now)
+        services.streaming.update(services.sources)
+        with patch.object(services, '_containers', AsyncMock(return_value=[])) as read:
+            await services.list()
+            for now in (15, 30, 45):
+                await services.list()
+            self.assertEqual(read.await_count, 2)
+            services.invalidate(first.name)
+            await services.list(use_last=True)
+            self.assertEqual(read.await_count, 3)
+            self.assertEqual(read.await_args.args, (first,))
+            services.streaming.remove(first.name)
+            services.invalidate(first.name)
+            await services.list()
+            now += 2
+            await services.list()
+            self.assertEqual(read.await_count, 5)
+
+    async def test_inventory_joins_readers_and_discards_an_invalidated_read(self):
+        source = DockerSource('first', 'unix:///fake/docker')
+        services = Services(Config(Path('.'), docker=(source,)))
+        docker = Docker(services, None, None, None, jobs=object())
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def inventory(*args, **kwargs):
+            if read.await_count == 1:
+                entered.set()
+                await release.wait()
+                return ['old']
+            return ['new']
+
+        with patch.object(docker, 'inventory', AsyncMock(side_effect=inventory)) as read:
+            first = asyncio.create_task(docker.read_sources(docker.shared_inventory))
+            await entered.wait()
+            second = asyncio.create_task(docker.read_sources(docker.shared_inventory))
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            self.assertEqual(read.await_count, 1)
+            services.invalidate(source.name)
+            release.set()
+            self.assertEqual(await asyncio.gather(first, second), [({'first': ['new']}, [])] * 2)
+            self.assertEqual(read.await_count, 2)
 
 
 class DockerConfigTests(unittest.TestCase):

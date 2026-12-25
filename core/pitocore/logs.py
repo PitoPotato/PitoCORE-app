@@ -113,7 +113,7 @@ async def live(ws, services, filters, authorize):
             page = await collect(services, **(filters | dict(since=start, until=end, lines=min(filters['lines'], 500))))
             start = end
             await authorize()
-            await asyncio.wait_for(ws.send_json(page), 4)
+            await asyncio.wait_for(ws.send_json(page | {'until': end}), 4)
 
     tasks = [asyncio.create_task(f()) for f in (listen, send)]
     try:

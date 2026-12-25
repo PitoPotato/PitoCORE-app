@@ -55,7 +55,7 @@ void main() {
           'finished': DateTime(2026, 12, 24, 12).millisecondsSinceEpoch / 1000,
         },
       };
-      nav.settings = 2;
+      nav.settings = 3;
       addTearDown(() async {
         await tester.pumpWidget(const SizedBox());
         state.dispose();

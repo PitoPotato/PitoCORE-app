@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -10,6 +11,7 @@ import '../core/app_state.dart';
 import '../core/app_updates.dart' show publicSource, repository;
 import '../core/group_protocol.dart';
 import '../core/live.dart';
+import '../core/page_work.dart';
 import '../core/pairing.dart';
 import '../ui/common.dart';
 import '../ui/glass.dart';
@@ -51,7 +53,8 @@ class _WakePrompt extends StatefulWidget {
 }
 
 class _WakePromptState extends State<_WakePrompt> {
-  Timer? _poll, _deadline;
+  PageWork? _poll;
+  Timer? _deadline;
   var _busy = false, _probing = false;
   String Function()? _status;
 
@@ -62,7 +65,8 @@ class _WakePromptState extends State<_WakePrompt> {
   }
 
   void _cancel() {
-    _poll?.cancel();
+    _poll?.dispose();
+    _poll = null;
     _deadline?.cancel();
   }
 
@@ -103,7 +107,7 @@ class _WakePromptState extends State<_WakePrompt> {
       if (!mounted) return;
       setState(() => _status = () => tr('Wake signal sent via {machine}. Waiting for the machine…', {'machine': peer.api.machine.name}));
       _deadline = Timer(const Duration(minutes: 3), () => _finish(() => tr('The machine hasn\'t responded after 3 minutes.')));
-      _poll = Timer.periodic(const Duration(seconds: 4), (_) async {
+      _poll = PageWork(widget.app.pageVisible, every: const Duration(seconds: 4), resume: () async {
         if (_probing) return;
         _probing = true;
         try {
@@ -114,7 +118,7 @@ class _WakePromptState extends State<_WakePrompt> {
         } finally {
           _probing = false;
         }
-      });
+      })..start();
       return;
     }
     _finish(failure == null ? () => tr('No connected machine has permission to send a wake signal.') : failure.toString);
@@ -164,7 +168,8 @@ class RemoteScreenButton extends StatelessWidget {
 }
 
 /// A [link] comes from outside the app. With [scan], a phone goes straight to its camera.
-Future<void> pairMachine(BuildContext context, {String? link, bool scan = false}) async {
+/// On Windows the same place also lets a [phone] in.
+Future<void> pairMachine(BuildContext context, {String? link, bool scan = false, bool phone = false}) async {
   if (link != null && groupLink(link)) {
     try {
       // Joining trusts the other side's devices, also on machines paired later. A web page must not start that.
@@ -175,8 +180,66 @@ Future<void> pairMachine(BuildContext context, {String? link, bool scan = false}
     }
     return;
   }
-  await sheet<void>(context, title: tr('Pair a new machine'), builder: (_) => PairForm(link: link, scan: scan));
+  final both = defaultTargetPlatform == TargetPlatform.windows && link == null;
+  await sheet<void>(context,
+      title: tr('Pair a new machine'),
+      width: both ? 520 : 460,
+      builder: (_) => both ? _PairChoice(phone: phone) : PairForm(link: link, scan: scan));
 }
+
+/// Both directions of pairing on a PC. Leaving one ends what it had started.
+class _PairChoice extends StatefulWidget {
+  const _PairChoice({required this.phone});
+
+  final bool phone;
+
+  @override
+  State<_PairChoice> createState() => _PairChoiceState();
+}
+
+class _PairChoiceState extends State<_PairChoice> {
+  late var _phone = widget.phone;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget card(bool phone, Ico icon, String title) {
+      final on = _phone == phone;
+      final face = Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, spacing: 8, children: [
+            Icn(icon, size: 24, color: on ? null : Look.hueOf(context).light),
+            Text(title, textAlign: TextAlign.center, maxLines: 3, overflow: TextOverflow.ellipsis, style: strong),
+          ]));
+      return Expanded(
+          child: Tap(
+              onTap: () => setState(() => _phone = phone),
+              selected: on,
+              radius: 22,
+              child: on ? Lit(radius: 22, child: face) : Glass(radius: 22, child: face)));
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      IntrinsicHeight(
+          child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 10, children: [
+        card(false, Ico.server, tr('Pair with a PC or server')),
+        card(true, Ico.qr, tr('Let a phone control this PC')),
+      ])),
+      const SizedBox(height: 18),
+      _phone ? const PhoneChoice() : const PairForm(),
+    ]);
+  }
+}
+
+/// Shows a new PC how to let a phone in. Null where the app does not run on a PC.
+Widget? _phoneItem(BuildContext context) => defaultTargetPlatform != TargetPlatform.windows
+    ? null
+    : Item(
+        icon: Ico.qr,
+        title: tr('Let a phone control this PC'),
+        detail: tr('Show a QR code to pair in the app.'),
+        lines: 2,
+        end: const Icn(Ico.next),
+        onTap: () => pairMachine(context, phone: true));
 
 /// Scans the code that a PC or a server shows.
 class ScanItem extends StatelessWidget {
@@ -219,7 +282,7 @@ Future<void> pickMachine(BuildContext context) => sheet<void>(context, title: tr
             Navigator.pop(dialog);
             nav.go(() {
               nav.section = Section.settings;
-              nav.settings = 3;
+              nav.settings = machinesPart;
             });
           })),
           const SizedBox(width: 10),
@@ -274,6 +337,9 @@ Future<void> machineMenu(BuildContext context, Machine machine) async {
   }
 }
 
+/// The place of the paired machines in the settings.
+const machinesPart = 4;
+
 /// Every colour to pick from.
 class Swatches extends StatelessWidget {
   const Swatches(this.chosen, {super.key, required this.onPick});
@@ -321,7 +387,7 @@ class WelcomeScreen extends StatelessWidget {
                 const SizedBox(height: 16),
                 Act(tr('First steps'), icon: Ico.next, onTap: () => _guide(context)),
                 const SizedBox(height: 12),
-                if (phoneItem(context) case final item?) ...[
+                if (_phoneItem(context) case final item?) ...[
                   Block(hue: Hue.violet, children: [item]),
                   const SizedBox(height: 14),
                   Act(tr('Use machines already paired'), icon: Ico.qr, onTap: () => showNewDevice(context)),
@@ -521,7 +587,7 @@ class _PairFormState extends State<PairForm> {
             onTap: busy || _scanning ? null : _scan),
         const SizedBox(height: 10),
         if (problem != null) ...[problem, const SizedBox(height: 10)],
-        Text(tr('On the Windows PC, open PitoCORE and select "Let a phone control this PC" to show the code.'), style: small),
+        Text(tr('On the Windows PC, open PitoCORE and select "Pair a new machine" › "Let a phone control this PC" to show the code.'), style: small),
         const SizedBox(height: 16),
       ],
       _Step(1, onPhone ? tr('On a Linux server, run this command to show the code') : tr('Run this command on the server')),

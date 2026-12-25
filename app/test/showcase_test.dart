@@ -64,7 +64,7 @@ class _ShowApi extends FakeApi {
   _ShowApi(super.machine, super.device) {
     final pc = this.machine.id == _pc.id;
     final info = answers['/machine']! as Json;
-    info['core'] = {'version': '0.8.0', 'platform': pc ? 'windows' : 'linux', 'features': ['docker', 'agents', 'jobs', 'group', 'alert_events', 'codex_chat', 'claude_remote', 'ai_usage', 'projects']};
+    info['core'] = {'version': '0.9.0', 'platform': pc ? 'windows' : 'linux', 'features': ['docker', 'agents', 'jobs', 'group', 'alert_events', 'codex_chat', 'claude_remote', 'ai_usage', 'projects']};
     answers.addAll(_chat);
     if (pc) {
       info
@@ -118,8 +118,7 @@ class _ShowApi extends FakeApi {
     answers['/docker/containers/docker%3Adocker%3Awebshop-web'] = web;
     final services = ((answers['/services']! as Json)['services'] as List).cast<Json>();
     (answers['/services']! as Json)['services'] = [
-      for (final name in ['immich', 'jellyfin', 'nextcloud', 'webshop', 'vaultwarden', 'caddy'])
-        {...services.first, 'id': 'docker:x:$name', 'name': name},
+      for (final item in all) {...services.first, ...item, 'ok': true},
     ];
     final files = answers['/files/list']! as Json, entries = (files['entries'] as List).cast<Json>();
     Json file(String name, String like, {int? size}) => {
@@ -206,6 +205,8 @@ void main() {
     ('phone-overview', phone, (n) => n.section = Section.overview),
     ('phone-alerts', phone, (n) => n.section = Section.alerts),
     ('wide-home', wide, (_) {}),
+    for (final style in ['water', 'tiles', 'sheet', 'plain']) ('style-$style', wide, (_) {}),
+    ('wide-looks', wide, (n) => n..section = Section.settings..settings = 1),
     ('wide-overview', wide, (n) => n.section = Section.overview),
     ('wide-docker', wide, (n) => n..section = Section.docker..service = 'docker:docker:webshop-web'),
     ('wide-files', wide, (n) => n..section = Section.files..file = ((_ShowApi(machine, FakeDevice()).answers['/files/list']! as Json)['entries'] as List).cast<Json>().firstWhere((e) => e['name'] == 'docker-compose.yml')),
@@ -219,6 +220,7 @@ void main() {
       addTearDown(tester.view.reset);
       final state = AppState(FakeDevice(), NoFile(), '', connect: _ShowApi.new);
       state.prefs.tips = false;
+      if (name.startsWith('style-')) state.prefs.style = name.substring(6);
       state.machines.addAll([machine, _pc]);
       if (name != 'phone-alerts') state.alerts.add(Alert(AlertKind.agent, 'Claude Code is waiting for you', 'homeserver', DateTime.now()));
       if (name == 'phone-alerts') {

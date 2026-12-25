@@ -264,6 +264,8 @@ class NativeDevice implements Device {
   @override
   set onRuntime(FutureOr<void> Function(Map<Object?, Object?> event) handler) =>
       _on('runtime', (event) => handler(event as Map<Object?, Object?>));
+
+  Future<bool> windowVisible() async => await _channel.invokeMethod<bool>('windowVisible') ?? true;
 }
 
 /// Windows gives the bare point (x, y). The core expects a SubjectPublicKeyInfo.

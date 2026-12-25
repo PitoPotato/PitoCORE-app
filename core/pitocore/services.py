@@ -16,6 +16,7 @@ ACTIONS = ('start', 'stop', 'restart')
 CONTAINER_ID = re.compile(r'[0-9a-f]{64}')
 LOG_LIMIT = 1024 * 1024
 LIST_LIMIT = 1000
+READ_ATTEMPTS = 3
 CONTAINER_EVENTS = ('create', 'destroy', 'die', 'health_status', 'pause', 'rename', 'restart', 'start', 'stop', 'unpause')
 EVENT_JOIN = 0.5
 EVENT_RETRY = 1
@@ -28,9 +29,12 @@ class Services:
         self.config, self.run = config, runner
         self.sources = {d.name: d for d in config.docker}
         self.busy = set()
-        self.clock, self.cache, self.expires = clock, None, 0
-        self.refresh = asyncio.Lock()
-        self.generation = 0
+        self.clock = clock
+        self.cache = {}
+        self.refresh = {name: asyncio.Lock() for name in (*self.sources, None)}
+        self.generation = dict.fromkeys(self.sources, 0)
+        self.units_generation = 0
+        self.on_change = None
         self.event_errors = {}
         self.streaming = set()
         self.on_stop = None
@@ -84,8 +88,12 @@ class Services:
     @staticmethod
     async def source_results(jobs):
         results = await asyncio.gather(*(job for _, job in jobs), return_exceptions=True)
+        return Services._source_results((name, result) for (name, _), result in zip(jobs, results))
+
+    @staticmethod
+    def _source_results(results):
         found, errors = {}, []
-        for (name, _), result in zip(jobs, results):
+        for name, result in results:
             if isinstance(result, ApiError):
                 errors.append({'source': name, 'message': result.message})
             elif isinstance(result, (ValueError, KeyError, TypeError)):
@@ -95,6 +103,19 @@ class Services:
             else:
                 found[name] = result
         return found, errors
+
+    async def read_snapshots(self, readers, generation):
+        # Each reader makes one attempt. Keep the budget here so retries cannot multiply.
+        results, seen = {}, {}
+        attempts = dict.fromkeys(readers, 0)
+        while names := [name for name in readers if attempts[name] < READ_ATTEMPTS
+                        and seen.get(name) != generation(name)]:
+            for name in names:
+                attempts[name] += 1
+                seen[name] = generation(name)
+            batch = await asyncio.gather(*(readers[name]() for name in names), return_exceptions=True)
+            results.update(zip(names, batch))
+        return self._source_results((name, results[name]) for name in readers)
 
     @staticmethod
     def _service_list(services, errors):
@@ -106,23 +127,36 @@ class Services:
         return errors + [dict(source=name, message=message) for name, message in self.event_errors.items()
                          if name not in failed]
 
-    async def event_list(self):
-        found, errors = await self.source_results([('systemd', self._units())])
-        cached = self.cache or {'services': [], 'errors': []}
-        return self._service_list([s for s in cached['services'] if s['kind'] == 'docker'] + found.get('systemd', []),
-                                  self._stream_errors([e for e in cached['errors'] if e['source'] != 'systemd'] + errors))
+    async def _cached(self, slot, read, generation, ttl, use_last=False, fresh=False):
+        async with self.refresh[slot]:
+            previous = generation()
+            entry = self.cache.get(slot)
+            if not fresh and entry is not None and (use_last or self.clock() < entry[0]):
+                result = entry[1]
+            else:
+                try:
+                    result = await read()
+                except (ApiError, ValueError, KeyError, TypeError) as error:
+                    result = error
+                if previous == generation():
+                    self.cache[slot] = self.clock() + ttl(result), result
+            if isinstance(result, Exception):
+                raise result
+            return result
 
-    async def list(self):
-        async with self.refresh:
-            if self.cache is None or self.clock() >= self.expires:
-                generation = self.generation
-                jobs = [(s.name, self._containers(s)) for s in self.config.docker] + [('systemd', self._units())]
-                found, errors = await self.source_results(jobs)
-                self.cache = self._service_list([row for rows in found.values() for row in rows], errors)
-                self.expires = self.clock() + 2 if generation == self.generation else 0
-            return self.cache | {'errors': self._stream_errors(self.cache['errors'])}
+    async def container_rows(self, source, *, use_last=False, fresh=False):
+        name = source.name
+        return await self._cached(name, lambda: self._containers(source), lambda: self.generation[name],
+                                  lambda rows: 60 if name in self.streaming and not isinstance(rows, Exception) else 2,
+                                  use_last, fresh)
 
-    async def watch_docker(self, source, changed):
+    async def list(self, *, use_last=False):
+        readers = {s.name: lambda s=s: self.container_rows(s, use_last=use_last) for s in self.config.docker}
+        readers['systemd'] = lambda: self._cached(None, self._units, lambda: self.units_generation, lambda _: 2)
+        found, errors = await self.read_snapshots(readers, lambda name: self.generation.get(name, self.units_generation))
+        return self._service_list([row for rows in found.values() for row in rows], self._stream_errors(errors))
+
+    async def watch_docker(self, source):
         filters = ['--filter', 'type=container']
         for event in (*CONTAINER_EVENTS, 'kill'):
             filters.extend(('--filter', 'event=' + event))
@@ -132,7 +166,7 @@ class Services:
             if self.container_event and action in ('start', 'destroy', 'stop', 'kill', 'die'):
                 self.container_event(source.name, line)
             if action in CONTAINER_EVENTS or action == 'kill':
-                changed()
+                self.invalidate(source.name)
 
         loop = asyncio.get_running_loop()
         delay = EVENT_RETRY
@@ -146,8 +180,8 @@ class Services:
                 done, _ = await asyncio.wait((stream,), timeout=EVENT_JOIN)
                 if not done:
                     self.streaming.add(source.name)
-                if not done and self.event_errors.pop(source.name, None) is not None:
-                    changed()
+                    self.event_errors.pop(source.name, None)
+                    self.invalidate(source.name)
                 await stream
             except (ApiError, OSError):
                 pass
@@ -157,7 +191,7 @@ class Services:
                 await asyncio.gather(stream, return_exceptions=True)
             if source.name not in self.event_errors:
                 self.event_errors[source.name] = f'Docker "{source.name}" event stream is unavailable'
-                changed()
+                self.invalidate(source.name)
             if loop.time() - started >= 30:
                 delay = EVENT_RETRY
             await asyncio.sleep(delay)
@@ -187,9 +221,15 @@ class Services:
             raise ApiError(409, 'changed', 'The container changed. Refresh the list.')
         return current
 
-    def invalidate(self):
-        self.generation += 1
-        self.expires = 0
+    def invalidate(self, source):
+        if source is None:
+            self.units_generation += 1
+            self.cache.pop(None, None)
+        elif source in self.generation:
+            self.generation[source] += 1
+            self.cache.pop(source, None)
+            if self.on_change is not None:
+                self.on_change(source)
 
     @contextmanager
     def changing(self, service_id):
@@ -200,7 +240,8 @@ class Services:
             yield
         finally:
             self.busy.discard(service_id)
-            self.invalidate()
+            kind, _, rest = service_id.partition(':')
+            self.invalidate(rest.partition(':')[0] if kind == 'docker' else None)
 
     async def docker_action(self, source, name, instance, *command, arguments=()):
         current = await self.checked_instance(source, name, instance)

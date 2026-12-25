@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
 
 import 'api.dart';
@@ -28,8 +29,15 @@ class Prefs {
   /// 0 is still, 1 only fades, 2 is everything.
   int motion = 2;
 
-  /// Whether the side bar shows icons only.
-  bool compact = false;
+  /// How the app is drawn, and the layouts that differ from those of the style. The names are those of `ui/layouts.dart`.
+  String style = 'water';
+  Map<String, String> layouts = {};
+
+  /// The small choices that differ from the style and the layouts. The names are those of `ui/details.dart`.
+  Map<String, String> details = {};
+
+  /// Whether the person went through the looks once. A new installation and an update from an older version start there.
+  bool looked = true;
 
   /// Opens the app at the machine used last instead of the main page.
   bool startAtMachine = false;
@@ -55,7 +63,10 @@ class Prefs {
         'language': language,
         'hue': hue,
         'motion': motion,
-        'compact': compact,
+        'style': style,
+        'layouts': layouts,
+        'details': details,
+        'looked': looked,
         'start_at_machine': startAtMachine,
         'tips': tips,
         'tray': tray,
@@ -70,7 +81,12 @@ class Prefs {
     language = json['language'] as String? ?? 'vi';
     hue = json['hue'] as String?;
     motion = (json['motion'] as int? ?? motion).clamp(0, 2);
-    compact = json['compact'] as bool? ?? compact;
+    style = json['style'] as String? ?? style;
+    layouts = (json['layouts'] as Json?)?.cast<String, String>() ??
+        // Before there were layouts, the side bar was either collapsed or not.
+        {if (json['compact'] case final bool compact) 'side': compact ? 'icons' : 'names'};
+    details = (json['details'] as Json?)?.cast<String, String>() ?? {};
+    looked = json['looked'] == true;
     startAtMachine = json['start_at_machine'] as bool? ?? startAtMachine;
     tips = json['tips'] as bool? ?? tips;
     tray = json['tray'] as bool? ?? tray;
@@ -153,6 +169,7 @@ class AppState extends ChangeNotifier {
   Future<void> _writing = Future.value();
   Future<void> _languageChange = Future.value();
   var _active = true;
+  final pageVisible = ValueNotifier(true);
   bool background = false;
   Future<bool> Function()? mayInstall;
   void Function(String machine, String request)? reviewRequest;
@@ -184,6 +201,7 @@ class AppState extends ChangeNotifier {
           updates.announce();
         });
         if (!removed && (_active || background)) {
+          if (Platform.isWindows) live.setHidden(!pageVisible.value);
           live.start(polling: _active);
         }
         return live;
@@ -411,6 +429,7 @@ class AppState extends ChangeNotifier {
   Future<void> initRuntime({required bool active}) async {
     final widgets = WidgetFeed(this);
     _active = active;
+    pageVisible.value = active;
     background = await device.backgroundEnabled();
     if (Platform.isAndroid) {
       await widgets.start();
@@ -423,6 +442,8 @@ class AppState extends ChangeNotifier {
     }
     device.onRuntime = (event) async {
       switch (event['type']) {
+        case 'windowVisibility':
+          setWindowVisible(event['visible'] == true);
         case 'widget':
           await widgets.refresh(event['on'] == true, active: _active, force: event['force'] == true);
         case 'widgetHistory':
@@ -482,6 +503,9 @@ class AppState extends ChangeNotifier {
           }
       }
     };
+    if (device case final NativeDevice native when Platform.isWindows) {
+      setWindowVisible(await native.windowVisible());
+    }
     if (_active || background) {
       for (final machine in machines) {
         liveOf(machine);
@@ -588,6 +612,14 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  void setWindowVisible(bool visible) {
+    if (_disposed || pageVisible.value == visible) return;
+    for (final live in _live.values) {
+      live.setHidden(!visible);
+    }
+    pageVisible.value = visible;
+  }
+
   /// Completes once everything changed so far is on disk.
   Future<void> get saved async {
     await group.saved;
@@ -628,7 +660,10 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _read() async {
-    if (!await _file.exists()) return;
+    if (!await _file.exists()) {
+      prefs.looked = false;
+      return;
+    }
     try {
       final data = jsonDecode(await _file.readAsString()) as Json;
       machines.addAll((data['machines'] as List? ?? const []).cast<Json>().map(Machine.fromJson));
@@ -673,6 +708,7 @@ class AppState extends ChangeNotifier {
     for (final live in _live.values) {
       live.dispose();
     }
+    pageVisible.dispose();
     super.dispose();
   }
 }
@@ -682,4 +718,6 @@ class Scope extends InheritedNotifier<AppState> {
 
   static AppState of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<Scope>()!.notifier!;
   static AppState read(BuildContext context) => context.getInheritedWidgetOfExactType<Scope>()!.notifier!;
+  static ValueListenable<bool>? pageVisibilityOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<Scope>()?.notifier?.pageVisible;
 }

@@ -93,6 +93,7 @@ class Docker:
         self.run = services._docker
         self.stats_cache, self.stats_until = None, 0
         self.stats_lock = asyncio.Lock()
+        self.inventory_reads = {}
         self.disk_cache, self.disk_until, self.disk_tasks = {}, {}, {}
         self.disk_locks, self.disk_generation = {}, {}
         self.disk_closing = False
@@ -134,14 +135,33 @@ class Docker:
                                         '--', *ids[index:index + 16]))
         return rows
 
-    async def inventory(self, source):
-        rows = await self.services._containers(source)
+    async def inventory(self, source, *, cached=False, fresh=False):
+        rows = (await self.services.container_rows(source, fresh=fresh) if cached else
+                await self.services._containers(source))
         items = await self.inspect(source, 'container', [row['instance'] for row in rows])
         by_id = {item['Id']: item for item in items}
         if len(by_id) != len(rows) or any(row['instance'] not in by_id or
                                           by_id[row['instance']]['Name'] != '/' + row['name'] for row in rows):
             raise ApiError(409, 'changed', 'The container list changed. Refresh the list.')
         return [(row, by_id[row['instance']]) for row in rows]
+
+    async def shared_inventory(self, source):
+        key = source.name, self.services.generation[source.name]
+        task = self.inventory_reads.get(key)
+        if task is None:
+            task = self.inventory_reads[key] = asyncio.create_task(self.inventory(source, cached=True))
+
+            def finished(read):
+                self.inventory_reads.pop(key, None)
+                if not read.cancelled():
+                    read.exception()
+
+            task.add_done_callback(finished)
+        return await asyncio.shield(task)
+
+    async def read_sources(self, read):
+        readers = {s.name: lambda s=s: read(s) for s in self.services.sources.values()}
+        return await self.services.read_snapshots(readers, self.services.generation.__getitem__)
 
     @staticmethod
     def labels(item):
@@ -172,10 +192,9 @@ class Docker:
 
     async def containers(self):
         async def listed(source):
-            return [self.row(row, item) for row, item in await self.inventory(source)]
+            return [self.row(row, item) for row, item in await self.shared_inventory(source)]
 
-        found, errors = await self.services.source_results(
-            [(source.name, listed(source)) for source in self.services.sources.values()])
+        found, errors = await self.read_sources(listed)
         return {'containers': [row for rows in found.values() for row in rows], 'errors': errors}
 
     async def detail(self, service_id):
@@ -597,14 +616,14 @@ class Docker:
             try:
                 return await work(job)
             finally:
-                self.services.invalidate()
+                self.services.invalidate(source.name)
 
         return self.jobs.submit(source.name, kind, target, device, run, key=key, timeout=timeout,
                                 docker=True, file_target=file_target)
 
     async def close(self):
         self.disk_closing = True
-        scans = tuple(self.disk_tasks.values())
+        scans = (*self.disk_tasks.values(), *self.inventory_reads.values())
         for scan in scans:
             scan.cancel()
         await asyncio.gather(self.jobs.close(), *scans, return_exceptions=True)

@@ -4,7 +4,9 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/api.dart';
+import '../core/app_state.dart';
 import '../core/i18n.dart';
+import '../core/page_work.dart';
 import 'glass.dart';
 import 'icons.dart';
 
@@ -88,7 +90,7 @@ class Screen extends StatelessWidget {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(side, 0, side, wide(context) ? 20 : 112),
         children: [
-          for (final (i, child) in children.indexed) ...[Appear(i, child: child), const SizedBox(height: 14)],
+          for (final (i, child) in children.indexed) ...[Appear(i, child: child), SizedBox(height: Look.space(context, 14, 9))],
         ]);
     if (onRefresh != null) {
       list = RefreshIndicator(onRefresh: onRefresh!, color: Look.hueOf(context).ink, backgroundColor: Look.hueOf(context).light, child: list);
@@ -99,6 +101,12 @@ class Screen extends StatelessWidget {
         : page;
   }
 }
+
+/// A pane that is only a rule keeps its words in line with the title of the page.
+EdgeInsets _inner(BuildContext context, double space, bool framed) =>
+    Look.styleOf(context).flat && !framed
+        ? EdgeInsets.fromLTRB(0, Look.space(context, space, space - 4), 0, Look.space(context, 8, 4))
+        : EdgeInsets.all(Look.space(context, space, space - 4));
 
 /// A titled pane of the desktop layout.
 class Panel extends StatelessWidget {
@@ -114,12 +122,13 @@ class Panel extends StatelessWidget {
   final Color? edge;
 
   @override
-  Widget build(BuildContext context) => Tinted(hue, child: _pane());
+  Widget build(BuildContext context) => Tinted(hue, child: _pane(context));
 
-  Widget _pane() => Glass(
+  Widget _pane(BuildContext context) => Glass(
+      pane: true,
       dark: dark,
       edge: edge,
-      padding: const EdgeInsets.all(18),
+      padding: _inner(context, 18, dark || edge != null),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 44),
@@ -153,12 +162,13 @@ class Block extends StatelessWidget {
   final Color? edge;
 
   @override
-  Widget build(BuildContext context) => Tinted(hue, child: _pane());
+  Widget build(BuildContext context) => Tinted(hue, child: _pane(context));
 
-  Widget _pane() => Glass(
+  Widget _pane(BuildContext context) => Glass(
       radius: 26,
+      pane: true,
       edge: edge,
-      padding: const EdgeInsets.all(14),
+      padding: _inner(context, 14, edge != null),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (title != null)
           Padding(
@@ -217,13 +227,15 @@ class Busy extends StatelessWidget {
 /// Loads something from the server and keeps the last good answer on screen while it refreshes.
 /// Give it a key made of whatever the request depends on.
 class Load<T> extends StatefulWidget {
-  const Load({super.key, required this.api, required this.from, required this.builder, this.every, this.ask = true});
+  const Load({super.key, required this.api, required this.from, required this.builder, this.every, this.ask = true,
+    this.whileHidden = false});
 
   final Api api;
   final Future<T> Function(bool ask) from;
   final Widget Function(BuildContext context, T data, Future<void> Function() reload) builder;
   final Duration? every;
   final bool ask;
+  final bool whileHidden;
 
   @override
   State<Load<T>> createState() => _LoadState<T>();
@@ -232,15 +244,23 @@ class Load<T> extends StatefulWidget {
 class _LoadState<T> extends State<Load<T>> {
   T? _data;
   ApiError? _error;
-  Timer? _timer;
-  var _busy = false;
+  late final PageWork _work;
+  var _busy = false, _first = true, _refreshOnShow = false;
 
   @override
   void initState() {
     super.initState();
     widget.api.unlocked.addListener(_access);
-    _fetch(widget.ask);
-    if (widget.every != null) _timer = Timer.periodic(widget.every!, (_) => _fetch(false));
+    _work = PageWork(widget.whileHidden ? null : Scope.pageVisibilityOf(context), every: widget.every,
+        resume: () {
+          if (_busy) {
+            _refreshOnShow = true;
+          } else {
+            _fetch(_first && widget.ask);
+            _first = false;
+          }
+        }, tick: () => _fetch(false));
+    _work.start();
   }
 
   void _access() {
@@ -248,7 +268,7 @@ class _LoadState<T> extends State<Load<T>> {
   }
 
   Future<void> _fetch(bool ask) async {
-    if (_busy) return;
+    if (_busy || !_work.visible) return;
     _busy = true;
     try {
       final data = await widget.from(ask);
@@ -262,12 +282,16 @@ class _LoadState<T> extends State<Load<T>> {
       if (mounted) setState(() => _error = error);
     } finally {
       _busy = false;
+      if (_refreshOnShow) {
+        _refreshOnShow = false;
+        unawaited(_fetch(false));
+      }
     }
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _work.dispose();
     widget.api.unlocked.removeListener(_access);
     super.dispose();
   }
@@ -339,7 +363,7 @@ class _GateState extends State<Gate> {
   @override
   Widget build(BuildContext context) {
     if (widget.api.permissions.value != null && !widget.api.can(widget.permission)) {
-      return Note(tr('This device doesn\'t have this permission.\nOn a Windows PC, open PitoCORE and select "Let a phone control this PC". On a Linux server, pair again.'),
+      return Note(tr('This device doesn\'t have this permission.\nOn a Windows PC, open PitoCORE and select "Pair a new machine" › "Let a phone control this PC". On a Linux server, pair again.'),
           icon: Ico.lock, action: tr('Try again'), onTap: () => attempt(context, widget.api.signIn));
     }
     if (_open) return widget.builder(context);

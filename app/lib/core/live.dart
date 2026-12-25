@@ -184,9 +184,15 @@ class Live extends ChangeNotifier {
   WebSocket? _events;
   String? _stream;
   int? _counter;
-  var _failures = 0, _run = 0, _polls = 0;
+  var _failures = 0, _run = 0;
   var _running = false, _disposed = false, _refreshing = false;
   var _polling = false, _checkingUpdates = false;
+  final _clock = Stopwatch()..start();
+  Duration? _lastUpdateCheck, _lastWork;
+  Duration? _pollInterval;
+  var _hidden = false;
+  Timer? _updatePoll;
+  var _updateChanged = false;
   int? _connectingRun;
   final _over = <String>{};
   Map<String, bool>? _healthy;
@@ -209,11 +215,29 @@ class Live extends ChangeNotifier {
   void setPolling(bool on) {
     if (_polling == on) return;
     _polling = on;
-    _poll?.cancel();
+    _schedulePoll();
     if (on) {
-      _poll = Timer.periodic(const Duration(seconds: 15), (_) => refresh());
+      if (_updateChanged) unawaited(loadUpdates());
       unawaited(refresh());
     }
+    _scheduleUpdatePoll();
+  }
+
+  void setHidden(bool hidden) {
+    if (_hidden == hidden) return;
+    _hidden = hidden;
+    _schedulePoll();
+    if (!hidden && _polling) unawaited(refresh());
+  }
+
+  void _schedulePoll() {
+    final interval = _polling
+        ? Duration(seconds: _hidden && core?.has('alerts') == true ? 60 : 15)
+        : null;
+    if (interval == _pollInterval) return;
+    _pollInterval = interval;
+    _poll?.cancel();
+    _poll = interval == null ? null : Timer.periodic(interval, (_) => refresh());
   }
 
   void stop() {
@@ -239,12 +263,22 @@ class Live extends ChangeNotifier {
       machine = results[0];
       final info = machine?['core'] as Json?;
       core = info == null ? null : CoreInfo(info);
+      _schedulePoll();
       _setServices(results[1]);
       if (!hasCoreAlerts) _checkLimits();
-      if (core?.has('updates') == true) unawaited(loadUpdates());
+      final last = _lastUpdateCheck;
+      if (core?.has('updates') == true &&
+          (_polling && _updateChanged || recovered || last == null ||
+              _clock.elapsed - last >= const Duration(minutes: 30))) {
+        unawaited(loadUpdates());
+      }
       if (recovered && _events == null && _running) _listen(_run);
       // An unlock ends after ten idle minutes. Where nobody is asked, a request in time keeps it open.
-      if (!api.device.asks && _polls++ % 20 == 0) unawaited(loadWork().catchError((_) {}));
+      final work = _lastWork;
+      if (!api.device.asks && (work == null || _clock.elapsed - work >= const Duration(minutes: 5))) {
+        _lastWork = _clock.elapsed;
+        unawaited(loadWork().catchError((_) {}));
+      }
     } on ApiError catch (error) {
       if (_disposed || problem?.code == 'device_removed') return;
       if (error.code == 'sign_in_failed') onSignInFailed?.call();
@@ -270,10 +304,26 @@ class Live extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _scheduleUpdatePoll() {
+    if (_polling && updates?['core']?['state'] == 'updating') {
+      _updatePoll ??= Timer.periodic(const Duration(seconds: 15), (_) => loadUpdates());
+    } else {
+      _updatePoll?.cancel();
+      _updatePoll = null;
+    }
+  }
+
+  void _updateHint() {
+    _updateChanged = true;
+    if (_polling) unawaited(loadUpdates());
+  }
+
   /// With [look], the core asks its public source right now. Older cores and cores asked a moment ago just answer.
   Future<void> loadUpdates({bool look = false}) async {
-    if (_checkingUpdates || core?.has('updates') != true) return;
+    if (core?.has('updates') != true || _disposed || _checkingUpdates) return;
+    if (_polling) _updateChanged = false;
     _checkingUpdates = true;
+    _lastUpdateCheck = _clock.elapsed;
     try {
       if (look) {
         try {
@@ -285,11 +335,13 @@ class Live extends ChangeNotifier {
       final value = await api.get('/updates', query: {'platform': appPlatform}, ask: false);
       if (_disposed) return;
       updates = value;
+      _scheduleUpdatePoll();
       notifyListeners();
     } on ApiError {
       // Keep the update status visible while the core restarts.
     } finally {
       _checkingUpdates = false;
+      if (_polling && _updateChanged) unawaited(loadUpdates());
     }
   }
 
@@ -297,6 +349,7 @@ class Live extends ChangeNotifier {
     await api.call('POST', '/updates/core', body: {'version': version});
     if (_disposed || updates == null) return;
     updates = {...updates!, 'core': {...updates!['core'] as Json, 'state': 'updating', 'error': null}};
+    _scheduleUpdatePoll();
     notifyListeners();
     await loadUpdates();
   }
@@ -410,7 +463,7 @@ class Live extends ChangeNotifier {
     switch (event['type']) {
       case 'hello':
         _stream = event['stream'] as String;
-        if (_polling) unawaited(loadUpdates());
+        _updateHint();
         if (!_polling && problem != null) unawaited(refresh());
         if (hasCoreAlerts) unawaited(_catchUpAlerts());
       case 'reset':
@@ -426,7 +479,9 @@ class Live extends ChangeNotifier {
         _alerts(all['alerts']);
         if (hasCoreAlerts) unawaited(_catchUpAlerts());
         _notices(all['requests']);
-        if (_polling && updates?['core']?['state'] == 'updating') unawaited(loadUpdates());
+        _updateHint();
+      case 'updates':
+        _updateHint();
       case 'services':
         if (_polling) unawaited(refreshServices().catchError((_) {}));
       case 'alerts':

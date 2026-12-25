@@ -192,7 +192,6 @@ class RemediesTest(IsolatedAsyncioTestCase):
 
     async def test_listener_records_stop_until_next_start_across_core_restart(self):
         connected = asyncio.Event()
-        changed = Mock()
 
         async def stream(*args, **kwargs):
             self.assertIn('event=kill', args)
@@ -202,7 +201,7 @@ class RemediesTest(IsolatedAsyncioTestCase):
             connected.set()
             await asyncio.Future()
         self.runner.side_effect = stream
-        listener = asyncio.create_task(self.services.watch_docker(self.source, changed))
+        listener = asyncio.create_task(self.services.watch_docker(self.source))
         try:
             await asyncio.wait_for(connected.wait(), 2)
             evidence = Remedies(self.watch, self.files, None).evidence

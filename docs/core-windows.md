@@ -32,8 +32,8 @@ $pcPython = "$env:LOCALAPPDATA\PitoCORE\windows-setup\venv\Scripts\python.exe"
 & $pcPython -m pitocore serve
 ```
 
-Press Ctrl+C in that PowerShell window to stop the core. The Windows app pairs a phone with
-**Let a phone control this PC** on its main page. To pair from a second window instead,
+Press Ctrl+C in that PowerShell window to stop the core. The Windows app pairs a phone under
+**Pair a new machine**, **Let a phone control this PC**. To pair from a second window instead,
 run the following command. Scan the QR code or paste the pairing link into the app. Check
 the six digits on both screens, then type `yes` in PowerShell. The link expires after five
 minutes. Use fewer permissions if the phone only needs to view the machine.

@@ -9,6 +9,7 @@ import '../core/api.dart';
 import '../core/app_state.dart';
 import '../core/i18n.dart';
 import '../core/live.dart';
+import '../core/page_work.dart';
 import '../ui/agent.dart';
 import '../ui/common.dart';
 import '../ui/glass.dart';
@@ -74,9 +75,8 @@ class Conversation extends StatefulWidget {
 class _ConversationState extends State<Conversation> {
   final _scroll = ScrollController();
   final _turns = <String, Json>{};
-  late final AppLifecycleListener _lifecycle;
+  late final PageWork _work;
   WebSocket? _socket;
-  Timer? _retry;
   String? _cursor;
   ApiError? _error;
   int _generation = 0, _historyVersion = 0;
@@ -94,14 +94,14 @@ class _ConversationState extends State<Conversation> {
       final atEnd = _scroll.position.extentAfter < 48;
       if (atEnd != _follow) setState(() => _follow = atEnd);
     });
-    _lifecycle = AppLifecycleListener(onPause: _pause, onResume: _connect);
-    _connect();
+    _work = PageWork(Scope.pageVisibilityOf(context), pause: _pause, resume: _connect);
+    _work.start();
   }
 
   void _pause() {
     _generation++;
     _historyVersion++;
-    _retry?.cancel();
+    _work.cancelDelay();
     _socket?.close();
     if (widget.live.visibleThread == widget.id) widget.live.visibleThread = null;
   }
@@ -109,7 +109,7 @@ class _ConversationState extends State<Conversation> {
   @override
   void dispose() {
     _pause();
-    _lifecycle.dispose();
+    _work.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -156,6 +156,7 @@ class _ConversationState extends State<Conversation> {
   }
 
   Future<void> _connect() async {
+    if (!_work.visible) return;
     _pause();
     final generation = _generation;
     widget.live.visibleThread = widget.id;
@@ -185,7 +186,7 @@ class _ConversationState extends State<Conversation> {
     } finally {
       if (mounted && generation == _generation) {
         setState(() => _connected = false);
-        _retry = Timer(const Duration(seconds: 3), _connect);
+        _work.after(const Duration(seconds: 3), _connect);
       }
     }
   }

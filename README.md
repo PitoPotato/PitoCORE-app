@@ -22,6 +22,8 @@ between, no PitoCORE account and nothing is collected: the app talks straight to
 |---|---|---|---|---|
 | <img src="docs/images/phone-home.webp" width="160" alt="Home page with all machines"> | <img src="docs/images/phone-alerts.webp" width="160" alt="Alerts of all machines and a daily report"> | <img src="docs/images/phone-terminal.webp" width="160" alt="Terminal on the phone"> | <img src="docs/images/phone-docker.webp" width="160" alt="Docker containers"> | <img src="docs/images/phone-ai.webp" width="160" alt="A chat with Codex that asks before it runs a command"> |
 
+<p align="center"><img src="docs/images/wide-styles.webp" width="860" alt="The home page in the four styles: water glass, color tiles, one sheet and minimal"></p>
+
 <p align="center"><img src="docs/images/wide-files.webp" width="425" alt="Editing a file in the Windows app"> <img src="docs/images/wide-docker.webp" width="425" alt="Docker in the Windows app"></p>
 <p align="center"><img src="docs/images/wide-ai.webp" width="425" alt="The AI page with Claude and Codex and what is left of each plan"> <img src="docs/images/wide-chat.webp" width="425" alt="Codex conversations by project folder in the Windows app"></p>
 
@@ -43,6 +45,8 @@ The screenshots show made-up machines and data.
 - **Logs.** Search Docker and system services together and follow new lines.
 - **Automatic fixes.** Start a crashed container again or clean a nearly full disk, and tell you about it. Everything is
   off until you turn it on.
+- **Your look.** Four styles for the whole app, a layout for each part and fine-tuning down to how a reading is drawn. The app
+  asks once, and everything can be changed later under **Settings**, **Appearance**.
 - **Android widget.** CPU, memory, disk, temperature and alerts on the home screen, in four sizes and four styles.
 - **Monitoring.** CPU, memory, temperature and disks with up to a year of history, services, open ports and processes.
 - **Notifications.** Choose for each machine what your phone or PC tells you: high CPU, memory, disk or temperature, power
@@ -95,7 +99,7 @@ You need a [Tailscale](https://tailscale.com) account. The free plan is enough.
    Windows, `PitoCORE.apk` for Android. Switch Tailscale on.
 3. **Pair.** Choose **Pair a new machine** in the app, scan the QR code from step 1 and compare the six digits.
 
-To control a Windows PC, tick **Control this PC too** in Setup, or press **Let a phone control this PC** in the Windows app.
+To control a Windows PC, tick **Control this PC too** in Setup, or press **Pair a new machine** and choose **Let a phone control this PC** in the Windows app.
 
 The [install guide](docs/install.md) has every step, updating, removing and troubleshooting. If something does not work,
 `pitocore doctor` on the machine checks everything and prints the fix.

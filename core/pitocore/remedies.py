@@ -113,7 +113,7 @@ class Remedies:
         await self.save()
         if 'disk' not in change and not enabled:
             await self.alerts.clear('remedy_failed', target)
-        self.watch.pending.set()
+        self.watch.rescan()
 
     def busy(self, row, owner=None):
         return (self.watch.job_stops[row['source'], row['instance']] or
@@ -256,7 +256,7 @@ class Remedies:
                         await self.result(target, rule, 'failed')
                     return code, ''
             finally:
-                self.watch.pending.set()
+                self.watch.rescan()
         return work
 
     async def location(self, source):

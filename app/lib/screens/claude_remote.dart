@@ -1,11 +1,10 @@
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../core/api.dart';
 import '../core/app_state.dart';
 import '../core/i18n.dart';
 import '../core/live.dart';
+import '../core/page_work.dart';
 import '../ui/agent.dart';
 import '../ui/common.dart';
 import '../ui/glass.dart';
@@ -27,9 +26,8 @@ class ClaudeRoom extends StatefulWidget {
 
 class _ClaudeRoomState extends State<ClaudeRoom> {
   Api get api => widget.live.api;
-  Timer? _timer;
+  late final PageWork _work;
   bool _busy = false;
-  late final AppLifecycleListener _lifecycle;
   Future<void> Function()? _reload;
 
   /// The project folders shared with Codex, with their names. Read once, the state of Claude every few seconds.
@@ -40,13 +38,12 @@ class _ClaudeRoomState extends State<ClaudeRoom> {
   @override
   void initState() {
     super.initState();
-    _lifecycle = AppLifecycleListener(onPause: () => _timer?.cancel(), onResume: _refresh);
+    _work = PageWork(Scope.pageVisibilityOf(context))..start();
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
-    _lifecycle.dispose();
+    _work.dispose();
     super.dispose();
   }
 
@@ -59,9 +56,9 @@ class _ClaudeRoomState extends State<ClaudeRoom> {
         // The folders Claude knows are enough.
       }
     }
-    _timer?.cancel();
+    _work.cancelDelay();
     if (mounted && (data['folders'] as List).any((r) => r['wanted'] == true)) {
-      _timer = Timer(const Duration(seconds: 5), _refresh);
+      _work.after(const Duration(seconds: 5), _refresh);
     }
     return data;
   }

@@ -12,6 +12,7 @@ import '../ui/code.dart';
 import '../ui/common.dart';
 import '../ui/glass.dart';
 import '../ui/icons.dart';
+import '../ui/layouts.dart';
 import '../ui/nav.dart';
 import '../ui/words.dart';
 import 'terminal.dart';
@@ -236,17 +237,28 @@ class _FilesScreenState extends State<FilesScreen> {
             onRefresh: reload,
             color: Look.hueOf(context).ink,
             backgroundColor: Look.hueOf(context).light,
-            child: ListView.builder(
-                padding: EdgeInsets.zero,
-                itemCount: entries.length + (data['more'] == true ? 1 : 0),
-                itemBuilder: (context, i) => i == entries.length
-                    ? Padding(
-                        padding: EdgeInsets.all(14), child: Text(tr('More results are available. Search by name to narrow them down.'), style: small))
-                    : _Entry(entries[i],
+            child: CustomScrollView(slivers: [
+              if (layoutOf(context, Part.files) == Layout.grid)
+                SliverGrid.builder(
+                    gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                        maxCrossAxisExtent: 150, mainAxisExtent: 92 + MediaQuery.textScalerOf(context).scale(38), crossAxisSpacing: 6, mainAxisSpacing: 6),
+                    itemCount: entries.length,
+                    itemBuilder: (context, i) => _Entry(entries[i],
+                        tile: true, chosen: entries[i]['path'] == chosen, onTap: () => _open(entries[i]), onMenu: () => _menu(entries[i])))
+              else
+                SliverList.builder(
+                    itemCount: entries.length,
+                    itemBuilder: (context, i) => _Entry(entries[i],
                         chosen: entries[i]['path'] == chosen,
                         place: _query.isEmpty ? null : shortPath(remoteParent(entries[i]['path'] as String)),
                         onTap: () => _open(entries[i]),
-                        onMenu: () => _menu(entries[i]))));
+                        onMenu: () => _menu(entries[i]))),
+              if (data['more'] == true)
+                SliverToBoxAdapter(
+                    child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Text(tr('More results are available. Search by name to narrow them down.'), style: small))),
+            ]));
       });
 
   Widget _crumbs(String folder, Nav nav) {
@@ -292,6 +304,23 @@ class _FilesScreenState extends State<FilesScreen> {
             label: tr('Add here'),
             onTap: folder == null || _progress != null || widget.live.windows && !_api.can('control') ? null : () => _add(folder));
         final crumbs = folder != null && widget.live.windows ? _crumbs(folder, nav) : null;
+        if (wide(context) && layoutOf(context, Part.files) == Layout.grid) {
+          if (file == null) {
+            return Panel(
+                title: title,
+                detail: _progress ?? shortPath(folder),
+                end: Row(children: [SizedBox(width: 280, child: search), const SizedBox(width: 10), up, const SizedBox(width: 8), add]),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [?crumbs, Expanded(child: _entries(nav.folder))]));
+          }
+          return Glass(
+              pane: true,
+              padding: const EdgeInsets.all(18),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Act(tr('Back to {folder}', {'folder': title}), icon: Ico.back, height: 44, onTap: () => nav.go(() => nav.file = null)),
+                const SizedBox(height: 12),
+                Expanded(child: FileView(widget.live, file, key: ValueKey(file['path']), onSaved: _reload)),
+              ]));
+        }
         if (wide(context)) {
           return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             SizedBox(
@@ -304,8 +333,9 @@ class _FilesScreenState extends State<FilesScreen> {
             const SizedBox(width: 16),
             Expanded(
                 child: file == null
-                    ? Glass(child: Note(tr('Choose a file to view or edit.'), icon: Ico.file))
+                    ? Glass(pane: true, child: Note(tr('Choose a file to view or edit.'), icon: Ico.file))
                     : Glass(
+                        pane: true,
                         padding: const EdgeInsets.all(18),
                         child: FileView(widget.live, file, key: ValueKey(file['path']), onSaved: _reload))),
           ]);
@@ -323,17 +353,20 @@ class _FilesScreenState extends State<FilesScreen> {
                   const SizedBox(height: 14),
                   Expanded(
                       child: Glass(
-                          radius: 26, padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8), child: _entries(nav.folder))),
+                          pane: true, radius: 26, padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8), child: _entries(nav.folder))),
                 ])));
       });
 }
 
 class _Entry extends StatelessWidget {
-  const _Entry(this.entry, {required this.chosen, this.place, required this.onTap, required this.onMenu});
+  const _Entry(this.entry, {required this.chosen, this.place, this.tile = false, required this.onTap, required this.onMenu});
 
   final Json entry;
   final bool chosen;
   final String? place;
+
+  /// A large mark with the name below it.
+  final bool tile;
   final VoidCallback onTap, onMenu;
 
   @override
@@ -346,6 +379,29 @@ class _Entry extends StatelessWidget {
             : folder
                 ? (modified == null ? '' : when(fromSeconds(modified), daily: true))
                 : size(entry['size'] as num? ?? 0);
+    if (tile) {
+      final hue = Look.hueOf(context), radius = Look.corner(context, 18);
+      return Tap(
+          onTap: onTap,
+          onLongPress: onMenu,
+          radius: 18,
+          child: Container(
+              padding: const EdgeInsets.fromLTRB(8, 12, 8, 6),
+              decoration: BoxDecoration(color: chosen ? const Color(0x33ffffff) : null, borderRadius: BorderRadius.circular(radius)),
+              child: Column(children: [
+                Container(
+                    width: 64,
+                    height: 52,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                        color: folder ? hue.deep.withValues(alpha: .3) : const Color(0x14ffffff), borderRadius: BorderRadius.circular(14)),
+                    child: Icn(fileIcon(entry), size: 25, color: folder ? hue.light : Colors.white)),
+                const SizedBox(height: 7),
+                Text('${entry['name']}',
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, height: 1.3, fontWeight: FontWeight.w500)),
+                Text(end, maxLines: 1, overflow: TextOverflow.ellipsis, style: small.copyWith(fontSize: 12.5)),
+              ])));
+    }
     return Tap(
         onTap: onTap,
         onLongPress: onMenu,
@@ -620,7 +676,11 @@ class _FileViewState extends State<FileView> {
                 : _data?['cut'] == true
                     ? tr('Preview only, file too large to edit')
                     : tr('Saved'));
-    final save = Act(tr('Save'), primary: true, height: big ? 44 : 48, onTap: _dirty && _canSave && !_saving ? _save : null);
+    // Next to the list of a small window there is little room for words.
+    final tight = big && MediaQuery.sizeOf(context).width < 1100, onSave = _dirty && _canSave && !_saving ? _save : null;
+    final save = tight
+        ? Round(Ico.check, size: 44, label: tr('Save'), on: onSave != null, onTap: onSave)
+        : Act(tr('Save'), primary: true, height: big ? 44 : 48, onTap: onSave);
     final tabs = Segments([tr('Edit'), tr('Changes'), if (_markdown) tr('Preview')],
         index: _tab, onChange: (i) => setState(() => _tab = i));
     final keys = Row(textDirection: TextDirection.ltr, children: [
@@ -644,7 +704,7 @@ class _FileViewState extends State<FileView> {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
           Expanded(child: words),
-          if (_data != null) SizedBox(width: _markdown ? 330 : 220, child: tabs),
+          if (_data != null) SizedBox(width: tight ? 200 : _markdown ? 330 : 220, child: tabs),
           const SizedBox(width: 10),
           if (Platform.isWindows && !widget.live.windows) ...[
             Round(Ico.code, size: 44, label: tr('Open in VS Code'), onTap: _openCode),

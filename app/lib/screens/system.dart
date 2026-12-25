@@ -7,6 +7,7 @@ import '../core/live.dart';
 import '../ui/common.dart';
 import '../ui/glass.dart';
 import '../ui/icons.dart';
+import '../ui/layouts.dart';
 import '../ui/nav.dart';
 import '../ui/words.dart';
 import 'services.dart';
@@ -34,6 +35,32 @@ class _SystemScreenState extends State<SystemScreen> {
     final order = tr('{machine}, sorted by {resource}', {'machine': live.api.machine.name, 'resource': _byRam ? 'RAM' : 'CPU'});
     final units = ServiceGrid(live, live.units, onPick: (s) => showUnit(context, live, s['id'] as String));
     final errors = [for (final e in live.serviceErrors) if ('${e['source']}'.startsWith('systemd')) e];
+    if (wide(context) && layoutOf(context, Part.system) == Layout.one) {
+      final logs = live.core?.has('logs') == true ? Act(tr('Logs'), icon: Ico.file, height: 44, onTap: () => openLogs(context, live)) : null;
+      final parts = [
+        (tr('Processes'), Hue.indigo, tr('Sorted by {resource}', {'resource': _byRam ? 'RAM' : 'CPU'}), sort, Processes(live, _byRam)),
+        if (!live.windows) ...[
+          (tr('System services'), Hue.indigo,
+              errors.isEmpty ? tr('Runs directly on the server without Docker') : '${errors.first['message']}', logs, units),
+          (tr('Open ports'), Hue.teal, tr('Open a website hosted on the server on this device'), null, Ports(live)),
+        ],
+        (tr('Audit log'), Hue.slate, tr('Who did what on this machine'), null, Audit(live)),
+      ];
+      final at = _tab.clamp(0, parts.length - 1);
+      final (title, hue, detail, end, child) = parts[at];
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Segments([for (final p in parts) p.$1], scroll: true, index: at, onChange: (i) => setState(() => _tab = i)),
+        const SizedBox(height: 14),
+        Expanded(
+            child: Panel(
+                key: ValueKey(at),
+                hue: hue,
+                title: title,
+                detail: detail,
+                end: end,
+                child: SizedBox(width: double.infinity, child: SingleChildScrollView(child: child)))),
+      ]);
+    }
     if (wide(context)) {
       return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Expanded(

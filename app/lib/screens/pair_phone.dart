@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -19,17 +18,15 @@ export '../ui/qr_code.dart' show QrCode;
 /// Tests put their own in place.
 ThisPc Function() thisPc = ThisPc.new;
 
-Future<void> pairPhone(BuildContext context) =>
-    sheet<void>(context, title: tr('Let a phone control this PC'), builder: (_) => const _PhoneChoice());
-
-class _PhoneChoice extends StatefulWidget {
-  const _PhoneChoice();
+/// Everything about devices that control this PC: pairing one, what each may do, and which drives they see.
+class PhoneChoice extends StatefulWidget {
+  const PhoneChoice({super.key});
 
   @override
-  State<_PhoneChoice> createState() => _PhoneChoiceState();
+  State<PhoneChoice> createState() => _PhoneChoiceState();
 }
 
-class _PhoneChoiceState extends State<_PhoneChoice> {
+class _PhoneChoiceState extends State<PhoneChoice> {
   late final Future<Machine?> _local = _find(Scope.read(context));
 
   Future<Machine?> _find(AppState app) async {
@@ -138,17 +135,6 @@ class _PairedState extends State<_Paired> {
           ])),
         );
 }
-
-/// Opens the form. Null where the app does not run on a PC.
-Widget? phoneItem(BuildContext context) => defaultTargetPlatform != TargetPlatform.windows
-    ? null
-    : Item(
-        icon: Ico.qr,
-        title: tr('Let a phone control this PC'),
-        detail: tr('Show a QR code to pair in the app.'),
-        lines: 2,
-        end: const Icn(Ico.next),
-        onTap: () => pairPhone(context));
 
 /// Pairs a phone with the core on this PC: what it may do, the QR code, then the six digits.
 class PhoneForm extends StatefulWidget {

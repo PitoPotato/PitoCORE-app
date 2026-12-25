@@ -90,6 +90,26 @@ class ReleaseTests(TestCase):
 
 
 class UpdateRouteTests(CoreTest):
+    async def test_installation_check_is_shared_expires_and_rechecks_after_failure(self):
+        updates = self.client.server.app[CORE].updates
+        now = 0
+        updates.clock = lambda: now
+        with patch.object(updates, 'problem', AsyncMock(return_value=None)) as probe:
+            await asyncio.gather(updates.get(), updates.get())
+            self.assertEqual(probe.await_count, 1)
+            now = 599
+            await updates.get()
+            self.assertEqual(probe.await_count, 1)
+            now = 600
+            await updates.get()
+            self.assertEqual(probe.await_count, 2)
+            with patch.object(updates, 'recover', AsyncMock(return_value={'state': 'rolled_back', 'finished': 1})):
+                await asyncio.gather(updates.get(), updates.get())
+            self.assertEqual(probe.await_count, 3)
+            with self.assertRaises(ApiError):
+                await updates.start('1.0.0', 'fixture')
+            self.assertEqual(probe.await_count, 4)
+
     async def test_release_download_uses_view_and_ranges(self):
         release(self.root / 'inbox')
         add_release(self.config.data_dir / 'releases', self.root / 'inbox')

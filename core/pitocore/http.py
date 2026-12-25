@@ -162,7 +162,7 @@ class Core:
         self.watch = Watch(state, self.alerts, self.docker)
         if PLATFORM == 'linux':
             self.watch.remedies = Remedies(self.watch, self.files, config.backup_store)
-        self.updates = Updates(config, self.alerts, self.jobs)
+        self.updates = Updates(config, self.alerts, self.jobs, events=self.events)
         self.services.on_stop = self.watch.stopped
         self.compose = Compose(self.docker)
         self.backups = Backups(config, self.files, self.docker, self.jobs, state, self.alerts, state.clock)
@@ -1290,7 +1290,7 @@ class Core:
             await self.events.interest.wait()
             try:
                 if kind == 'services':
-                    self.publish_services(await (self.services.list() if self.services.cache is None else self.services.event_list()))
+                    self.publish_services(await self.services.list(use_last=True))
                 else:
                     if PLATFORM == 'windows':
                         terminals = await self.terminal.sessions()

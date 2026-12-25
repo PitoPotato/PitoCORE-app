@@ -116,6 +116,8 @@ Service IDs are `docker:<source>:<name>` or `systemd:user:<unit>`. The process e
 
 Each service contains `id`, `kind` (`docker` or `systemd`), `source`, `name`, `instance` (Docker container ID or systemd invocation ID, which may be empty for systemd), `project` (nullable Compose project), `state`, `detail`, `health` (`healthy`, `unhealthy` or `null`), `ok`, `can_control` and `protected`. Use `can_control` with the device permission to show action controls.
 
+Docker list reads may reuse results for up to 60 seconds per source while its event stream is healthy, or two seconds otherwise. A container event, an action or a stream outage or reconnect invalidates that source immediately. When changes keep invalidating a read, the request makes up to three attempts per source and returns the last result without caching an invalidated read. The age shown in Docker's `detail` string advances on the next list read, since elapsed time alone emits no event. Concurrent Docker overview and container-list requests can share an inventory. Actions still verify the current container.
+
 ## Docker apps (`apps`, Linux)
 
 | Route | Permission | Request | Success | Route errors |
@@ -138,7 +140,7 @@ project down action to remove the containers without deleting data.
 | Route | Permission | Request | Success | Route errors |
 | --- | --- | --- | --- | --- |
 | `GET /logs` | `view` | Filters below | `200` page | Invalid filters |
-| `GET /logs/live` | `view` | WebSocket, same services and filters | `101` new pages | Invalid filters or upgrade |
+| `GET /logs/live` | `view` | WebSocket, same services and filters | `101` new pages with an exclusive Unix-second `until` cursor | Invalid filters or upgrade |
 
 Repeat id or separate IDs with commas (1–30). Optional since (inclusive) and until (exclusive) are Unix seconds.
 Use lines (1–5000, default 500), search (case-insensitive substring up to 256 characters) and level (error, warning,
@@ -332,6 +334,8 @@ For Docker logs, optional query parameters `timestamps` (true by default, or fal
 | `POST /updates/check` | `view` | Empty body. Same optional `platform` query as `GET /updates`. | `200` with the same body as `GET /updates` | `400 bad_request` for an unknown platform, `429 busy` if a check was requested in the past minute |
 | `GET /updates/app/{platform}` | `view` | `platform` of `android` or `windows`, optional `version`. Supports a single byte `Range`. | `200` full download or `206` partial download | `404 not_found`, `416 bad_range` |
 | `POST /updates/core` | `control` and `terminal`, unlocked | JSON `version` | `202` with `state: updating` and the requested `version` | `409 jobs_running`, `409 release_changed`, `409 update_running`, `409 update_recovery_needed`, `409 update_unsupported`, `503 updater_unavailable` or `503 update_stage_failed` |
+
+The installation capability check is shared for up to ten minutes. Starting a core update checks again, as does the first status read after a failed or rolled-back update.
 | `GET /alerts/settings` | `view` | None | `200` alert settings | Common errors |
 | `PUT /alerts/settings` | `control`, unlocked | JSON with one or more alert settings | `200` saved settings | `400 bad_request` for invalid values |
 
@@ -589,6 +593,8 @@ Each request has opaque `id`, `kind` (`command`, `files`, `permissions`, `questi
 | `GET /claude/remote` | Unlocked `agents` | None | `200` with `installed`, `signed_in`, nullable `version` and `folders` | Common errors |
 | `PUT /claude/remote` | Unlocked `agents` | JSON `folder`, boolean `on` | `204` preference saved, audited without the folder | File errors, `409 folder_limit` at 64 folders |
 
+An active Remote Control folder with no retry pending reuses its last screen observation for up to 15 seconds. Starting, prompting and retrying folders are still checked by the five-second background loop. Explicit start and stop verify the session marker.
+
 Folder rows contain `folder`, boolean `wanted`, `state` (`starting`, `needs_answer`, `on`, `needs_sign_in`, `off`, `failed`), `since` (Unix seconds), nullable `url`, nullable `terminal` session ID and nullable `message`. Sign-in and version probes are cached for a minute. Only the official `claude remote-control` runs in the terminal. Trust and enable prompts must be answered by the person there. Open the returned HTTPS Claude Code link or `https://claude.ai/code`. After a failure the core retries wanted folders after one, five and then every fifteen minutes. An answer or sign-in requirement suspends retries. Turn the folder on again after resolving it. The core recovers its own tmux sessions across restarts and only stops sessions it owns.
 
 ## Events WebSocket
@@ -606,6 +612,7 @@ The first frame is `reset` or `hello`. A `reset` contains `type`, `stream`, `cou
 | Type | Data | Access on a `view` stream |
 | --- | --- | --- |
 | `services` | Snapshot with `services` (rows with `id`, `state`, `health`, `ok`) and `errors` (rows with `source`, `message`) | All viewers |
+| `updates` | Snapshot hint with local `releases` (versions), offered `core` version, `source`, update `state` and `finished`. Read `GET /updates` for details. | All viewers |
 | `docker_job` | Notice with `id`, `kind`, `target` and `state` | All viewers |
 | `job` | Notice with `id`, `kind`, `target` and `state` | All viewers |
 | `alerts` | Snapshot with `active`, `latest` and `mute_until` | All viewers |

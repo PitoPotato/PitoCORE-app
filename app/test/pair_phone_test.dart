@@ -126,7 +126,7 @@ void main() {
             theme: theme(Hue.orange),
             home: Scaffold(
               body: Builder(
-                builder: (context) => TextButton(onPressed: () => pairPhone(context), child: const Text('Open')),
+                builder: (context) => TextButton(onPressed: () => sheet<void>(context, title: 'Phone', builder: (_) => const PhoneChoice()), child: const Text('Open')),
               ),
             ),
           ),
@@ -193,7 +193,7 @@ void main() {
       child: MaterialApp(
         theme: theme(Hue.orange),
         home: Scaffold(
-          body: Builder(builder: (context) => TextButton(onPressed: () => pairPhone(context), child: const Text('Open'))),
+          body: Builder(builder: (context) => TextButton(onPressed: () => sheet<void>(context, title: 'Phone', builder: (_) => const PhoneChoice()), child: const Text('Open'))),
         ),
       ),
     ));
@@ -282,7 +282,7 @@ void main() {
       child: MaterialApp(
         theme: theme(Hue.orange),
         home: Scaffold(
-          body: Builder(builder: (context) => TextButton(onPressed: () => pairPhone(context), child: const Text('Open'))),
+          body: Builder(builder: (context) => TextButton(onPressed: () => sheet<void>(context, title: 'Phone', builder: (_) => const PhoneChoice()), child: const Text('Open'))),
         ),
       ),
     ));

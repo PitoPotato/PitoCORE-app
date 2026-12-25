@@ -241,7 +241,7 @@ void main() {
     app.prefs.motion = 0;
     final nav = Nav()
       ..section = Section.settings
-      ..settings = 2;
+      ..settings = 3;
     addTearDown(() async {
       await tester.pumpWidget(const SizedBox());
       app.dispose();

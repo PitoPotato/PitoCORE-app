@@ -315,6 +315,15 @@ class TerminalWindows:
                 return None, screen
             return session.id, screen
 
+    async def remote_screens(self, markers):
+        results = {}
+        for marker in markers:
+            try:
+                results[marker] = await self.remote_screen(marker)
+            except (ApiError, OSError) as error:
+                results[marker] = error
+        return results
+
     @asynccontextmanager
     async def client(self, key, cols, rows):
         session = self._get(key)

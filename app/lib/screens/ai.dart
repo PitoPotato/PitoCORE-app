@@ -11,6 +11,7 @@ import '../ui/code.dart';
 import '../ui/common.dart';
 import '../ui/glass.dart';
 import '../ui/icons.dart';
+import '../ui/layouts.dart';
 import '../ui/nav.dart';
 import '../ui/words.dart';
 import 'claude_remote.dart';
@@ -25,6 +26,26 @@ Ico agentIcon(Object? agent) => agent == 'claude' ? Ico.spark : Ico.code;
       'finished' => (tr('Closed'), false),
       _ => (tr('Session open'), false),
     };
+
+/// The agents at work or waiting on some machines, one row for each.
+List<Widget> agentItems(BuildContext context, List<Live> all) => [
+      for (final live in all)
+        if (sectionsOf(live).contains(Section.ai))
+          for (final a in [...live.agents, ...live.codex.where((r) => r['state'] == 'working' || r['state'] == 'waiting')])
+            Item(
+                icon: agentIcon(a['agent']),
+                lit: agentState(a['state']).$2,
+                beat: a['state'] == 'working' || agentState(a['state']).$2,
+                title: agentName(a['agent']),
+                detail: [
+                  if (all.length > 1 || a['session'] == null) live.api.machine.name,
+                  if (a['session'] != null) shortPath(a['folder'] as String?),
+                ].join(': '),
+                end: Pill(agentState(a['state']).$1, on: agentState(a['state']).$2),
+                onTap: () => a['session'] == null
+                    ? enter(context, live.api.machine, Section.ai, (n) => n.thread = a['id'] as String)
+                    : enter(context, live.api.machine, Section.terminal, (n) => n.session = a['session'] as String)),
+    ];
 
 class AiScreen extends StatelessWidget {
   const AiScreen(this.live, {super.key});
@@ -68,9 +89,11 @@ class _Home extends StatelessWidget {
         final states = {for (final r in live.codex) r['id']: r['state']};
         final working = states.values.where((state) => state == 'working').length;
         int asked(String agent) => live.requests.where((r) => r['agent'] == agent).length;
+        final rows = layoutOf(context, Part.ai) == Layout.rows;
         final cards = [
           _AgentCard(
             Agent.claude,
+            slim: rows,
             usage: usage ? (left?['claude'] as Json?) ?? const {} : null,
             detail: folders > 0 ? trn(folders, '{n} folder on', '{n} folders on') : null,
             waiting: asked('claude'),
@@ -78,6 +101,7 @@ class _Home extends StatelessWidget {
           ),
           _AgentCard(
             Agent.codex,
+            slim: rows,
             usage: usage ? (left?['codex'] as Json?) ?? const {} : null,
             detail: working > 0 ? trn(working, '{n} running', '{n} running') : null,
             waiting: asked('codex') + live.waitingChats.length,
@@ -85,7 +109,7 @@ class _Home extends StatelessWidget {
           ),
         ];
         final recent = [
-          for (final row in threads.take(5))
+          for (final row in threads.take(rows ? 20 : 5))
             ThreadRow(
               threadTitle(row),
               time: '${baseName(row['folder'] as String)} · ${when(fromSeconds(row['updated'] as num))}',
@@ -105,14 +129,21 @@ class _Home extends StatelessWidget {
                     onTap: () => enter(context, live.api.machine, Section.terminal, (n) => n.session = a['session'] as String)),
               ]),
           if (!chat && !remote) Note(tr('Update the core to use Codex chat and Claude Remote Control.')),
-          if (wide(context))
+          if (rows && wide(context))
+            Row(crossAxisAlignment: CrossAxisAlignment.start, spacing: 16, children: [
+              Expanded(
+                  flex: 7,
+                  child: Block(title: tr('Recent'), children: recent.isEmpty ? [Note(tr('Nothing here yet.'), icon: Ico.spark)] : recent)),
+              Expanded(flex: 5, child: Column(spacing: 14, children: cards)),
+            ])
+          else if (wide(context))
             IntrinsicHeight(
                 child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 16, children: [
               for (final card in cards) Expanded(child: card),
             ]))
           else
             ...cards,
-          if (recent.isNotEmpty)
+          if (recent.isNotEmpty && !(rows && wide(context)))
             wide(context)
                 ? Block(title: tr('Recent'), children: recent)
                 : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -128,9 +159,12 @@ class _Home extends StatelessWidget {
 }
 
 class _AgentCard extends StatelessWidget {
-  const _AgentCard(this.agent, {required this.usage, this.detail, required this.waiting, required this.onTap});
+  const _AgentCard(this.agent, {this.slim = false, required this.usage, this.detail, required this.waiting, required this.onTap});
 
   final Agent agent;
+
+  /// A pane like any other instead of the large coloured card.
+  final bool slim;
 
   /// Null when this core does not read it.
   final Json? usage;
@@ -140,6 +174,20 @@ class _AgentCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (slim) {
+      return Block(hue: agent == Agent.claude ? Hue.orange : Hue.indigo, children: [
+        Item(
+            picture: AgentMark(agent, size: 44),
+            title: agent.title,
+            detail: [?detail, if (waiting > 0) trn(waiting, '{n} waiting for you', '{n} waiting for you')].join(' · '),
+            end: onTap == null ? null : const Icn(Ico.next),
+            onTap: onTap),
+        if (usage != null)
+          Padding(
+              padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+              child: Quota(usage, hue: agent == Agent.claude ? Hue.orange : Hue.indigo)),
+      ]);
+    }
     final card = Container(
         padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
@@ -314,7 +362,7 @@ class _RequestCardState extends State<RequestCard> {
             onTap: _busy ? null : _terminal,
             child: Padding(
                 padding: EdgeInsets.fromLTRB(0, 13, 0, 6),
-                child: Text(tr('Answer in the terminal'), textAlign: TextAlign.center, style: TextStyle(color: Color(0xfffbb0f2))))),
+                child: Text(tr('Answer in the terminal'), textAlign: TextAlign.center, style: TextStyle(color: Look.hueOf(context, Hue.fuchsia).light)))),
     ]);
   }
 
