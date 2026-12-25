@@ -17,12 +17,15 @@ from aiohttp import WSCloseCode, web
 from . import API_VERSION, FEATURES, PLATFORM, VERSION, group, ports, wake
 from .agents import Agents
 from .alerts import Alerts
+from .codex_chat import CodexChat, ID as THREAD_ID
+from .claude_remote import ClaudeRemote
 from .backup_store import CLIENT as STORE_CLIENT, KIND as STORE_KIND, NAME as STORE_NAME, BackupStore
 from .backups import Backups
 from .auth import CHALLENGE_SECONDS, SESSION_IDLE, SESSION_MAX, UNLOCK_IDLE, Auth, digest
 from .docker import ACTIONS as DOCKER_ACTIONS
 from .docker import IMAGE, Docker, fields, resource_target, validation
 from .docker_compose import Compose
+from . import alert_context, apps, logs, redact
 from .docker_update import DockerUpdate
 from .errors import ApiError, bad
 from .events import Events
@@ -37,6 +40,8 @@ from .terminal import LOCKED, SCROLLBACK_LIMIT, SIGNED_OUT, Terminal, session_ta
 from .terminal_windows import TerminalWindows
 from .updates import RECOVERY_SECONDS, Updates, version as update_version
 from .watch import Watch
+from .remedies import Remedies
+from .diagnostics import diagnostics
 
 LOG = logging.getLogger(__name__)
 PREFIX = '/api/v1'
@@ -153,6 +158,8 @@ class Core:
         self.jobs = Jobs(state, self.events)
         self.docker = Docker(services, self.files, self.events, state, jobs=self.jobs)
         self.watch = Watch(state, self.alerts, self.docker)
+        if PLATFORM == 'linux':
+            self.watch.remedies = Remedies(self.watch, self.files, config.backup_store)
         self.updates = Updates(config, self.alerts, self.jobs)
         self.services.on_stop = self.watch.stopped
         self.compose = Compose(self.docker)
@@ -162,6 +169,8 @@ class Core:
         self.docker_update = DockerUpdate(self.docker, self.compose, state, self.alerts, self.backups, state.clock,
                                           hold=self.watch.intentional_stop)
         self.agents = Agents(config, state, self.terminal, self.events)
+        self.chat = CodexChat(config, state, self.files, self.events)
+        self.remote = ClaudeRemote(config, state, self.terminal)
         self.sockets = set()
         self.tunnels = Counter()
         self.port_scan, self.ports_until = None, 0
@@ -173,7 +182,7 @@ class Core:
         async def invoke(request):
             if request.headers.get('Content-Encoding', 'identity').lower() != 'identity':
                 raise ApiError(415, 'unsupported_encoding', 'Request content encoding is not supported')
-            if name not in ('upload', 'backup_store_rest') and not (
+            if name not in ('upload', 'backup_store_rest', 'log_export') and not (
                     name == 'file_save' and request.content_type == 'text/plain'):
                 if request.content_length is not None and request.content_length > JSON_LIMIT:
                     raise ApiError(413, 'too_large', 'The JSON body exceeds 64 KiB')
@@ -184,12 +193,13 @@ class Core:
                                                           'terminal_rename', 'terminal_end', 'terminal_new_window',
                                                           'terminal_window_rename', 'terminal_pane_action',
                                                           'agent_start', 'agent_answer', 'docker_container_change',
+                                                          'codex_new', 'codex_message', 'codex_answer', 'claude_change',
                                                           'docker_image_update', 'image_update_settings',
                                                           'backup_repository_change', 'backup_plan_change',
                                                           'backup_restore',
                                                           'backup_store_client',
-                                                          'docker_resource_delete', 'docker_submit',
-                                                          'alert_configure', 'update_core', 'wake_machine'):
+                                                          'docker_resource_delete', 'docker_submit', 'app_install',
+                                                          'alert_configure', 'remedy_change', 'update_core', 'wake_machine'):
                     raise bad('This route does not accept a request body')
             return await handler(request)
 
@@ -206,7 +216,7 @@ class Core:
                     device = await asyncio.to_thread(self.auth.require, key,
                                                      None if permission == 'session' else permission,
                                                      touch=name != 'port_tunnel',
-                                                     unlock=name != 'agent_answer')
+                                                     unlock=name not in ('agent_answer', 'codex_answer'))
                 request[AUTH_KEY], request[DEVICE] = key, device
                 return await invoke(request)
 
@@ -339,8 +349,30 @@ class Core:
     async def monitor(self, request):
         return web.json_response(self.watch.monitor(self.metrics.seconds))
 
+    async def diagnostic_report(self, request):
+        return web.json_response(await asyncio.to_thread(diagnostics))
+
+    async def alert_context(self, request):
+        key = request[AUTH_KEY]
+        await asyncio.to_thread(self.auth.require, key, 'view', False)
+        text = await alert_context.context(self, request.match_info['id'])
+        await asyncio.to_thread(self.auth.require, key, 'agents', False)
+        await asyncio.to_thread(self.auth.require, key, 'view', False)
+        return web.Response(text=text, headers={'Cache-Control': 'no-store'})
+
     async def alert_list(self, request):
         return web.json_response(await self.alerts.snapshot())
+
+    async def remedy_list(self, request):
+        return web.json_response(await self.watch.remedies.describe())
+
+    async def remedy_change(self, request):
+        async with self.audit(request, 'remedies.settings', None):
+            await self.watch.remedies.configure(await body(request))
+            return web.json_response(await self.watch.remedies.describe())
+
+    async def remedy_preview(self, request):
+        return web.json_response(await self.watch.remedies.preview())
 
     async def alert_test(self, request):
         identifier = await self.alerts.event('test', 'machine', 'info', 'Test notification', {},
@@ -406,6 +438,44 @@ class Core:
         self.publish_services(services)
         return web.json_response(services)
 
+    async def log_export(self, request):
+        if request.content_type != 'text/plain' or request.content_length is None:
+            raise bad('Send the selected log text with its length')
+        if request.content_length > 8 * logs.MIB:
+            raise ApiError(413, 'too_large', 'Select a smaller log excerpt')
+        try:
+            text = (await request.content.readexactly(request.content_length)).decode('utf8')
+        except (UnicodeError, asyncio.IncompleteReadError):
+            raise bad('Expected UTF-8 text') from None
+        return web.json_response({'text': await asyncio.to_thread(redact.redact, text)},
+                                 headers={'Cache-Control': 'no-store'})
+
+    async def merged_logs(self, request):
+        return web.json_response(await logs.collect(self.services, **logs.options(request.query)))
+
+    async def live_logs(self, request):
+        filters = logs.options(request.query)
+        ws = web.WebSocketResponse(timeout=1, heartbeat=30, compress=False, max_msg_size=1024)
+        if not ws.can_prepare(request).ok:
+            raise bad('A WebSocket upgrade is required')
+
+        async def authorize():
+            await asyncio.to_thread(self.auth.require, request[AUTH_KEY], 'view', False)
+
+        self.sockets.add(ws)
+        code = 1000
+        try:
+            await ws.prepare(request)
+            await logs.live(ws, self.services, filters, authorize)
+        except ApiError:
+            code = 4001
+        except (ConnectionError, TimeoutError):
+            code = 1001
+        finally:
+            self.sockets.discard(ws)
+            await close_socket(ws, code)
+        return ws
+
     async def service_logs(self, request):
         timestamps = request.query.get('timestamps', 'true')
         since = number(request, 'since', 0) if 'since' in request.query else None
@@ -428,6 +498,18 @@ class Core:
     def publish_services(self, services):
         states = [{key: row[key] for key in ('id', 'state', 'health', 'ok')} for row in services['services']]
         self.events.publish('services', {'services': states, 'errors': services['errors']}, snapshot=True)
+
+    async def app_catalog(self, request):
+        if 'source' in request.query:
+            sources = [self.docker.source(string(request.query, 'source'), write=True)]
+        else:
+            sources = [s for s in self.services.sources.values() if s.manage]
+        return web.json_response(await apps.catalog(self.compose, sources))
+
+    async def app_install(self, request):
+        await asyncio.to_thread(self.auth.require, request[AUTH_KEY], 'terminal')
+        job = apps.install(self.compose, request.match_info['id'], await body(request, strict=True), request[DEVICE])
+        return web.json_response(job, status=202)
 
     async def docker_overview(self, request):
         return web.json_response(await self.compose.overview())
@@ -687,7 +769,8 @@ class Core:
 
     async def upload(self, request):
         pane = string(request.query, 'pane', 21, optional=True)
-        path = string(request.query, 'path', optional=pane is not None)
+        chat = request.query.get('codex') == 'true'
+        path = string(request.query, 'path', optional=pane is not None or chat)
         name = string(request.query, 'name', 240)
         key = request[AUTH_KEY]
         check = self.transfer_check(key)
@@ -697,6 +780,10 @@ class Core:
             await asyncio.to_thread(self.auth.require, key, 'files', False)
             await asyncio.to_thread(self.auth.require, key, 'terminal', False)
 
+        if chat:
+            if path or pane or reveal:
+                raise bad('Chat uploads use the default folder')
+            await asyncio.to_thread(self.auth.require, key, 'agents', False)
         if pane is not None:
             if path is not None:
                 raise bad('Choose a folder or a pane')
@@ -710,8 +797,10 @@ class Core:
             await check(force=True)
 
         audit_path = str((Path(path) if path is not None else Path.home() / 'Downloads' / 'PitoCORE') / name)
-        async with self.audit(request, 'files.upload', audit_path):
+        async with self.audit(request, 'files.upload', None if chat else audit_path):
             await self.windows_control(request)
+            if chat and PLATFORM == 'windows':
+                path = str(await asyncio.to_thread(self.files.chat_folder))
             if request.content_length is not None and request.content_length > self.files.max_upload:
                 raise ApiError(413, 'too_large', 'This file is larger than the limit')
             entry = await self.files.upload(path, name, chunks(), reveal)
@@ -1018,6 +1107,100 @@ class Core:
                     entry['target'] = None
         return web.json_response({'entries': entries[:limit], 'more': len(entries) > limit})
 
+    def chat_key(self, request):
+        key = request.match_info['id']
+        if not THREAD_ID.fullmatch(key):
+            raise bad('Invalid conversation ID')
+        return key
+
+    async def codex_info(self, request):
+        return web.json_response(await self.chat.info())
+
+    async def codex_threads(self, request):
+        return web.json_response(await self.chat.threads(request.query))
+
+    async def codex_new(self, request):
+        result = None
+        try:
+            data = await body(request, strict=True)
+            alert = 'alert' in data
+            if alert:
+                await asyncio.to_thread(self.auth.require, request[AUTH_KEY], 'view', False)
+                if set(data) != {'alert', 'access'} or data['access'] != 'read':
+                    raise bad('Alert conversations start read-only')
+                data = dict(folder=await alert_context.workspace(self, data['alert']), access='read')
+                await asyncio.to_thread(self.auth.require, request[AUTH_KEY], 'agents', False)
+            result = await self.chat.create(data, alert=alert)
+        finally:
+            await asyncio.to_thread(self.state.audit, request[DEVICE], 'codex.start',
+                                    result['id'] if result else None, 'ok' if result else 'failed')
+        return web.json_response(result, status=201)
+
+    async def codex_history(self, request):
+        return web.json_response(await self.chat.history(self.chat_key(request), request.query.get('cursor')))
+
+    async def codex_message(self, request):
+        key = self.chat_key(request)
+        async with self.audit(request, 'codex.message', key):
+            data = await body(request, strict=True)
+
+            async def check():
+                await asyncio.to_thread(self.auth.require, request[AUTH_KEY], 'agents', False)
+                if data.get('files'):
+                    await asyncio.to_thread(self.auth.require, request[AUTH_KEY], 'files', False)
+
+            await check()
+            await self.chat.message(key, data, check)
+        return web.Response(status=204)
+
+    async def codex_stop(self, request):
+        key = self.chat_key(request)
+        async with self.audit(request, 'codex.stop', key):
+            await self.chat.stop(key)
+        return web.Response(status=204)
+
+    async def codex_answer(self, request):
+        key = self.chat_key(request)
+        async with self.audit(request, 'codex.decision', key):
+            data = await body(request, strict=True)
+
+            async def check():
+                await asyncio.to_thread(self.auth.require, request[AUTH_KEY], 'agents',
+                                        unlock=data.get('decision') != 'deny')
+
+            await self.chat.answer(key, request.match_info['request'], data, check)
+        return web.Response(status=204)
+
+    async def codex_events(self, request):
+        key = self.chat_key(request)
+        ws = web.WebSocketResponse(timeout=1, heartbeat=60, compress=False, max_msg_size=4096)
+        if not ws.can_prepare(request).ok:
+            raise bad('A WebSocket upgrade is required')
+        room, _ = await self.chat.lookup(key)
+
+        async def check():
+            await asyncio.to_thread(self.auth.require, request[AUTH_KEY], 'agents', False)
+
+        self.sockets.add(ws)
+        code = 1000
+        try:
+            await ws.prepare(request)
+            code = await self.chat.relay(ws, room, check)
+        except (TimeoutError, ConnectionError):
+            code = 1001
+        finally:
+            self.sockets.discard(ws)
+            await close_socket(ws, code)
+        return ws
+
+    async def claude_remote(self, request):
+        return web.json_response(await self.remote.status())
+
+    async def claude_change(self, request):
+        async with self.audit(request, 'claude.remote', None):
+            await self.remote.change(await body(request, strict=True))
+        return web.Response(status=204)
+
     async def agent_start(self, request):
         data = await body(request)
         agent, folder = string(data, 'agent', 10), string(data, 'folder')
@@ -1133,6 +1316,11 @@ ROUTES = (
     ('POST', '/wake', 'control', 'wake_machine'),
     ('GET', '/monitor', 'view', 'monitor'),
     ('GET', '/alerts', 'view', 'alert_list'),
+    ('GET', '/diagnostics', 'control', 'diagnostic_report'),
+    ('GET', '/remedies', 'view', 'remedy_list'),
+    ('PUT', '/remedies', 'control', 'remedy_change'),
+    ('GET', '/remedies/disk/preview', 'control', 'remedy_preview'),
+    ('GET', '/alerts/{id}/context', 'agents', 'alert_context'),
     ('POST', '/alerts/test', 'view', 'alert_test'),
     ('GET', '/alerts/settings', 'view', 'alert_settings'),
     ('PUT', '/alerts/settings', 'control', 'alert_configure'),
@@ -1142,8 +1330,13 @@ ROUTES = (
     ('POST', '/updates/core', 'control', 'update_core'),
     ('GET', '/jobs/{id:[a-f0-9]{32}}', 'view', 'job'),
     ('GET', '/services', 'view', 'service_list'),
+    ('GET', '/logs', 'view', 'merged_logs'),
+    ('POST', '/logs/redact', 'view', 'log_export'),
+    ('GET', '/logs/live', 'view', 'live_logs'),
     ('GET', '/services/{id}/logs', 'view', 'service_logs'),
     ('POST', '/services/{id}/{action}', 'control', 'service_action'),
+    ('GET', '/apps', 'view', 'app_catalog'),
+    ('POST', '/apps/{id}', 'control', 'app_install'),
     ('GET', '/docker', 'view', 'docker_overview'),
     ('GET', '/docker/containers', 'view', 'docker_containers'),
     ('GET', '/docker/stats', 'view', 'docker_stats'),
@@ -1220,6 +1413,16 @@ ROUTES = (
     ('POST', '/terminal/sessions/{id}/windows/{window}/panes/{pane}/{action}', 'terminal', 'terminal_pane_action'),
     ('DELETE', '/terminal/sessions/{id}/windows/{window}/panes/{pane}', 'terminal', 'terminal_pane_close'),
     ('GET', '/terminal/sessions/{id}/windows/{window}/panes/{pane}/scrollback', 'terminal', 'terminal_scrollback'),
+    ('GET', '/codex', 'agents', 'codex_info'),
+    ('GET', '/codex/threads', 'agents', 'codex_threads'),
+    ('POST', '/codex/threads', 'agents', 'codex_new'),
+    ('GET', '/codex/threads/{id}', 'agents', 'codex_history'),
+    ('POST', '/codex/threads/{id}/messages', 'agents', 'codex_message'),
+    ('POST', '/codex/threads/{id}/stop', 'agents', 'codex_stop'),
+    ('POST', '/codex/threads/{id}/requests/{request}', 'agents', 'codex_answer'),
+    ('GET', '/codex/threads/{id}/events', 'agents', 'codex_events'),
+    ('GET', '/claude/remote', 'agents', 'claude_remote'),
+    ('PUT', '/claude/remote', 'agents', 'claude_change'),
     ('GET', '/agents/installed', 'agents', 'agent_installed'),
     ('POST', '/agents/start', 'agents', 'agent_start'),
     ('GET', '/agents/sessions', 'agents', 'agent_sessions'),
@@ -1297,6 +1500,7 @@ async def collect_events(app):
                 tasks.append(asyncio.create_task(core.monitor_events('services', 15)))
             tasks.append(asyncio.create_task(core.watch.run(core.publish_services, core.events.interest)))
             tasks.append(asyncio.create_task(core.watch.expire_mute()))
+            tasks.append(asyncio.create_task(core.remote.run()))
             tasks.append(asyncio.create_task(maintain_updates()))
             try:
                 yield
@@ -1310,6 +1514,7 @@ async def collect_events(app):
 
 async def close_sockets(app):
     core = app[CORE]
+    await core.chat.close()
     await asyncio.gather(core.docker.close(), *(close_socket(ws, WSCloseCode.GOING_AWAY) for ws in tuple(core.sockets)),
                          return_exceptions=True)
     if isinstance(core.terminal, TerminalWindows):
@@ -1364,6 +1569,6 @@ def create_app(config, state, *, auth=None, metrics=None, services=None, termina
         app.cleanup_ctx.append(collect_backup_store)
     app.on_shutdown.append(close_sockets)
     for method, path, permission, name in ROUTES:
-        unavailable = PLATFORM == 'windows' and path.startswith(('/docker', '/services/', '/ports', '/agents', '/backups'))
+        unavailable = PLATFORM == 'windows' and path.startswith(('/logs', '/apps', '/docker', '/services/', '/ports', '/agents', '/backups', '/remedies'))
         app.router.add_route(method, PREFIX + path, core.bind(name, permission, unavailable=unavailable))
     return app

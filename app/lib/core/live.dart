@@ -13,11 +13,12 @@ part 'notifications.dart';
 enum AlertKind { agent, error, limit, offline }
 
 class Alert {
-  Alert(this.kind, this.title, this.detail, this.at, {this.seen = false, this.machine, this.id, this.place, this.resource});
+  Alert(this.kind, this.title, this.detail, this.at, {this.seen = false, this.machine, this.id, this.place, this.resource, this.fix, this.fixed});
 
   factory Alert.fromJson(Json json) => Alert(AlertKind.values.byName(json['kind'] as String), json['title'] as String,
       json['detail'] as String, DateTime.fromMillisecondsSinceEpoch(json['at'] as int),
-      seen: json['seen'] as bool, machine: json['machine'] as String?, id: json['id'] as String?, place: json['place'] as String?);
+      seen: json['seen'] as bool, machine: json['machine'] as String?, id: json['id'] as String?, place: json['place'] as String?,
+      fix: json['fix'] as String?, fixed: json['fixed'] as String?);
 
   final AlertKind kind;
   final String title;
@@ -30,10 +31,11 @@ class Alert {
   final String? id;
   final String? place;
   final String? resource;
+  final String? fix, fixed;
 
   Json toJson() =>
       {'kind': kind.name, 'title': title, 'detail': detail, 'at': at.millisecondsSinceEpoch, 'seen': seen, 'machine': machine,
-        'id': ?id, 'place': ?place};
+        'id': ?id, 'place': ?place, 'fix': ?fix, 'fixed': ?fixed};
 }
 
 Alert serverAlert(Json row, Machine machine) {
@@ -63,6 +65,13 @@ Alert serverAlert(Json row, Machine machine) {
       ? tr('{detail} · ended {time}', {'detail': detail, 'time': noticeTime(ended)}) : detail;
   return Alert(kind, _description(row, title), description,
       DateTime.fromMillisecondsSinceEpoch(((row['since'] as num?) ?? 0) * 1000 ~/ 1),
+      fix: switch (row['kind']) {
+        'container_stopped' || 'container_unhealthy' || 'container_required' => target,
+        'disk' => 'disk',
+        _ => null,
+      },
+      fixed: row['kind'] == 'remedy_container' && row['data']?['result'] == 'running' && row['data']?['alert'] != null
+          ? 'alert:${row['data']['alert']}' : null,
       machine: machine.id, id: 'alert:${row['id']}', place: _place(row));
 }
 
@@ -75,7 +84,7 @@ Map<String, Object?> requestNotification(Json notice, Machine machine, {required
   'public': '${machine.name} · ${agentName(notice['agent'])}',
 };
 
-String agentName(Object? agent) => agent == 'claude' ? 'Claude Code' : 'Codex';
+String agentName(Object? agent) => agent == 'claude' ? 'Claude' : 'Codex';
 
 bool waiting(Object? state) => state == 'waiting_permission' || state == 'waiting_answer';
 
@@ -156,6 +165,10 @@ class Live extends ChangeNotifier {
   List<Json> serviceErrors = const [];
   List<Json> sessions = const [];
   List<Json> agents = const [];
+  List<Json> codex = const [];
+  String? visibleThread;
+  final drafts = <String, String>{};
+  final attachments = <String, List<String>>{};
 
   /// What the server says is waiting. Details arrive only while unlocked.
   List<Json> notices = const [];
@@ -179,7 +192,9 @@ class Live extends ChangeNotifier {
   Map<String, bool>? _healthy;
 
   Readings? get readings => machine == null ? null : Readings(machine!);
-  int get waitingCount => notices.length > waitingAgents.length ? notices.length : waitingAgents.length;
+  List<Json> get waitingChats => [for (final row in codex) if (row['state'] == 'waiting') row];
+  Json get firstWaiting => notices.firstOrNull ?? waitingAgents.firstOrNull ?? waitingChats.first;
+  int get waitingCount => waitingChats.length + (notices.length > waitingAgents.length ? notices.length : waitingAgents.length);
   List<Json> get waitingAgents => [for (final a in agents) if (waiting(a['state'])) a];
 
   void start({bool polling = true}) {
@@ -405,6 +420,7 @@ class Live extends ChangeNotifier {
         // A reset holds only what this device may see now, so what is missing must disappear.
         _terminal(all['terminal']);
         _agents(all['agents']);
+        _codex(all['codex']);
         caughtUp = false;
         recentAlerts = const [];
         _alerts(all['alerts']);
@@ -424,6 +440,8 @@ class Live extends ChangeNotifier {
         _terminal(data);
       case 'agents':
         _agents(data);
+      case 'codex':
+        _codex(data);
       case 'requests':
         _notices(data);
     }
@@ -498,6 +516,27 @@ class Live extends ChangeNotifier {
       if (before[agent['pane']] == 'working' && agent['state'] == 'idle') {
         _alert(AlertKind.agent, tr('{name} finished', {'name': agentName(agent['agent'])}), api.machine.name);
       }
+    }
+  }
+
+  void _codex(Object? data) {
+    final previous = {for (final row in codex) row['id']: row};
+    codex = (data as List? ?? const []).cast<Json>();
+    for (final row in codex) {
+      final id = row['id'] as String, state = row['state'];
+      final old = previous[id];
+      if (id == visibleThread || old?['state'] == state && old?['since'] == row['since']) continue;
+      final waiting = state == 'waiting';
+      final ended = state == 'idle' || state == 'failed';
+      if (!waiting && !(ended && (old?['state'] == 'working' || old?['state'] == 'waiting'))) continue;
+      onAlert(Alert(AlertKind.agent,
+          waiting
+              ? tr('{name} is waiting for you', {'name': 'Codex'})
+              : state == 'failed'
+              ? 'Codex: ${tr('Operation failed')}'
+              : tr('{name} finished', {'name': 'Codex'}),
+          api.machine.name, DateTime.now(), machine: api.machine.id,
+          id: 'codex:$id:$state:${row['since']}', place: 'ai:$id'));
     }
   }
 

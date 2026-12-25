@@ -10,14 +10,18 @@ import tempfile
 import time
 import unittest
 from contextlib import redirect_stdout
+from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from aiohttp import WSMsgType
 
+from pitocore.agents import Agents
 from pitocore.auth import SESSION_IDLE, UNLOCK_IDLE, digest
 from pitocore.config import Config
+from pitocore.errors import ApiError
 from pitocore.files import Files
 from pitocore.hook_config import command, configure, definitions
 from pitocore.hooks import SCRIPT
@@ -25,6 +29,15 @@ from pitocore.http import CORE
 from pitocore.process import run
 from pitocore.terminal import Terminal
 from test_core_auth import CoreTest
+
+
+CLAUDE_USAGE_TEXT = """You are currently using your subscription to power your Claude Code usage
+
+Current session: 15% used · 1h 42m of 5h · resets Dec 24, 9:20pm (UTC)
+Current week (all models): 3% used · day 4 of 7 · resets Dec 27, 11pm (UTC)
+
+What's contributing to your usage?
+"""
 
 
 async def eventually(predicate, seconds=4):
@@ -65,6 +78,131 @@ class AgentTerminal:
     async def create(self, name, folder, command=()):
         self.launches.append((name, str(folder), command))
         return {'id': '$1'}
+
+
+class UsageTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.config = Config(root, claude=root / 'fake-claude', codex=root / 'fake-codex')
+        self.config.claude.touch()
+        self.config.codex.touch()
+        self.now = self.utc(2026, 12, 24, 19)
+        self.rpc = AsyncMock(return_value={'rateLimits': {}})
+        self.agents = Agents(self.config, SimpleNamespace(clock=lambda: self.now), None, None,
+                             clock=lambda: self.now, rpc=self.rpc)
+        self.enterContext(patch('pitocore.agents.sys', SimpleNamespace(platform='linux')))
+        self.run = self.enterContext(patch('pitocore.agents.run'))
+        self.reply(CLAUDE_USAGE_TEXT)
+
+    @staticmethod
+    def utc(*args):
+        return int(datetime(*args, tzinfo=UTC).timestamp())
+
+    def reply(self, result, *, is_error=False):
+        self.run.return_value = 0, json.dumps({'is_error': is_error, 'result': result}, ensure_ascii=False)
+
+    async def test_claude_usage_reads_exact_output_and_caches_for_five_minutes(self):
+        with patch.dict(os.environ, {'TZ': 'fixture-timezone', 'DISABLE_AUTOUPDATER': '0', 'PITO_TEST': 'fixture'}):
+            first = (await self.agents.usage())['claude']
+        self.assertEqual(first, {'state': 'known', 'read_at': self.now, 'windows': {
+            'five_hour': {'used_percent': 15, 'resets_at': self.utc(2026, 12, 24, 21, 20)},
+            'seven_day': {'used_percent': 3, 'resets_at': self.utc(2026, 12, 27, 23)},
+        }})
+        args, options = self.run.await_args
+        self.assertEqual(args, (str(self.config.claude), '-p', '/usage', '--safe-mode', '--output-format', 'json',
+                                '--no-session-persistence', '--tools', ''))
+        self.assertEqual((options['timeout'], options['cwd']), (15, self.config.data_dir))
+        self.assertNotIn('stdin', options)
+        self.assertEqual({key: options['env'][key] for key in ('TZ', 'DISABLE_AUTOUPDATER', 'PITO_TEST')},
+                         {'TZ': 'UTC', 'DISABLE_AUTOUPDATER': '1', 'PITO_TEST': 'fixture'})
+        self.reply('Current session: 21% used resets Dec 24, 10pm (UTC)')
+        self.now += 299
+        self.assertEqual((await self.agents.usage())['claude'], first)
+        self.assertEqual((self.run.await_count, self.rpc.await_count), (1, 1))
+        self.now += 1
+        updated = (await self.agents.usage())['claude']
+        self.assertEqual(updated, {'state': 'known', 'read_at': self.now, 'windows': {
+            'five_hour': {'used_percent': 21, 'resets_at': self.utc(2026, 12, 24, 22)},
+        }})
+        self.assertEqual((self.run.await_count, self.rpc.await_count), (2, 2))
+
+    async def test_claude_dates_use_nearest_year_and_only_valid_utc_lines(self):
+        self.now = self.utc(2027, 12, 31, 20)
+        self.reply("""Current session: 15.5% used · extra text · resets Jan 1, 12am (UTC)
+Current week (all models): 10% used · resets Feb 29, 12pm (UTC)
+Current week (all models): 1% used · no reset available
+Current week (all models): 2% used · resets Jan 1, 1pm (PST)
+Current week (all models): 3% used · resets Feb 30, 1pm (UTC)
+Current week (all models): 4% used · resets Xxx 1, 1pm (UTC)
+Current week (all models): 5% used · resets Jan 1, 14pm (UTC)
+Current week (all models): 6% used · resets Jan 1, 1:60pm (UTC)
+Current week (all models): 7% used · resets Jan 1, 1pm (UTC) trailing text
+Other: 8% used · resets Jan 1, 1pm (UTC)
+ Current week (all models): 9% used · resets Jan 1, 1pm (UTC)
+""")
+        windows = (await self.agents.usage())['claude']['windows']
+        self.assertEqual(windows, {
+            'five_hour': {'used_percent': 15.5, 'resets_at': self.utc(2028, 1, 1)},
+            'seven_day': {'used_percent': 10, 'resets_at': self.utc(2028, 2, 29, 12)},
+        })
+        self.now = self.utc(2100, 3, 2)
+        self.reply('Current session: 5% used · resets Feb 29, 1pm (UTC)')
+        windows = (await self.agents.usage())['claude']['windows']
+        self.assertEqual(windows, {'five_hour': {'used_percent': 5, 'resets_at': self.utc(2104, 2, 29, 13)}})
+
+    async def test_failed_claude_polls_keep_the_last_reading(self):
+        first = (await self.agents.usage())['claude']
+        for code, reply in (
+            (0, '{"is_error": false, "result": "unfamiliar text"}'),
+            (0, json.dumps({'is_error': True, 'result': CLAUDE_USAGE_TEXT})),
+            (0, json.dumps({'is_error': 0, 'result': CLAUDE_USAGE_TEXT})),
+            (0, '{"is_error": false, "result": {}}'),
+            (0, 'partial JSON'),
+            (1, self.run.return_value[1]),
+        ):
+            with self.subTest(code=code, reply=reply):
+                self.now += 300
+                self.run.return_value = code, reply
+                self.assertEqual((await self.agents.usage())['claude'], first)
+        self.run.side_effect = ApiError(504, 'timeout', 'Fixture process timed out')
+        self.now += 300
+        self.assertEqual((await self.agents.usage())['claude'], first)
+        self.config.claude.unlink()
+        self.now += 300
+        calls = self.run.await_count
+        self.assertEqual((await self.agents.usage())['claude'], first)
+        self.assertEqual(self.run.await_count, calls)
+
+    async def test_claude_and_codex_poll_together_and_fail_independently(self):
+        claude_started, codex_started = asyncio.Event(), asyncio.Event()
+
+        async def claude(*args, **kwargs):
+            claude_started.set()
+            await codex_started.wait()
+            return self.run.return_value
+
+        async def codex(*args):
+            codex_started.set()
+            await claude_started.wait()
+            raise OSError('Fixture process was unavailable')
+
+        self.run.side_effect, self.rpc.side_effect = claude, codex
+        result = await asyncio.wait_for(self.agents.usage(), 3)
+        self.assertEqual((result['claude']['state'], result['codex']['state']), ('known', 'unknown'))
+
+    async def test_empty_or_invalid_status_report_keeps_the_last_reading(self):
+        first = (await self.agents.usage())['claude']
+        self.now += 1
+        for event in ({}, {'five_hour': {'used_percentage': 1}}):
+            await self.agents.hook({'agent': 'status', 'event': event}, None)
+            self.assertEqual((await self.agents.usage())['claude'], first)
+        await self.agents.hook({'agent': 'status', 'event': {
+            'seven_day': {'used_percentage': 8, 'resets_at': self.now + 200},
+        }}, None)
+        self.assertEqual((await self.agents.usage())['claude'],
+                         {'state': 'known', 'read_at': self.now, 'windows': {
+                             'seven_day': {'used_percent': 8, 'resets_at': self.now + 200},
+                         }})
 
 
 @unittest.skipUnless(sys.platform == 'linux', 'Agent routes use Linux agent hooks')
@@ -357,6 +495,7 @@ class AgentTests(CoreTest):
                            json={'agent': 'claude', 'resume': 'fixture-session', 'folder': str(self.root)})
 
     async def test_usage_uses_documented_values_and_polls_codex_at_most_every_five_minutes(self):
+        self.enterContext(patch('pitocore.agents.run', return_value=(1, '')))
         self.core.agents.clock = lambda: self.now
         self.core.agents.rpc = AsyncMock(return_value={'rateLimits': {
             'individualLimit': {'limit': '30', 'remainingPercent': 67, 'resetsAt': 1200},
@@ -632,6 +771,9 @@ agent = Path(sys.argv[0]).name
 if '--version' in sys.argv:
     print(f'{agent} fixture 1.0')
     raise SystemExit
+if sys.argv[1:3] == ['-p', '/usage']:
+    print(json.dumps({'is_error': False, 'result': 'Current session: 12% used resets Jan 1, 1pm (UTC)'}))
+    raise SystemExit
 if len(sys.argv) > 1 and sys.argv[1] == 'app-server':
     for line in sys.stdin:
         req = json.loads(line)
@@ -732,8 +874,9 @@ class AgentIntegrationTests(CoreTest):
         await eventually(result.exists, seconds=8)
         self.assertEqual(result.read_text(), '')
 
-    async def test_codex_stdio_usage_fixture_is_read_only_and_cached(self):
+    async def test_usage_reads_local_claude_and_codex_fixtures(self):
         first = await self.request('GET', '/agents/usage', headers=self.headers)
+        self.assertEqual(first['claude']['windows']['five_hour']['used_percent'], 12)
         self.assertEqual(first['codex']['windows']['monthly'], {'used_percent': 25, 'resets_at': 2000})
         await self.request('GET', '/agents/usage', headers=self.headers)
         self.assertEqual((self.root / 'rpc-calls').read_text().splitlines(), ['read'])

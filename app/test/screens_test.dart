@@ -12,7 +12,6 @@ import 'package:pitocore/core/i18n.dart';
 import 'package:pitocore/core/live.dart';
 import 'package:pitocore/core/this_pc.dart';
 import 'package:pitocore/main.dart';
-import 'package:pitocore/screens/ai.dart';
 import 'package:pitocore/screens/machines.dart';
 import 'package:pitocore/screens/pair_phone.dart';
 import 'package:pitocore/screens/terminal.dart';
@@ -119,10 +118,6 @@ final places = <String, void Function(Nav)>{
     n.session = r'$3';
   },
   'ai': (n) => n.section = Section.ai,
-  'agent': (n) {
-    n.section = Section.ai;
-    n.agentPane = '%8';
-  },
   'system': (n) => n.section = Section.system,
 };
 
@@ -132,8 +127,7 @@ Future<void> settle(WidgetTester tester) async {
   await tester.pump();
 }
 
-void main() {
-  setUpAll(() async {
+Future<void> loadScreenFonts() async {
     for (final (family, files) in const [
       ('BeVietnamPro', ['BeVietnamPro-Regular', 'BeVietnamPro-Medium', 'BeVietnamPro-SemiBold', 'BeVietnamPro-Bold']),
       ('JetBrainsMono', ['JetBrainsMonoNL-Regular', 'JetBrainsMonoNL-Bold', 'JetBrainsMonoNL-Italic']),
@@ -145,7 +139,10 @@ void main() {
       }
       await loader.load();
     }
-  });
+}
+
+void main() {
+  setUpAll(loadScreenFonts);
 
   for (final MapEntry(key: name, value: place) in places.entries) {
     testWidgets('$name fits a phone and a wide window', (tester) async {
@@ -184,6 +181,7 @@ void main() {
         if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'];
         return null;
       });
+      await tester.ensureVisible(find.text('Copy command'));
       await tester.tap(find.text('Copy command'));
       await tester.pump();
       await tester.pump();
@@ -260,28 +258,13 @@ void main() {
     await finish(tester, state);
   });
 
-  testWidgets('an agent on a phone has the helper keys above its message box', (tester) async {
-    final (state, _) = await show(tester, _phone, places['agent']!);
-    for (final typing in [false, true]) {
-      tester.view.viewInsets = FakeViewPadding(bottom: typing ? 320 : 0);
-      await settle(tester);
-      final keys = tester.getRect(find.byType(AgentKeys)), box = tester.getRect(find.byType(TextField).last);
-      expect(keys.bottom <= box.top, true);
-      expect(box.bottom <= 844 - (typing ? 320 : 100), true);
-      expect(tester.getRect(find.byType(TermView)).bottom <= keys.top, true);
-      if (find.byType(RequestCard).evaluate().isNotEmpty) {
-        expect(tester.getRect(find.byType(RequestCard)).top < keys.top, true);
-      }
-      await shot(tester, 'phone-agent-keys-$typing');
-    }
-    final sent = api.lastTerminal!.sent..clear();
-    for (final key in ['Esc', 'Tab', 'Shift+Tab', '^C', 'Enter']) {
-      await tester.ensureVisible(find.text(key));
-      await tester.pump();
-      await tester.tap(find.text(key));
-      await tester.pump();
-    }
-    expect([for (final bytes in sent) String.fromCharCodes(bytes! as List<int>)], ['\x1b', '\t', '\x1b[Z', '\x03', '\r']);
+  testWidgets('a hook can hand the question to its terminal', (tester) async {
+    final (state, nav) = await show(tester, _phone, places['ai']!);
+    await tester.tap(find.text('Answer in the terminal').first);
+    await settle(tester);
+    expect(nav.section, Section.terminal);
+    expect(nav.session, r'$1');
+    expect(find.byType(TermView), findsOneWidget);
     await finish(tester, state);
   });
 

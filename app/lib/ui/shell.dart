@@ -9,6 +9,7 @@ import '../screens/alerts.dart';
 import '../screens/backups.dart';
 import '../screens/docker.dart';
 import '../screens/files.dart';
+import '../screens/first_steps.dart';
 import '../screens/home.dart';
 import '../screens/machines.dart';
 import '../screens/main_page.dart';
@@ -102,6 +103,13 @@ class _ShellState extends State<Shell> {
   @override
   Widget build(BuildContext context) {
     final state = Scope.of(context), nav = NavScope.of(context), live = state.live;
+    if (state.tourPending && live != null && live.machine != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !state.tourPending || live != state.live) return;
+        state.tourPending = false;
+        startTour(nav, live);
+      });
+    }
     final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
     final ofMachine = live != null && !nav.section.ofApp;
     final unavailable = ofMachine && !sectionsOf(live).contains(nav.section);
@@ -116,6 +124,17 @@ class _ShellState extends State<Shell> {
     Widget page = KeyedSubtree(
         key: ValueKey((section, ofMachine ? live.api.machine.id : null)),
         child: Tinted(section.hue, child: Enter(child: _page(live, section))));
+    if (live != null && nav.tour.contains(section) && !typing) {
+      page = wide(context)
+          ? Stack(fit: StackFit.expand, children: [
+              page,
+              PositionedDirectional(bottom: 8, end: 8, width: 380, child: Glass(dark: true, child: TourMark(nav))),
+            ])
+          : Column(children: [
+              Padding(padding: const EdgeInsets.fromLTRB(20, 8, 20, 12), child: TourMark(nav)),
+              Expanded(child: page),
+            ]);
+    }
     // The numbers stay on screen when the connection drops, so say that they are old.
     if (ofMachine && live.machine != null && live.problem != null) {
       page = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [_Lost(live), Expanded(child: page)]);

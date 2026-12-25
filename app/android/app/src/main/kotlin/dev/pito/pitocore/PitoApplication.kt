@@ -69,13 +69,18 @@ class PitoApplication : Application() {
     private val prefs get() = getSharedPreferences("runtime", MODE_PRIVATE)
     private val posted get() = getSharedPreferences("notifications", MODE_PRIVATE)
     private var words = JSONObject()
-    private fun text(english: String) = words.optString(english, english)
+    internal fun text(english: String) = words.optString(english, english)
     private var ready = false
     private val pending = mutableListOf<Pair<Map<String, Any?>, MethodChannel.Result?>>()
     private lateinit var channel: MethodChannel
     internal var activity: MainActivity? = null
     internal var initialLink: String? = null
     internal var connected = false
+    internal var readings: ScreenReadings? = null
+    internal fun widgetsOff() {
+        readings?.pause()
+        if (ready) event(mapOf("type" to "widget", "on" to false))
+    }
     private var sharedKeyUntil = 0L
 
     internal fun authorizeSharedKey() {
@@ -138,12 +143,20 @@ class PitoApplication : Application() {
 
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
+            "hasWidgets" -> result.success(MachineWidget.present(this))
+            "exits" -> exits(this, result)
+            "pinWidget" -> result.success(MachineWidget.pin(this))
+            "widgetData" -> {
+                MachineWidget.save(this, JSONObject(call.arguments as String))
+                result.success(null)
+            }
             "info" -> result.success(mapOf("dir" to filesDir.path, "cache" to cacheDir.path,
                 "name" to (Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL)))
             "link" -> result.success(initialLink).also { initialLink = null }
             "setLanguage" -> {
                 words = JSONObject(call.arguments as Map<*, *>)
                 prefs.edit().putString("language_words", words.toString()).apply()
+                MachineWidget.draw(this)
                 updateChannelNames()
                 if (enabled() && manager.activeNotifications.any { it.id == CONNECTION_ID && it.tag == null }) {
                     manager.notify(CONNECTION_ID, connectionNotification())
@@ -288,7 +301,7 @@ class PitoApplication : Application() {
         if (::channel.isInitialized) event(mapOf("type" to "background", "on" to false))
     }
 
-    private fun activityIntent(action: String? = null, machine: String? = null, request: String? = null): PendingIntent {
+    internal fun activityIntent(action: String? = null, machine: String? = null, request: String? = null): PendingIntent {
         val intent = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         if (action != null) intent.action = action
         if (machine != null && request != null) intent.data = Uri.Builder().scheme("pito-notice").appendPath(machine).appendPath(request).build()
@@ -308,8 +321,8 @@ class PitoApplication : Application() {
 
     /** Something the app itself noticed. While it is on screen, its own alert list says it. */
     private fun notice(title: String, text: String, machine: String?, place: String?) {
-        if (!canNotify() || activity?.visible == true) return
-        manager.notify("app/$title/$text", ITEM_ID, Notification.Builder(this, ALERTS)
+        if (!canNotify() || (activity?.visible == true && place?.startsWith("ai:") != true)) return
+        manager.notify("app/$machine/$place/$title/$text", ITEM_ID, Notification.Builder(this, ALERTS)
             .setSmallIcon(R.drawable.ic_status).setContentTitle(title).setContentText(text)
             .setContentIntent(activityIntent(OPEN_ALERTS, machine, place)).setAutoCancel(true).build())
     }
@@ -425,7 +438,11 @@ class ConnectionJob : JobService() {
 }
 
 class ConnectionService : Service() {
+    private val widgets by lazy { ScreenReadings(application as PitoApplication) }
+
     override fun onDestroy() {
+        widgets.stop()
+        (application as PitoApplication).readings = null
         (application as PitoApplication).connected = false
         super.onDestroy()
     }
@@ -447,6 +464,8 @@ class ConnectionService : Service() {
         app.connected = true
         app.engine()
         app.event(mapOf("type" to "background", "on" to true))
+        widgets.start()
+        app.readings = widgets
         return START_STICKY
     }
 }
@@ -456,6 +475,7 @@ class RuntimeReceiver : BroadcastReceiver() {
         val app = context.applicationContext as PitoApplication
         when (intent.action) {
             Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                MachineWidget.draw(app)
                 if (app.enabled() && app.canNotify()) {
                     try {
                         app.enable()

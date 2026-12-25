@@ -10,6 +10,7 @@ import 'core/app_state.dart';
 import 'core/device.dart';
 import 'core/i18n.dart';
 import 'core/journal.dart';
+import 'core/problem.dart';
 import 'core/updates.dart';
 import 'screens/ai.dart';
 import 'screens/machines.dart';
@@ -43,7 +44,9 @@ Future<void> main() async {
     }
   });
   final state = await AppState.load(NativeDevice());
+  Journal.identities = () => identities(state);
   await Journal.open(state.folder);
+  await RunHistory.load(state);
   await state.device.setTray(state.prefs.tray);
   await state.initRuntime(active: !Platform.isAndroid || WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);
   runApp(PitoApp(state));
@@ -175,7 +178,12 @@ class _PitoAppState extends State<PitoApp> {
   }
 
   Future<void> _quit() async {
-    if (await _mayLeave()) await widget.state.device.quit();
+    final device = widget.state.device;
+    if (await _mayLeave()) {
+      await device.quit();
+    } else {
+      await device.cancelQuit();
+    }
   }
 
   @override

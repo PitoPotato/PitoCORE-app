@@ -50,8 +50,7 @@ List<Section> sectionsOf(Live? live) {
   if (core == null) return Section.machine;
   return [
     for (final section in Section.machine)
-      if (section != Section.ai || core.has('agents'))
-        if (section != Section.docker || core.has('docker')) section,
+      if (section != Section.docker || core.has('docker')) section,
     if (core.has('backups') || core.has('backup_store')) Section.backups,
   ];
 }
@@ -59,6 +58,7 @@ List<Section> sectionsOf(Live? live) {
 /// Where the person is. Pages read it instead of being pushed on a stack, so phone and wide layouts share it.
 class Nav extends ChangeNotifier {
   Section section = Section.main;
+  List<Section> tour = const [];
 
   /// The long-term chart, which has a page of its own on a phone.
   bool history = false;
@@ -69,7 +69,7 @@ class Nav extends ChangeNotifier {
   String? folder;
   Json? file;
   String? session;
-  String? agentPane;
+  String? thread;
   String? backupContainer;
 
   /// Set by a page with unsaved work. It answers whether leaving is fine.
@@ -86,7 +86,7 @@ class Nav extends ChangeNotifier {
   Future<void> open(Section next) => go(() {
         // Pressing the current section again returns to its first page.
         if (next == section) {
-          file = service = session = agentPane = null;
+          file = service = session = thread = null;
         }
         history = false;
         backupContainer = null;
@@ -95,7 +95,8 @@ class Nav extends ChangeNotifier {
 
   /// A new machine shares nothing with the one before it.
   void forget() {
-    service = folder = session = agentPane = file = null;
+    tour = const [];
+    service = folder = session = thread = file = null;
     backupContainer = null;
     history = false;
     leaving = null;
@@ -105,7 +106,7 @@ class Nav extends ChangeNotifier {
   bool get deep =>
       file != null && section == Section.files ||
       session != null && section == Section.terminal ||
-      agentPane != null && section == Section.ai ||
+      thread != null && section == Section.ai ||
       history && section == Section.overview ||
       service != null && section == Section.docker ||
       section == Section.system;
@@ -119,8 +120,8 @@ class Nav extends ChangeNotifier {
           service = null;
         } else if (section == Section.terminal && session != null) {
           session = null;
-        } else if (section == Section.ai && agentPane != null) {
-          agentPane = null;
+        } else if (section == Section.ai && thread != null) {
+          thread = null;
         } else if (section == Section.overview && history) {
           history = false;
         } else {

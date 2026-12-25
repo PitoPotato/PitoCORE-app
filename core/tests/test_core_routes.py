@@ -37,6 +37,11 @@ EXPECTED = {
     ('POST', '/wake'): 'control',
     ('GET', '/monitor'): 'view',
     ('GET', '/alerts'): 'view',
+    ('GET', '/diagnostics'): 'control',
+    ('GET', '/remedies'): 'view',
+    ('PUT', '/remedies'): 'control',
+    ('GET', '/remedies/disk/preview'): 'control',
+    ('GET', '/alerts/{id}/context'): 'agents',
     ('POST', '/alerts/test'): 'view',
     ('GET', '/alerts/settings'): 'view',
     ('PUT', '/alerts/settings'): 'control',
@@ -46,8 +51,13 @@ EXPECTED = {
     ('POST', '/updates/core'): 'control',
     ('GET', '/jobs/{id}'): 'view',
     ('GET', '/services'): 'view',
+    ('GET', '/logs'): 'view',
+    ('POST', '/logs/redact'): 'view',
+    ('GET', '/logs/live'): 'view',
     ('GET', '/services/{id}/logs'): 'view',
     ('POST', '/services/{id}/{action}'): 'control',
+    ('GET', '/apps'): 'view',
+    ('POST', '/apps/{id}'): 'control',
     ('GET', '/docker'): 'view',
     ('GET', '/docker/containers'): 'view',
     ('GET', '/docker/stats'): 'view',
@@ -120,6 +130,16 @@ EXPECTED = {
     ('POST', '/terminal/sessions/{id}/windows/{window}/panes/{pane}/{action}'): 'terminal',
     ('DELETE', '/terminal/sessions/{id}/windows/{window}/panes/{pane}'): 'terminal',
     ('GET', '/terminal/sessions/{id}/windows/{window}/panes/{pane}/scrollback'): 'terminal',
+    ('GET', '/codex'): 'agents',
+    ('GET', '/codex/threads'): 'agents',
+    ('POST', '/codex/threads'): 'agents',
+    ('GET', '/codex/threads/{id}'): 'agents',
+    ('POST', '/codex/threads/{id}/messages'): 'agents',
+    ('POST', '/codex/threads/{id}/stop'): 'agents',
+    ('POST', '/codex/threads/{id}/requests/{request}'): 'agents',
+    ('GET', '/codex/threads/{id}/events'): 'agents',
+    ('GET', '/claude/remote'): 'agents',
+    ('PUT', '/claude/remote'): 'agents',
     ('GET', '/agents/installed'): 'agents',
     ('POST', '/agents/start'): 'agents',
     ('GET', '/agents/sessions'): 'agents',
@@ -179,7 +199,7 @@ class RouteTests(CoreTest):
                       for unlocked in (False, True)}
         for (method, path), permission in EXPECTED.items():
             # The answer handler checks unlock separately for allow.
-            locked_answer = path == '/agents/requests/{id}'
+            locked_answer = path in ('/agents/requests/{id}', '/codex/threads/{id}/requests/{request}')
             target = '$1'
             if path.startswith(('/services', '/docker/containers')):
                 target = 'docker%3Alocal%3Aapp'
@@ -187,7 +207,7 @@ class RouteTests(CoreTest):
                 target = 'a' * 32
             if path.startswith(('/backups', '/backup-store')):
                 target = 'a' * 32
-            path = path.format(id=target, window='@2', pane='%253', action='restart', port=8080,
+            path = path.format(id=target, request='test', window='@2', pane='%253', action='restart', port=8080,
                                source='local', name='a' * 64 if permission == 'backup_store' else 'example',
                                resource='volumes', snapshot='a' * 64, kind='data', platform='android')
             if permission == 'backup_store':

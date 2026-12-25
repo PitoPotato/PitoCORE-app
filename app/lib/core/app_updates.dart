@@ -9,9 +9,10 @@ import 'device.dart';
 import 'updates.dart';
 import 'i18n.dart';
 
+const repository = 'https://github.com/PitoPotato/PitoCORE-app';
 const publicSource = String.fromEnvironment(
   'PITOCORE_UPDATE_SOURCE',
-  defaultValue: 'https://github.com/PitoPotato/PitoCORE-app/releases',
+  defaultValue: '$repository/releases',
 );
 
 /// The address of a source, or null when it is not one. Only a build for a test takes plain HTTP, from this device.
@@ -198,7 +199,10 @@ class AppUpdates {
           await installWindows(file, _state.mayInstall ?? () async => false);
         }
       }, progress: _progress);
-      if (Platform.isWindows) await _state.device.quit();
+      if (Platform.isWindows) {
+        final device = _state.device;
+        await (device is NativeDevice ? device.quitForUpdate() : device.quit());
+      }
     } finally {
       _progress(null);
     }

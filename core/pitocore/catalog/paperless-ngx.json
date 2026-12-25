@@ -1,0 +1,61 @@
+{
+  "source": "https://github.com/paperless-ngx/paperless-ngx/blob/main/docker/compose/docker-compose.sqlite.yml",
+  "website": "https://docs.paperless-ngx.com/",
+  "date": "2026-12-25",
+  "id": "paperless-ngx",
+  "name": "Paperless-ngx",
+  "description": "Organize scanned documents",
+  "port": 8000,
+  "memory": 2048,
+  "fields": [
+    "name",
+    "folder",
+    "timezone",
+    "port",
+    "network"
+  ],
+  "host": false,
+  "privileged": false,
+  "secrets": [
+    "PAPERLESS_SECRET_KEY",
+    "PAPERLESS_ADMIN_PASSWORD"
+  ],
+  "env": {
+    "PAPERLESS_ADMIN_USER": "admin"
+  },
+  "services": {
+    "webserver": {
+      "image": "ghcr.io/paperless-ngx/paperless-ngx:latest",
+      "restart": "unless-stopped",
+      "volumes": [
+        "./data:/usr/src/paperless/data",
+        "./media:/usr/src/paperless/media",
+        "./export:/usr/src/paperless/export",
+        "./consume:/usr/src/paperless/consume"
+      ],
+      "depends_on": [
+        "broker"
+      ],
+      "env_file": ".env",
+      "environment": {
+        "PAPERLESS_REDIS": "redis://broker:6379",
+        "PAPERLESS_DBENGINE": "sqlite",
+        "PAPERLESS_TIME_ZONE": "${TZ}",
+        "TZ": "${TZ}"
+      },
+      "ports": [
+        "@binding:8000"
+      ]
+    },
+    "broker": {
+      "image": "docker.io/valkey/valkey:9-alpine",
+      "restart": "unless-stopped",
+      "volumes": [
+        "./redisdata:/data"
+      ],
+      "environment": {
+        "TZ": "${TZ}"
+      }
+    }
+  }
+}

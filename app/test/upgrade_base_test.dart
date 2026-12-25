@@ -92,7 +92,6 @@ void main() {
       expect(nav.section, Section.overview);
       expect(find.byType(DockerScreen), findsNothing);
       expect(find.text('Docker'), findsNothing);
-      expect(find.text('AI'), findsNothing);
       expect(find.textContaining('older PitoCORE'), findsNothing);
 
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);

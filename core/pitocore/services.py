@@ -19,9 +19,11 @@ LIST_LIMIT = 1000
 CONTAINER_EVENTS = ('create', 'destroy', 'die', 'health_status', 'pause', 'rename', 'restart', 'start', 'stop', 'unpause')
 EVENT_JOIN = 0.5
 EVENT_RETRY = 1
+EVENT_FORMAT = '{{.Action}}|{{.Actor.ID}}|{{.TimeNano}}|{{index .Actor.Attributes "signal"}}'
 
 
 class Services:
+    container_event = None
     def __init__(self, config, runner=run, clock=time.monotonic):
         self.config, self.run = config, runner
         self.sources = {d.name: d for d in config.docker}
@@ -30,6 +32,7 @@ class Services:
         self.refresh = asyncio.Lock()
         self.generation = 0
         self.event_errors = {}
+        self.streaming = set()
         self.on_stop = None
 
     def _docker(self, source, *args, **options):
@@ -121,11 +124,14 @@ class Services:
 
     async def watch_docker(self, source, changed):
         filters = ['--filter', 'type=container']
-        for event in CONTAINER_EVENTS:
+        for event in (*CONTAINER_EVENTS, 'kill'):
             filters.extend(('--filter', 'event=' + event))
 
         def on_line(line):
-            if line.partition(':')[0] in CONTAINER_EVENTS:
+            action = line.partition('|')[0].partition(':')[0]
+            if self.container_event and action in ('start', 'destroy', 'stop', 'kill', 'die'):
+                self.container_event(source.name, line)
+            if action in CONTAINER_EVENTS or action == 'kill':
                 changed()
 
         loop = asyncio.get_running_loop()
@@ -133,17 +139,20 @@ class Services:
         while True:
             started = loop.time()
             stream = asyncio.create_task(self._docker(
-                source, 'events', *filters, '--since', str(int(time.time())), '--format', '{{.Action}}',
+                source, 'events', *filters, '--since', str(int(time.time())), '--format', EVENT_FORMAT,
                 timeout=None, limit=4096, on_line=on_line))
             try:
                 # The CLI has no ready message. A stream that stays open can be checked with one list refresh.
                 done, _ = await asyncio.wait((stream,), timeout=EVENT_JOIN)
+                if not done:
+                    self.streaming.add(source.name)
                 if not done and self.event_errors.pop(source.name, None) is not None:
                     changed()
                 await stream
             except (ApiError, OSError):
                 pass
             finally:
+                self.streaming.discard(source.name)
                 stream.cancel()
                 await asyncio.gather(stream, return_exceptions=True)
             if source.name not in self.event_errors:

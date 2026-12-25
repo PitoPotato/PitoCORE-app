@@ -14,6 +14,7 @@ import '../ui/icons.dart';
 import '../ui/nav.dart';
 import '../ui/words.dart';
 import 'updates.dart' show updatesPart;
+import 'remedies.dart';
 
 const noticesPart = 2;
 
@@ -43,6 +44,22 @@ Future<void> askNotifications(BuildContext context, AppState app) async {
 }
 
 Future<void> openNotification(BuildContext context, Machine machine, String place) {
+  if (place.startsWith('alerts:')) {
+    final live = Scope.read(context).liveOf(machine);
+    return sheet<void>(context, title: machine.name, builder: (_) => Load<Json>(
+      api: live.api, from: (_) => live.api.get('/alerts', ask: false),
+      builder: (context, data, _) {
+        final row = [...data['active'], ...data['recent']].cast<Json>()
+            .where((r) => 'alerts:${r['id']}' == place).firstOrNull;
+        if (row == null) return Note(tr('No active alerts'));
+        final alert = serverAlert(row, machine);
+        return Item(title: alert.title, detail: alert.detail, lines: 4, onTap: () {
+          Navigator.pop(context);
+          openNotification(context, machine, alert.place!);
+        });
+      },
+    ));
+  }
   final section = switch (place.split(':').first) {
     'docker' => Section.docker,
     'backups' => Section.backups,
@@ -54,6 +71,7 @@ Future<void> openNotification(BuildContext context, Machine machine, String plac
   return enter(context, machine, section, (nav) {
     nav.service = place.startsWith('docker:') ? place : null;
     nav.history = place == 'report';
+    if (section == Section.ai) nav.thread = place.startsWith('ai:') ? place.substring(3) : null;
     if (place == 'updates') nav.settings = updatesPart;
   });
 }
@@ -279,9 +297,10 @@ Future<void> machineNotices(BuildContext context, Machine machine) {
         if (core?.has('updates') == true) 'updates': tr('Core updates'),
         if (core?.has('image_updates') == true) 'images': tr('Image updates'),
         if (core?.has('backups') == true) 'backups': tr('Backups'),
-        if (core?.has('agents') == true) 'agent': tr('AI'),
+        if (core?.has('agents') == true || core?.has('codex_chat') == true) 'agent': tr('AI'),
         'offline': modern ? tr('Lost connection and machine starts') : tr('Lost connection'),
         if (modern) 'report': tr('Daily report'),
+        if (core?.has('remedies') == true) 'remedies': tr('Automatic fixes'),
         if (core?.has('alerts') == true) 'recovery': tr('Notify me when things return to normal'),
       };
       return Column(
@@ -289,6 +308,8 @@ Future<void> machineNotices(BuildContext context, Machine machine) {
         spacing: 12,
         children: [
           if (modern) _Monitor(live),
+          if (core?.has('remedies') == true)
+            Item(icon: Ico.tune, title: tr('Automatic fixes'), onTap: () => remedies(context, live.api)),
           Block(
             title: tr('Notifications from this machine'),
             children: [

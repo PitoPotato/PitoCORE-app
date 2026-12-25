@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -19,11 +20,41 @@ final _folder = Platform.environment['SHOWCASE'];
 
 final _pc = Machine(id: 'b' * 32, url: 'https://studio.example.ts.net', deviceId: 'd', keyId: 'k2', name: 'studio-pc');
 
+const _now = 1798135600;
+const _items = [
+  {'id': '1', 'kind': 'user', 'text': 'The shop is slow since this morning. Can you find out why?'},
+  {'id': '2', 'kind': 'assistant', 'text': 'I will look at the log of the **web** container first.'},
+  {'id': '3', 'kind': 'command', 'command': 'docker compose logs --since 6h web', 'output': 'GET /products 200 2140ms', 'exit': 0, 'status': 'completed'},
+  {'id': '4', 'kind': 'assistant', 'text': '## Cause\n- `/products` takes about **2 seconds**\n- the query has no index on `category_id`\n\nThis adds it:\n\n```sql\nCREATE INDEX products_category\n  ON products (category_id);\n```'},
+];
+const _chat = <String, Object>{
+  '/codex': {
+    'installed': true, 'signed_in': true, 'version': '0.180.0',
+    'models': [{'id': 'm', 'name': 'GPT-6.3-Astra', 'default': true, 'efforts': ['low', 'high'], 'default_effort': 'high'}],
+  },
+  '/codex/threads': {
+    'threads': [
+      {'id': 't1', 'title': 'Find out why the shop is slow', 'state': 'waiting', 'updated': _now, 'folder': '/home/demo/webshop'},
+      {'id': 't2', 'title': 'Move the photos to the new disk', 'state': 'working', 'updated': _now - 900, 'folder': '/home/demo/photos'},
+      {'id': 't3', 'title': 'Write tests for the order form', 'state': 'idle', 'updated': _now - 90000, 'folder': '/home/demo/webshop'},
+    ],
+  },
+  '/codex/threads/t1': {'turns': [{'id': 'turn', 'items': _items}]},
+  '/claude/remote': {
+    'installed': true, 'signed_in': true,
+    'folders': [
+      {'folder': '/home/demo/webshop', 'wanted': true, 'state': 'on', 'url': 'https://claude.ai/code'},
+      {'folder': '/home/demo/photos', 'wanted': false, 'state': 'off'},
+    ],
+  },
+};
+
 class _ShowApi extends FakeApi {
   _ShowApi(super.machine, super.device) {
     final pc = this.machine.id == _pc.id;
     final info = answers['/machine']! as Json;
-    info['core'] = {'version': '0.6.0', 'platform': pc ? 'windows' : 'linux', 'features': ['docker', 'agents', 'jobs', 'group', 'alert_events']};
+    info['core'] = {'version': '0.7.0', 'platform': pc ? 'windows' : 'linux', 'features': ['docker', 'agents', 'jobs', 'group', 'alert_events', 'codex_chat', 'claude_remote']};
+    answers.addAll(_chat);
     if (pc) {
       info
         ..['name'] = 'studio-pc'
@@ -114,6 +145,14 @@ class _ShowApi extends FakeApi {
 
   @override
   Future<WebSocket> socket(String path, {Map<String, String>? query, bool ask = true}) async {
+    if (path == '/codex/threads/t1/events') {
+      return FakeSocket(jsonEncode({
+        'type': 'snapshot', 'turn': 'turn', 'state': 'waiting', 'items': _items,
+        'requests': [
+          {'id': 'r', 'kind': 'command', 'complete': true, 'session': true, 'detail': jsonEncode({'command': 'docker compose exec db psql -f index.sql', 'reason': 'Add the missing index?'})},
+        ],
+      }));
+    }
     if (path == '/events') return super.socket(path, query: query, ask: ask);
     const prompt = '\x1b[32mdemo@homeserver\x1b[0m:\x1b[34m~/webshop\x1b[0m\$ ';
     return FakeSocket(Uint8List.fromList('${prompt}docker compose ps\r\n'
@@ -145,6 +184,9 @@ void main() {
     ('phone-terminal', phone, (n) => n..section = Section.terminal..session = r'$3'),
     ('phone-docker', phone, (n) => n.section = Section.docker),
     ('phone-ai', phone, (n) => n.section = Section.ai),
+    ('phone-chat', phone, (n) => n..section = Section.ai..thread = 't1'),
+    ('wide-chat', wide, (n) => n..section = Section.ai..thread = 't1'),
+    ('wide-ai', wide, (n) => n.section = Section.ai),
     ('phone-overview', phone, (n) => n.section = Section.overview),
     ('phone-alerts', phone, (n) => n.section = Section.alerts),
     ('wide-home', wide, (_) {}),

@@ -1,0 +1,39 @@
+{
+  "source": "https://www.audiobookshelf.org/docs/",
+  "date": "2026-12-25",
+  "id": "audiobookshelf",
+  "name": "Audiobookshelf",
+  "description": "Listen to audiobooks and podcasts",
+  "port": 13378,
+  "memory": 512,
+  "fields": [
+    "name",
+    "folder",
+    "timezone",
+    "media",
+    "port",
+    "network"
+  ],
+  "host": false,
+  "privileged": false,
+  "secrets": [],
+  "env": {},
+  "services": {
+    "audiobookshelf": {
+      "image": "ghcr.io/advplyr/audiobookshelf:latest",
+      "restart": "unless-stopped",
+      "volumes": [
+        "@media:/audiobooks:ro",
+        "./podcasts:/podcasts",
+        "./metadata:/metadata",
+        "./config:/config"
+      ],
+      "environment": {
+        "TZ": "${TZ}"
+      },
+      "ports": [
+        "@binding:80"
+      ]
+    }
+  }
+}

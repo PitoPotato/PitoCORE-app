@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'i18n.dart';
+import 'widget_feed.dart';
 
 /// What the app needs from Android or Windows. Tests replace it.
 abstract class Device {
@@ -39,6 +40,7 @@ abstract class Device {
   /// Brings the window back from next to the clock, and ends the app. Windows only.
   Future<void> show();
   Future<void> quit();
+  Future<void> cancelQuit();
 
   /// Null when the person closes the scanner.
   Future<String?> scan();
@@ -154,12 +156,18 @@ class NativeDevice implements Device {
   Future<void> quit() => _channel.invokeMethod('quit');
 
   @override
+  Future<void> cancelQuit() => _channel.invokeMethod('cancelQuit');
+
+  Future<void> quitForUpdate() => _channel.invokeMethod('quit', {'update': true});
+
+  @override
   Future<String?> scan() => _channel.invokeMethod<String>('scan');
 
   @override
   Future<String?> firstLink() async => _android ? _channel.invokeMethod<String>('link') : null;
 
   Future<void> setLanguage() => _channel.invokeMethod('setLanguage', <String, String>{
+        if (_android) ...widgetWords(),
         'Approval requests': tr('Approval requests'),
         'Warnings and errors': tr('Warnings and errors'),
         'Events and reports': tr('Events and reports'),

@@ -1,4 +1,5 @@
 """Run Compose with the inputs recorded on its containers."""
+import asyncio
 import json
 import os
 import re
@@ -162,12 +163,34 @@ class Compose:
         command = ('up', '--detach') if action == 'up' else ('pull', '--ignore-buildable')
         return await self.cli(source, name, self.paths(*inputs), *command, tail=True)
 
-    def create(self, source, data, device):
+    def create(self, source, data, device, *, prepare=None, ready=None):
         fields(data, 'file name')
         name = validation(data['name'], PROJECT, 'project name') if 'name' in data else None
-        file = self.path(data.get('file'))
+        file = None if prepare else self.path(data.get('file'))
 
         async def work(job):
+            if prepare:
+                if name in self.projects(await self.docker.inventory(source)):
+                    raise ApiError(409, 'exists', 'A Compose project already has this name')
+                self.docker.jobs.progress(job, 'Checking the port and folders')
+                generated = await asyncio.to_thread(prepare)
+                inputs = self.paths(generated.parent, [generated], [])
+                await self.checked(source, name, inputs)
+                self.docker.jobs.progress(job, 'Starting the app and waiting for health checks')
+                # No Compose output, even on failure. It may contain interpolated secrets.
+                try:
+                    code, _ = await self.cli(source, name, inputs, 'up', '--detach', '--wait',
+                                             '--wait-timeout', '300', tail=True)
+                    if code:
+                        raise ApiError(502, 'app_failed', 'Compose could not start the app or a health check failed')
+                except BaseException:
+                    code, _ = await self.cli(source, name, inputs, 'stop', tail=True, timeout=90)
+                    if code:
+                        raise ApiError(502, 'stop_failed', 'Installation failed and Compose could not stop the app')
+                    raise
+                self.docker.jobs.progress(job, 'Waiting for the web page')
+                answered = await asyncio.to_thread(ready)
+                return 0, 'App started' if answered else 'App started, but its web page does not answer yet'
             inputs = self.paths(file.parent, [file], [])
             await self.checked(source, name, inputs)
             project = name

@@ -538,6 +538,25 @@ with open(sys.argv[2], 'wb', buffering=0) as output:
                 release.set()
             await self.expect(ws, b'PITOSLOW_READER')
 
+    async def test_remote_session_is_found_by_its_marker_and_read_after_its_end(self):
+        terminal = Terminal(Files(self.config), self.tmux)
+        session = await terminal.create('remote', str(self.root), ('sh', '-c', 'echo ready; read line; echo "got $line"'),
+                                        remote='marker')
+        self.assertEqual(await terminal.remote_screen('other'), (None, ''))
+        async with asyncio.timeout(5):
+            while 'ready' not in (await terminal.remote_screen('marker'))[1]:
+                await asyncio.sleep(.05)
+        self.assertEqual((await terminal.remote_screen('marker'))[0], session['id'])
+        await run(*self.tmux, 'send-keys', '-t', session['id'], 'words', 'Enter')
+        async with asyncio.timeout(5):
+            while (found := await terminal.remote_screen('marker'))[0]:
+                await asyncio.sleep(.05)
+        self.assertIn('got words', found[1])
+        self.assertEqual(await terminal.remote_screen('marker'), (None, ''))
+        await terminal.create('remote', str(self.root), ('sleep', '30'), remote='again')
+        await terminal.remote_screen('again', stop=True)
+        self.assertEqual([row['name'] for row in await terminal.sessions()], ['integration'])
+
 
 @unittest.skipUnless(sys.platform == 'linux', 'Linux systemd user scopes and transient test service')
 class TerminalScopeIntegrationTests(unittest.IsolatedAsyncioTestCase):

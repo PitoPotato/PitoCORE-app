@@ -1,4 +1,5 @@
 #include "flutter_window.h"
+#include "run_marker.h"
 
 #include <optional>
 
@@ -24,6 +25,7 @@ bool FlutterWindow::OnCreate() {
       frame.right - frame.left, frame.bottom - frame.top, project_);
   // Ensure that basic setup of the controller was successful.
   if (!flutter_controller_->engine() || !flutter_controller_->view()) {
+    run_marker::Reason("engine failed");
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());

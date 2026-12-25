@@ -11,6 +11,7 @@ String noticeTime(num seconds) {
 }
 
 String _category(String kind) => switch (kind) {
+  'remedy_container' || 'remedy_disk' || 'remedy_failed' => 'remedies',
   'power' || 'battery_low' || 'battery_critical' => 'power',
   'container_unhealthy' || 'container_stopped' || 'container_required' || 'docker_unavailable' => 'faults',
   'core_update' => 'updates',
@@ -23,7 +24,10 @@ String _category(String kind) => switch (kind) {
 
 String _place(Json row) {
   final kind = row['kind'] as String;
+  final target = row['target'];
+  if (target is String && target.startsWith('systemd:user:')) return target;
   return switch (_category(kind)) {
+    'remedies' => kind == 'remedy_disk' ? 'overview' : row['target'] as String,
     'changes' || 'faults' || 'images' =>
       kind != 'container_removed' && '${row['target']}'.startsWith('docker:') ? row['target'] as String : 'docker',
     'backups' => 'backups',
@@ -54,6 +58,15 @@ String _description(Json row, String fallback) {
     };
   }
   return switch (kind) {
+    'remedy_failed' => tr('Automatic fixes stopped for {name}', {'name': target}),
+    'remedy_container' when data['result'] == 'running' => data['fault'] == 'container_stopped'
+        ? tr('{name} stopped. Started again, running.', {'name': target})
+        : tr('{name} needed attention. Restarted and running.', {'name': target}),
+    'remedy_container' when data['result'] == 'changed' => tr('{name} changed. Fix cancelled.', {'name': target}),
+    'remedy_container' when data['result'] == 'manual' => tr('{name} was stopped on purpose.', {'name': target}),
+    'remedy_container' => tr('Attempt {attempt} failed for {name}', {'attempt': data['attempt'], 'name': target}),
+    'remedy_disk' => tr('Disk cleanup freed {mb} MB. Usage went from {before}% to {after}%.',
+        {...data, 'mb': ((data['freed'] as num) / 1000000).toStringAsFixed(1)}),
     'power' => tr('Running on battery'),
     'docker_unavailable' => tr('Docker source {name} is unavailable', {'name': target}),
     'container_required' => tr('Required container {name} needs attention', {'name': target}),
@@ -95,10 +108,12 @@ class NotificationBook {
   NotificationBook(Set<AlertKind> old, [Json? saved]) {
     if (saved != null) {
       choices.addAll((saved['choices'] as List).cast<String>());
+      if (saved['remediesKnown'] != true) choices.add('remedies');
       cursor = saved['cursor'] as int?;
       open.addAll((saved['open'] as Json).cast<String, Json>());
       return;
     }
+    if (old.isNotEmpty) choices.add('remedies');
     if (old.contains(AlertKind.limit)) choices.addAll({...resources, 'updates', 'power', 'report'});
     if (old.contains(AlertKind.error)) choices.addAll({'faults', 'changes', 'images', 'backups'});
     if (choices.any({...resources, 'power', 'faults'}.contains)) choices.add('recovery');
@@ -110,7 +125,7 @@ class NotificationBook {
   int? cursor;
   final open = <String, Json>{};
 
-  Json toJson() => {'choices': choices.toList(), 'cursor': cursor, 'open': open};
+  Json toJson() => {'choices': choices.toList(), 'cursor': cursor, 'open': open, 'remediesKnown': true};
 
   List<Json> apply(
     Machine machine,

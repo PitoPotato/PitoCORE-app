@@ -6,6 +6,8 @@
 #include <ncrypt.h>
 #include <shobjidl.h>
 #include <winrt/base.h>
+#include <winrt/Windows.ApplicationModel.DataTransfer.h>
+#include <winrt/Windows.Foundation.h>
 
 #include <cstring>
 #include <memory>
@@ -13,6 +15,7 @@
 #include <vector>
 
 #include "desktop.h"
+#include "run_marker.h"
 #include "utils.h"
 
 namespace {
@@ -163,6 +166,32 @@ T Argument(const EncodableMap& arguments, const char* key) {
   return T{};
 }
 
+void ShareText(HWND window, const EncodableMap& arguments) {
+  using namespace winrt::Windows::ApplicationModel::DataTransfer;
+  const auto interop = winrt::get_activation_factory<DataTransferManager, IDataTransferManagerInterop>();
+  DataTransferManager manager{nullptr};
+  winrt::check_hresult(interop->GetForWindow(window, winrt::guid_of<DataTransferManager>(),
+                                             winrt::put_abi(manager)));
+  static winrt::event_token previous{};
+  if (previous.value) manager.DataRequested(previous);
+  previous = manager.DataRequested(
+      [text = Wide(Argument<std::string>(arguments, "text")),
+       title = Wide(Argument<std::string>(arguments, "title"))](
+          const DataTransferManager& sender, const DataRequestedEventArgs& args) {
+        const auto data = args.Request().Data();
+        data.Properties().Title(title);
+        data.SetText(text);
+        sender.DataRequested(previous);
+        previous = {};
+      });
+  const auto status = interop->ShowShareUIForWindow(window);
+  if (FAILED(status)) {
+    manager.DataRequested(previous);
+    previous = {};
+    winrt::throw_hresult(status);
+  }
+}
+
 }  // namespace
 
 void TellApp(const char* method) {
@@ -177,7 +206,14 @@ void RegisterDevice(flutter::BinaryMessenger* messenger, HWND window) {
     const auto* map = std::get_if<EncodableMap>(call.arguments());
     const EncodableMap arguments = map ? *map : EncodableMap();
     const std::string name = Argument<std::string>(arguments, "name");
-    if (call.method_name() == "createKey") {
+    if (call.method_name() == "shareText") {
+      try {
+        ShareText(window, arguments);
+        result->Success();
+      } catch (const winrt::hresult_error&) {
+        result->Error("share_failed", "Could not open the share window");
+      }
+    } else if (call.method_name() == "createKey") {
       Bytes point;
       if (CreateKey(name, &point)) {
         result->Success(EncodableValue(point));
@@ -228,7 +264,22 @@ void RegisterDevice(flutter::BinaryMessenger* messenger, HWND window) {
     } else if (call.method_name() == "show") {
       desktop::BringToFront(window);
       result->Success();
+    } else if (call.method_name() == "model") {
+      wchar_t value[256] = {};
+      DWORD size = sizeof(value);
+      RegGetValueW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\BIOS", L"SystemProductName",
+                   RRF_RT_REG_SZ | RRF_ZEROONFAILURE, nullptr, value, &size);
+      result->Success(EncodableValue(Utf8FromUtf16(value)));
+    } else if (call.method_name() == "saveReport") {
+      const auto text = Argument<std::string>(arguments, "text");
+      bool saved = false;
+      run_marker::SaveReport(window, text.c_str(), static_cast<DWORD>(text.size()), &saved);
+      result->Success(EncodableValue(saved));
+    } else if (call.method_name() == "cancelQuit") {
+      run_marker::Reason(nullptr);
+      result->Success();
     } else if (call.method_name() == "quit") {
+      if (Argument<bool>(arguments, "update")) run_marker::Reason("update");
       desktop::Quit(window);
       result->Success();
     } else {

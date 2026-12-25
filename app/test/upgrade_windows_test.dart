@@ -41,7 +41,7 @@ void main() {
     expect(Readings(snapshot).diskPercent, 60);
     live.core = CoreInfo(snapshot['core']! as Json);
     expect(live.terminalWindows, isFalse);
-    expect(sectionsOf(live), [Section.overview, Section.files, Section.terminal, Section.system]);
+    expect(sectionsOf(live), [Section.overview, Section.files, Section.terminal, Section.ai, Section.system]);
   });
 
   testWidgets('sleeping PC uses the remembered relay and reports recovery', (tester) async {

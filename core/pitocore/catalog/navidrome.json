@@ -1,0 +1,37 @@
+{
+  "source": "https://www.navidrome.org/docs/installation/docker/",
+  "date": "2026-12-25",
+  "id": "navidrome",
+  "name": "Navidrome",
+  "description": "Stream your music library",
+  "port": 4533,
+  "memory": 512,
+  "fields": [
+    "name",
+    "folder",
+    "timezone",
+    "media",
+    "port",
+    "network"
+  ],
+  "host": false,
+  "privileged": false,
+  "secrets": [],
+  "env": {},
+  "services": {
+    "navidrome": {
+      "image": "deluan/navidrome:latest",
+      "restart": "unless-stopped",
+      "volumes": [
+        "./data:/data",
+        "@media:/music:ro"
+      ],
+      "environment": {
+        "TZ": "${TZ}"
+      },
+      "ports": [
+        "@binding:4533"
+      ]
+    }
+  }
+}

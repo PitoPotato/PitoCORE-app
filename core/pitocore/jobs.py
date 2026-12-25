@@ -1,5 +1,6 @@
 """Bounded, audited jobs that outlive the request that started them."""
 import asyncio
+import logging
 import re
 import secrets
 import time
@@ -105,7 +106,8 @@ class Jobs:
         except asyncio.CancelledError:
             result = 'cancelled'
             output = 'The core stopped' if self.closing and job['id'] not in self.cancelled else 'The job was cancelled'
-        except Exception:
+        except Exception as error:
+            logging.getLogger(__name__).warning('Job failed: %s', type(error).__name__)
             output = f'The {label} failed'
         finally:
             self.working.discard(task)

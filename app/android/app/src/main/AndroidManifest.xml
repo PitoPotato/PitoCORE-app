@@ -14,6 +14,20 @@
         android:dataExtractionRules="@xml/no_backup"
         android:name=".PitoApplication"
         android:icon="@mipmap/ic_launcher">
+        <receiver android:name=".MachineWidget" android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/machine_widget"/>
+        </receiver>
+        <activity android:name=".WidgetChoice" android:exported="true" android:theme="@android:style/Theme.Material.Dialog.Alert">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE"/>
+            </intent-filter>
+        </activity>
+        <service android:name=".WidgetJob" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE"/>
+        <provider android:name=".LogExcerpt" android:authorities="${applicationId}.logs"
+            android:exported="false" android:grantUriPermissions="true"/>
         <activity
             android:name=".MainActivity"
             android:exported="true"

@@ -29,6 +29,8 @@ LOG = logging.getLogger(__name__)
 
 
 class Watch:
+    remedies = None
+
     def __init__(self, state, alerts, docker=None, clock=time.monotonic):
         self.state, self.alerts, self.docker, self.clock = state, alerts, docker, clock
         self.since, self.stopping, self.restarts = {}, {}, {}
@@ -165,6 +167,11 @@ class Watch:
                 await self.alerts.start()
             self.muted = settings['mute_until'] is not None
             await self._sample(current, settings)
+            if self.remedies:
+                try:
+                    await self.remedies.sample(current)
+                except Exception as error:
+                    LOG.warning('Remedy sampling failed: %s', type(error).__name__)
             if 'ts' in current:
                 await self._daily(current, settings['report_hour'], history)
 
@@ -358,6 +365,7 @@ class Watch:
                                       {row['instance'] for row, item in inventory if
                                        item['State'].get('Status') not in ('running', 'restarting')})
         desired = set()
+        loops = set()
         waiting = set()
         current = {}
         required = {target for target in settings['required'] if target.startswith(prefix)}
@@ -374,7 +382,16 @@ class Watch:
                        (item.get('HostConfig', {}).get('RestartPolicy') or {}).get('Name') not in (None, '', 'no')))
             crash = exited and not self.job_stops[source, instance]
             current[target] = [instance, 'crash' if crash else phase, state.get('StartedAt'), item.get('RestartCount', 0)]
+            if phase == 'restarting':
+                loops.add(instance)
             if target in required:
+                count = item.get('RestartCount', 0)
+                previous, last = self.restarts.get((target, instance), (count, None))
+                last = now if count > previous else last
+                self.restarts[target, instance] = count, last
+                present.add((target, instance))
+                if last is not None and now - last < STOP_DELAY:
+                    loops.add(instance)
                 if phase == 'running' and not unhealthy:
                     required.remove(target)
                 continue
@@ -388,6 +405,7 @@ class Watch:
             self.restarts[key] = count, last
             looping = phase == 'running' and last is not None and now - last < STOP_DELAY
             if looping:
+                loops.add(instance)
                 revisit.append(last + STOP_DELAY)
             if not self.job_stops[source, instance] and (phase == 'restarting' or looping or exited):
                 if ('container_stopped', target) in active or now - self.stopping.setdefault(key, now) >= STOP_DELAY:
@@ -418,6 +436,14 @@ class Watch:
         for kind, target in desired - active:
             await self.alerts.set(kind, target, 'warning', CONTAINER_KINDS[kind], {})
         revisit.extend(self.stopping[key] + STOP_DELAY for key in waiting)
+        if self.remedies:
+            try:
+                delay = await self.remedies.observe(inventory, desired, settings, intentional, loops)
+                if delay is not None:
+                    revisit.append(now + delay)
+            except Exception as error:
+                LOG.warning('Remedy observation failed: %s', type(error).__name__)
+                revisit.append(now + 60)
         return min(revisit, default=None)
 
     async def run(self, publish, interested):

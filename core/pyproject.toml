@@ -23,5 +23,8 @@ pitocore = "pitocore.__main__:main"
 [tool.setuptools.packages.find]
 include = ["pitocore*"]
 
+[tool.setuptools.package-data]
+pitocore = ["catalog/*.json"]
+
 [tool.setuptools.dynamic]
 version = {attr = "pitocore.VERSION"}

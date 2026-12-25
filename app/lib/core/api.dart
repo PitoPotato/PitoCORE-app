@@ -253,6 +253,9 @@ Future<dynamic> sendJson(HttpClient client, String method, Uri uri,
     request.contentLength = 0;
   }
   final response = await request.close().timeout(timeout);
+  if (response.statusCode == 200 && RegExp(r'/alerts/[0-9]+/context$').hasMatch(uri.path)) {
+    return utf8.decodeStream(response).timeout(const Duration(seconds: 60));
+  }
   return readJson(response);
 }
 

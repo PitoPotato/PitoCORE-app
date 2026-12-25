@@ -571,44 +571,6 @@ class KeyRows extends StatelessWidget {
       ]);
 }
 
-/// The same keys in one row that scrolls, for the page of an agent, where a message box is below.
-class AgentKeys extends StatelessWidget {
-  const AgentKeys(this.control, {super.key, required this.onPaste});
-
-  final TermControl control;
-  final VoidCallback onPaste;
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-      listenable: control,
-      builder: (context, _) => SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          clipBehavior: Clip.none,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          child: Row(spacing: 6, children: [
-            for (final (width, key) in [
-              (48.0, KeyCap(text: 'Esc', onTap: () => control.press(TermKey.escape))),
-              (48.0, KeyCap(text: 'Tab', onTap: () => control.press(TermKey.tab))),
-              // Claude Code changes its mode with this one.
-              (86.0, KeyCap(text: 'Shift+Tab', onTap: () => control.press(TermKey.backtab))),
-              (44.0, KeyCap(icon: Ico.up, label: tr('Up'), onTap: () => control.press(TermKey.up))),
-              (44.0, KeyCap(icon: Ico.down, label: tr('Down'), onTap: () => control.press(TermKey.down))),
-              (58.0, KeyCap(text: 'Enter', onTap: () => control.press(TermKey.enter))),
-              (44.0, KeyCap(text: '^C', label: 'Ctrl C', onTap: () => control.type('\x03'))),
-              (44.0, KeyCap(icon: Ico.left, label: tr('Left'), onTap: () => control.press(TermKey.left))),
-              (44.0, KeyCap(icon: Ico.right, label: tr('Right'), onTap: () => control.press(TermKey.right))),
-              (48.0, KeyCap(text: 'Ctrl', on: control.ctrl, onTap: control.toggleCtrl)),
-              (48.0, KeyCap(text: 'Alt', on: control.alt, onTap: control.toggleAlt)),
-              (44.0, KeyCap(text: '/', onTap: () => control.type('/'))),
-              (44.0, KeyCap(icon: Ico.keyboard, label: tr('Type directly in the terminal'), onTap: () {
-                control.focus.hasFocus ? control.focus.unfocus() : control.focus.requestFocus();
-              })),
-              (44.0, KeyCap(icon: Ico.clipboard, label: tr('Paste'), onTap: onPaste)),
-            ])
-              SizedBox(width: width * MediaQuery.textScalerOf(context).scale(14) / 14, child: key),
-          ])));
-}
-
 class KeyCap extends StatelessWidget {
   const KeyCap({super.key, this.text, this.icon, this.label, this.on = false, required this.onTap});
 

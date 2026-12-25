@@ -10,11 +10,13 @@ import '../ui/nav.dart';
 import '../ui/words.dart';
 import 'ai.dart';
 import 'devices.dart';
+import 'first_steps.dart';
 import 'machines.dart';
 import 'pair_phone.dart';
 import 'search.dart';
 import 'services.dart';
 import 'updates.dart';
+import 'problem.dart';
 
 /// Every machine at once: what needs the person, how each machine is doing, and which agents are running.
 class MainPage extends StatelessWidget {
@@ -33,7 +35,7 @@ class MainPage extends StatelessWidget {
                 onTap: () => enter(context, live.api.machine, Section.overview)),
           if (sectionsOf(live).contains(Section.ai) && live.waitingCount > 0)
             () {
-              final first = live.notices.firstOrNull ?? live.waitingAgents.first, more = live.waitingCount - 1;
+              final first = live.firstWaiting, more = live.waitingCount - 1;
               final question = first['kind'] == 'question' || first['state'] == 'waiting_answer';
               return Item(
                   icon: Ico.spark,
@@ -41,11 +43,12 @@ class MainPage extends StatelessWidget {
                   lit: true,
                   beat: true,
                   title: tr('{agent} is waiting for you', {'agent': agentName(first['agent'])}),
-                  detail: more == 0
+                  detail: first['state'] == 'waiting' ? live.api.machine.name : more == 0
                       ? tr('{machine}: {request}', {'machine': live.api.machine.name, 'request': question ? tr('has a question for you') : tr('requests permission to run something')})
                       : tr('{machine}: {request}, {more}', {'machine': live.api.machine.name, 'request': question ? tr('has a question for you') : tr('requests permission to run something'), 'more': trn(more, 'and {n} more item', 'and {n} more items')}),
                   end: const Icn(Ico.next),
-                  onTap: () => enter(context, live.api.machine, Section.ai));
+                  onTap: () => enter(context, live.api.machine, Section.ai,
+                      (n) => n.thread = first['state'] == 'waiting' ? first['id'] as String : null));
             }(),
           for (final s in live.services.where((s) =>
               (!live.hasCoreAlerts || s['kind'] != 'docker') &&
@@ -69,10 +72,11 @@ class MainPage extends StatelessWidget {
     final lost = all.where((l) => l.problem != null).length;
     final needs = _needs(context, all);
     final withAgents = all.where((live) => sectionsOf(live).contains(Section.ai));
-    final agents = [for (final live in withAgents) for (final a in live.agents) (live, a)];
+    final agents = [for (final live in withAgents) for (final a in [...live.agents, ...live.codex.where((r) => r['state'] == 'working' || r['state'] == 'waiting')]) (live, a)];
 
     final phone = switch (phoneItem(context)) { final item? => Block(hue: Hue.violet, children: [item]), null => null };
     final cards = [
+      const ExitNotice(),
       ?updateCard(context, all),
       // Above the machines, to be seen without scrolling however many there are.
       if (onPhone) const Block(hue: Hue.violet, children: [ScanItem()]),
@@ -92,7 +96,7 @@ class MainPage extends StatelessWidget {
       if (agents.isEmpty)
         Padding(
             padding: EdgeInsets.fromLTRB(10, 4, 10, 10),
-            child: Text(tr('No Claude Code or Codex sessions are running on your machines.'), style: small)),
+            child: Text(tr('No Claude or Codex sessions are running on your machines.'), style: small)),
       ...ruled([
         for (final (live, a) in agents)
           Item(
@@ -100,13 +104,15 @@ class MainPage extends StatelessWidget {
               lit: agentState(a['state']).$2,
               beat: a['state'] == 'working' || agentState(a['state']).$2,
               title: agentName(a['agent']),
-              detail: '${live.api.machine.name}: ${shortPath(a['folder'] as String?)}',
+              detail: a['session'] == null ? live.api.machine.name : '${live.api.machine.name}: ${shortPath(a['folder'] as String?)}',
               end: Pill(agentState(a['state']).$1, on: agentState(a['state']).$2),
-              onTap: () =>
-                  enter(context, live.api.machine, Section.ai, (n) => n.agentPane = a['pane'] as String)),
+              onTap: () => a['session'] == null ? enter(context, live.api.machine, Section.ai, (n) => n.thread = a['id'] as String) :
+                  enter(context, live.api.machine, Section.terminal, (n) => n.session = a['session'] as String)),
       ]),
     ]);
-    final tips = state.prefs.tips ? const _Tips() : null;
+    final live = state.live!;
+    final tips = state.prefs.tips && live.machine != null
+        ? SetupList(live, key: ValueKey((live.api.machine.id, live.api.unlocked.value))) : null;
 
     return Screen(
         title: tr('Home'),
@@ -229,47 +235,5 @@ class _Door extends StatelessWidget {
                   Text(section.title,
                       maxLines: 1, overflow: TextOverflow.ellipsis, style: small.copyWith(color: Colors.white)),
                 ]))));
-  }
-}
-
-class _Tips extends StatelessWidget {
-  const _Tips();
-
-  @override
-  Widget build(BuildContext context) {
-    final state = Scope.read(context), machine = state.selected!;
-    return Block(
-        title: tr('Quick start'),
-        end: Round(Ico.close,
-            size: 40, label: tr('Hide this section'), onTap: () => state.setPrefs((p) => p.tips = false)),
-        children: ruled([
-          Item(
-              icon: Ico.terminal,
-              hue: Hue.violet,
-              title: tr('Open your first terminal'),
-              detail: tr('The session keeps running on the server when you close the app.'),
-              onTap: () => enter(context, machine, Section.terminal)),
-          if (sectionsOf(state.live).contains(Section.ai))
-            Item(
-                icon: Ico.spark,
-                hue: Hue.fuchsia,
-                title: tr('Run Claude Code or Codex'),
-                detail: tr('The app alerts you when AI needs approval or has finished.'),
-                onTap: () => enter(context, machine, Section.ai)),
-          Item(
-              icon: Ico.search,
-              hue: Hue.orange,
-              title: tr('Quick search'),
-              detail: wide(context)
-                  ? tr('Press Ctrl+K to jump to any machine, container or session.')
-                  : tr('Jump to any machine, container or session.'),
-              onTap: () => showSearchBox(context)),
-          Item(
-              icon: Ico.gear,
-              hue: Hue.slate,
-              title: tr('Customize the app'),
-              detail: tr('Font size, terminal, notifications and startup.'),
-              onTap: () => NavScope.read(context).open(Section.settings)),
-        ]));
   }
 }

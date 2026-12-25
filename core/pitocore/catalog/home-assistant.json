@@ -1,0 +1,33 @@
+{
+  "source": "https://www.home-assistant.io/installation/linux/#install-home-assistant-container",
+  "date": "2026-12-25",
+  "id": "home-assistant",
+  "name": "Home Assistant",
+  "description": "Control smart home devices",
+  "port": 8123,
+  "memory": 2048,
+  "fields": [
+    "name",
+    "folder",
+    "timezone"
+  ],
+  "host": true,
+  "privileged": true,
+  "secrets": [],
+  "env": {},
+  "services": {
+    "homeassistant": {
+      "image": "ghcr.io/home-assistant/home-assistant:stable",
+      "restart": "unless-stopped",
+      "volumes": [
+        "./config:/config"
+      ],
+      "network_mode": "host",
+      "privileged": true,
+      "stop_grace_period": "60s",
+      "environment": {
+        "TZ": "${TZ}"
+      }
+    }
+  }
+}

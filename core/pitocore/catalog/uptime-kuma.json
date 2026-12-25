@@ -1,0 +1,35 @@
+{
+  "source": "https://github.com/louislam/uptime-kuma/blob/master/compose.yaml",
+  "date": "2026-12-25",
+  "id": "uptime-kuma",
+  "name": "Uptime Kuma",
+  "description": "Monitor websites and services",
+  "port": 3001,
+  "memory": 512,
+  "fields": [
+    "name",
+    "folder",
+    "timezone",
+    "port",
+    "network"
+  ],
+  "host": false,
+  "privileged": false,
+  "secrets": [],
+  "env": {},
+  "services": {
+    "uptime-kuma": {
+      "image": "louislam/uptime-kuma:2",
+      "restart": "unless-stopped",
+      "volumes": [
+        "./data:/app/data"
+      ],
+      "environment": {
+        "TZ": "${TZ}"
+      },
+      "ports": [
+        "@binding:3001"
+      ]
+    }
+  }
+}

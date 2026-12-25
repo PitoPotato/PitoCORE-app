@@ -143,7 +143,7 @@ def version_ok(args, pattern, minimum):
     return bool(match and tuple(int(part or 0) for part in match.groups()) >= minimum)
 
 
-def doctor(lang='en'):
+def doctor(lang='en', *, results=None):
     linux = sys.platform == 'linux'
     vi = lang == 'vi'
     failed = False
@@ -151,6 +151,9 @@ def doctor(lang='en'):
     def report(en, vietnamese, status, fix=''):
         nonlocal failed
         failed |= status == 'problem'
+        if results is not None:
+            results[en] = status
+            return
         display = {'ok': 'đạt', 'warning': 'cảnh báo', 'problem': 'có lỗi'}[status] if vi else status
         print(f'{vietnamese if vi else en}: {display}')
         if status == 'problem' or status == 'warning' and fix:

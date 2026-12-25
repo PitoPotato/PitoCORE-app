@@ -44,6 +44,7 @@ private const val STORE = "AndroidKeyStore"
 class MainActivity : FlutterActivity() {
     private val app get() = application as PitoApplication
     private var picking: MethodChannel.Result? = null
+    private val report by lazy { SaveReport(this) }
     private var permission: MethodChannel.Result? = null
     private var notice: Intent? = null
     internal var visible = false
@@ -149,8 +150,28 @@ class MainActivity : FlutterActivity() {
                 startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), PICK)
             }
+            "saveReport" -> report.show(result, call.argument<String>("text")!!)
             "publish" -> background(result, "failed") {
                 publish(File(call.argument<String>("path")!!), call.argument("name")!!)
+            }
+            "copyExcerpt" -> {
+                val uri = LogExcerpt.offer(this, call.argument<String>("text")!!)
+                val clipboard = getSystemService(android.content.ClipboardManager::class.java)
+                clipboard.setPrimaryClip(android.content.ClipData.newUri(contentResolver, "PitoCORE", uri))
+                result.success(null)
+            }
+            "shareText" -> {
+                val text = call.argument<String>("text")!!
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                if (text.length <= 100000) {
+                    send.putExtra(Intent.EXTRA_TEXT, text)
+                } else {
+                    // Large extras can exceed the Binder transaction limit.
+                    send.putExtra(Intent.EXTRA_STREAM, LogExcerpt.offer(this, text))
+                    send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(Intent.createChooser(send, call.argument<String>("title")))
+                result.success(null)
             }
             "open" -> {
                 val uri = Uri.parse(call.argument("url"))
@@ -276,6 +297,7 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 43) return report.complete(resultCode, data)
         if (requestCode != PICK) return
         val result = picking ?: return
         picking = null

@@ -12,8 +12,12 @@ import '../ui/icons.dart';
 import '../ui/nav.dart';
 import '../ui/words.dart';
 import 'docker_updates.dart';
+import 'files.dart' show chooseAgentFolder;
+import 'logs.dart';
 import 'notices.dart' show noticeNumber;
 import 'services.dart';
+
+part 'docker_apps.dart';
 
 final _name = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$');
 
@@ -184,6 +188,7 @@ class _DockerScreenState extends State<DockerScreen> {
 
   Future<void> _add() async {
     final picked = await choose(context, tr('Create new'), [
+      if (widget.live.core?.has('apps') == true) ('apps', tr('Docker apps'), Ico.layers),
       ('container', tr('Container from an image'), Ico.plus),
       ('project', tr('Project from a Compose file'), Ico.layers),
       ('pull', tr('Pull an image'), Ico.down),
@@ -194,7 +199,10 @@ class _DockerScreenState extends State<DockerScreen> {
     } else {
       final source = await _source();
       if (source == null || !mounted) return;
-      if (picked == 'pull') {
+      if (picked == 'apps') {
+        await sheet<void>(context, title: tr('Docker apps'), width: 620, builder: (_) => _Apps(_data, source));
+        await _data.refresh();
+      } else if (picked == 'pull') {
         final image = await askText(context, tr('Pull image'), hint: 'nginx:alpine', action: tr('Pull'));
         if (image == null || !mounted) return;
         await _job(context, _data, tr('Pull {image}', {'image': image}), 'POST', '/docker/${segment(source)}/images', {'image': image});
@@ -297,6 +305,8 @@ class _DockerScreenState extends State<DockerScreen> {
             : Segments([tr('Containers'), tr('Images'), tr('Volumes'), tr('Networks')], scroll: !big, index: _tab, onChange: (i) => setState(() => _tab = i));
         final filters = [tr('All'), tr('Running'), tr('Stopped'), tr('Paused'), tr('Needs attention')];
         final search = Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 8, children: [
+          if (widget.live.core?.has('logs') == true)
+            Act(tr('Logs'), icon: Ico.file, onTap: () => openLogs(context, widget.live)),
           Field(_search, hint: tr('Find a container'), icon: Ico.search, onChange: (_) => setState(() {})),
           Segments([for (final (i, name) in filters.indexed)
             tr('{state} ({count})', {'state': name, 'count': i == 0 ? all.length : all.where((c) => _group(c) == i).length})],
@@ -391,7 +401,10 @@ class _GroupHead extends StatelessWidget {
     String? typed;
     if (picked == 'down') {
       typed = await askText(context, tr('Remove project {name}?', {'name': name}),
-          note: trn(rows.length, 'Removes {n} container and the project’s private network.\nKeeps the Compose file, images, and all volumes. Delete volumes separately under Volumes.\n\nEnter the exact name {name} to continue.', 'Removes {n} containers and the project’s private network.\nKeeps the Compose file, images, and all volumes. Delete volumes separately under Volumes.\n\nEnter the exact name {name} to continue.', {'name': name}),
+          note: [
+            if (project?['folder'] != null) "${tr('Folder')}: ${project!['folder']}",
+            trn(rows.length, 'Removes {n} container and the project’s private network.\nKeeps the Compose file, images, and all volumes. Delete volumes separately under Volumes.\n\nEnter the exact name {name} to continue.', 'Removes {n} containers and the project’s private network.\nKeeps the Compose file, images, and all volumes. Delete volumes separately under Volumes.\n\nEnter the exact name {name} to continue.', {'name': name}),
+          ].join('\n'),
           exact: name,
           action: tr('Remove'));
       if (typed == null) return;
@@ -1081,7 +1094,9 @@ Future<void> _job(BuildContext context, DockerData data, String title, String me
 }
 
 class _JobView extends StatelessWidget {
-  const _JobView(this.api, this.id);
+  const _JobView(this.api, this.id, {this.done});
+
+  final Widget? done;
 
   final Api api;
   final Object id;
@@ -1103,6 +1118,7 @@ class _JobView extends StatelessWidget {
           if (output.isNotEmpty) ...[const SizedBox(height: 10), Well(output, maxHeight: 320, end: true)],
           if (state != 'running') ...[
             const SizedBox(height: 14),
+            if (state == 'done') ?done,
             Act(tr('Close'), primary: true, onTap: () => Navigator.pop(context)),
           ],
         ]);

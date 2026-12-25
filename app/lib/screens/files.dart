@@ -151,7 +151,7 @@ class _FilesScreenState extends State<FilesScreen> {
       ('upload', tr('Upload file'), Ico.up),
       ('folder', tr('New folder'), Ico.folder),
       ('terminal', tr('Open terminal here'), Ico.terminal),
-      if (sectionsOf(widget.live).contains(Section.ai)) ('ai', tr('Start AI here'), Ico.spark),
+      if (sectionsOf(widget.live).contains(Section.ai)) ('ai', tr('Open AI'), Ico.spark),
     ]);
     if (picked == null || !mounted) return;
     switch (picked) {
@@ -170,6 +170,7 @@ class _FilesScreenState extends State<FilesScreen> {
         final nav = NavScope.read(context);
         await nav.go(() {
           nav.section = Section.ai;
+          nav.thread = null;
           nav.folder = folder;
         });
     }
@@ -387,6 +388,14 @@ Future<void> download(BuildContext context, Api api, Json entry, void Function(S
   if (ok && context.mounted) say(context, tr('Downloaded {name} to Downloads.', {'name': name}));
 }
 
+Future<String?> chooseAgentFolder(BuildContext context, Live live) {
+  final start = NavScope.read(context).folder;
+  if (!live.api.can('files')) {
+    return askText(context, tr('Folder on the server'), initial: start ?? '', action: tr('Choose this folder'));
+  }
+  return sheet<String>(context, title: tr('Choose folder'), builder: (_) => FolderPicker(live.api, start: start));
+}
+
 class FolderPicker extends StatefulWidget {
   const FolderPicker(this.api, {super.key, this.start});
 
@@ -550,7 +559,7 @@ class _FileViewState extends State<FileView> {
   Future<void> _askAi() => _nav.go(() {
         Clipboard.setData(ClipboardData(text: _path));
         _nav.section = Section.ai;
-        _nav.agentPane = null;
+        _nav.thread = null;
         _nav.folder = remoteParent(_path);
         say(context, tr('File path copied. You can paste it into the AI session.'));
       });

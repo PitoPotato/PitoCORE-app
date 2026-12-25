@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/i18n.dart';
 import '../core/api.dart';
 import '../core/app_state.dart';
-import '../core/app_updates.dart' show publicSource;
+import '../core/app_updates.dart' show publicSource, repository;
 import '../core/group_protocol.dart';
 import '../core/live.dart';
 import '../core/pairing.dart';
@@ -18,8 +18,9 @@ import '../ui/nav.dart';
 import 'pair_phone.dart';
 import 'devices.dart';
 import 'notices.dart';
+import 'remedies.dart';
 
-const _wakeGuide = 'https://github.com/PitoPotato/PitoCORE-app/blob/main/docs/core-windows.md#wake-on-lan';
+const _wakeGuide = '$repository/blob/main/docs/core-windows.md#wake-on-lan';
 
 class WakeButton extends StatelessWidget {
   const WakeButton(this.live, {super.key});
@@ -235,6 +236,7 @@ Future<void> machineMenu(BuildContext context, Machine machine) async {
   final state = Scope.read(context), nav = NavScope.read(context), api = state.liveOf(machine).api;
   final picked = await choose(context, machine.name, [
     ('notifications', tr('Notifications'), Ico.bell),
+    if (state.liveOf(machine).core?.has('remedies') == true) ('remedies', tr('Automatic fixes'), Ico.tune),
     if (api.unlocked.value && state.device.asks) ('lock', tr('Lock now'), Ico.lock),
     ('rename', tr('Rename in the app'), Ico.edit),
     ('color', tr('Change color'), Ico.tune),
@@ -242,6 +244,8 @@ Future<void> machineMenu(BuildContext context, Machine machine) async {
   ]);
   if (picked == null || !context.mounted) return;
   switch (picked) {
+    case 'remedies':
+      await remedies(context, api);
     case 'notifications':
       await machineNotices(context, machine);
     case 'lock':
@@ -309,12 +313,14 @@ class WelcomeScreen extends StatelessWidget {
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 const Center(child: Mark(84)),
                 const SizedBox(height: 18),
-                Text(tr('PitoCORE'),
+                Text(tr('Welcome to PitoCORE'),
                     textAlign: TextAlign.center, style: TextStyle(fontSize: 26, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 8),
                 Text(tr('Manage your server\'s terminal, AI, files and Docker in one place.'),
                     textAlign: TextAlign.center, style: TextStyle(color: Tint.muted)),
-                const SizedBox(height: 20),
+                const SizedBox(height: 16),
+                Act(tr('First steps'), icon: Ico.next, onTap: () => _guide(context)),
+                const SizedBox(height: 12),
                 if (phoneItem(context) case final item?) ...[
                   Block(hue: Hue.violet, children: [item]),
                   const SizedBox(height: 14),
@@ -326,6 +332,36 @@ class WelcomeScreen extends StatelessWidget {
                 Text(tr('This device and the server must be signed in to the same Tailscale network.'),
                     textAlign: TextAlign.center, style: small),
               ]))));
+}
+
+Future<void> _guide(BuildContext page) async {
+  var step = 0;
+  await sheet<void>(page, title: tr('First steps'), builder: (dialog) => StatefulBuilder(
+    builder: (context, update) => Semantics(liveRegion: true, child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 12, children: [
+        Text('${step + 1}/3 · ${['Tailscale', tr('Install core'), tr('Pair with a server')][step]}', style: heading),
+        if (step == 0)
+          Text(tr('This device and the server must be signed in to the same Tailscale network.'))
+        else if (step == 1) ...[
+          Text(tr('Run the core on the machine you want to manage. On Linux, use this command.')),
+          const Well(_install),
+          Act(tr('Copy install command'), onTap: () => Clipboard.setData(const ClipboardData(text: _install))),
+          Act(tr('Installation guide'), onTap: () => attempt(context, () => Scope.read(context).device.open(
+              'https://github.com/PitoPotato/PitoCORE-app/blob/main/docs/install.md'))),
+        ] else ...[
+          Text(tr('On a Linux server, run this command to show the code')),
+          const Well(_command),
+          Act(tr('Pair a new machine'), primary: true, onTap: () {
+            Navigator.pop(dialog);
+            pairMachine(page);
+          }),
+        ],
+        Row(spacing: 8, children: [
+          Expanded(child: Act(tr('Skip'), onTap: () => Navigator.pop(dialog))),
+          if (step < 2) Expanded(child: Act(tr('Next'), primary: true, onTap: () => update(() => step++))),
+        ]),
+      ])),
+  ));
 }
 
 /// Where docs/core-setup.md installs the core. Its commands are not on the path.

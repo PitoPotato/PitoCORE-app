@@ -3,7 +3,7 @@
 <img src="docs/images/logo-light.png" width="380" alt="PitoCORE">
 </picture></h1>
 <p align="center"><b>Your Linux servers and Windows PCs, in your pocket.</b><br>
-Terminal, files, Docker, backups, monitoring and AI agents, from Android or Windows,<br>over your own Tailscale network.</p>
+Terminal, files, Docker, backups, monitoring and AI, from Android or Windows,<br>over your own Tailscale network.</p>
 <p align="center">
 <a href="https://github.com/PitoPotato/PitoCORE-app/releases/latest"><img src="https://img.shields.io/github/v/release/PitoPotato/PitoCORE-app?label=release&color=f97316" alt="Latest release"></a>
 <img src="https://img.shields.io/badge/apps-Android%20%7C%20Windows-3b82f6" alt="Apps for Android and Windows">
@@ -18,9 +18,9 @@ between, no PitoCORE account and nothing is collected: the app talks straight to
 
 ## Screenshots
 
-| Home | Alerts | Terminal | Docker | AI agents |
+| Home | Alerts | Terminal | Docker | Codex chat |
 |---|---|---|---|---|
-| <img src="docs/images/phone-home.webp" width="160" alt="Home page with all machines"> | <img src="docs/images/phone-alerts.webp" width="160" alt="Alerts of all machines and a daily report"> | <img src="docs/images/phone-terminal.webp" width="160" alt="Terminal on the phone"> | <img src="docs/images/phone-docker.webp" width="160" alt="Docker containers"> | <img src="docs/images/phone-ai.webp" width="160" alt="AI agents and their requests"> |
+| <img src="docs/images/phone-home.webp" width="160" alt="Home page with all machines"> | <img src="docs/images/phone-alerts.webp" width="160" alt="Alerts of all machines and a daily report"> | <img src="docs/images/phone-terminal.webp" width="160" alt="Terminal on the phone"> | <img src="docs/images/phone-docker.webp" width="160" alt="Docker containers"> | <img src="docs/images/phone-ai.webp" width="160" alt="A chat with Codex that asks before it runs a command"> |
 
 <p align="center"><img src="docs/images/wide-files.webp" width="425" alt="Editing a file in the Windows app"> <img src="docs/images/wide-docker.webp" width="425" alt="Docker in the Windows app"></p>
 
@@ -30,11 +30,17 @@ The screenshots show made-up machines and data.
 
 - **Terminal.** Sessions survive a lost connection or a closed app, and you can continue on another device. They run in
   tmux on Linux and in the core on Windows. The phone gets a row of helper keys.
-- **AI agents.** See what Claude Code and Codex are doing on each machine, be told when one needs you, answer its request
-  or type to it from the phone.
+- **AI.** Chat with Codex on your own machine from the phone: live answers, commands and file changes. It works
+  in the folder you pick and asks you before it goes further. Turn on Claude Remote Control for a folder and talk to Claude in the Claude app. Both
+  use your own account on that machine.
+- **Ask about an alert.** Review what will be sent, with private details hidden, then let Codex look at it read-only.
 - **Files.** Browse, search, edit with colours for code, upload, download, and a trash to undo a delete.
 - **Docker.** Containers, Compose projects, images and logs. An image update goes back by itself when the new version
-  does not become healthy.
+  does not become healthy. Install nine ready-made apps such as Immich, Jellyfin and Nextcloud on a Linux server.
+- **Logs.** Search Docker and system services together and follow new lines.
+- **Automatic fixes.** Start a crashed container again or clean a nearly full disk, and tell you about it. Everything is
+  off until you turn it on.
+- **Android widget.** CPU, memory, disk, temperature and alerts on the home screen.
 - **Monitoring.** CPU, memory, temperature and disks with up to a year of history, services, open ports and processes.
 - **Notifications.** Choose for each machine what your phone or PC tells you: high CPU, memory, disk or temperature, power
   and battery, containers that stop, fail or change, new versions, backups, a machine that disconnects or starts, and a
@@ -112,13 +118,16 @@ report a security problem privately with
 - A machine that is switched off cannot send anything. The app tells you when it loses the connection.
 - The installers have no paid code-signing certificate and the app is not on Google Play, so Windows and Android warn
   when you install it. Every release has `SHA256SUMS` to check a download.
+- What you write to Codex goes from your machine to OpenAI under your account, and Claude Remote Control goes through
+  Anthropic. PitoCORE sends them nothing unless you use these features.
 - There is no iPhone, macOS or Linux desktop app.
 - The translations were made with AI. If a text sounds wrong in your language, an issue or a pull request for
   `app/assets/i18n` is very welcome.
 
 ## Take part
 
-Questions, bugs and ideas go to [Issues](https://github.com/PitoPotato/PitoCORE-app/issues). For code and translations read
+Questions, bugs and ideas go to [Issues](https://github.com/PitoPotato/PitoCORE-app/issues). **Settings**, **Report a
+problem** in the app writes a report with private details hidden. Read it before you post it. For code and translations read
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 `app/` is the Flutter app and `core/pitocore` the Python core. See [docs/core-api.md](docs/core-api.md) for the API,

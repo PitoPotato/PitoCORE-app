@@ -74,7 +74,7 @@ class WaitingCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final nav = NavScope.read(context);
-    final first = live.notices.firstOrNull ?? live.waitingAgents.first;
+    final first = live.firstWaiting;
     final more = live.waitingCount - 1;
     final question = first['kind'] == 'question' || first['state'] == 'waiting_answer';
     return Block(hue: Hue.fuchsia, edge: Tint.edge, children: [
@@ -83,11 +83,14 @@ class WaitingCard extends StatelessWidget {
           lit: true,
           beat: true,
           title: tr('{agent} is waiting for you', {'agent': agentName(first['agent'])}),
-          detail: more == 0
+          detail: first['state'] == 'waiting' ? tr('Waiting for you') : more == 0
               ? (question ? tr('Has a question') : tr('Requests permission'))
               : tr('{request}, {more}', {'request': question ? tr('Has a question') : tr('Requests permission'), 'more': trn(more, 'and {n} more item', 'and {n} more items')})),
       const SizedBox(height: 6),
-      Act(tr('Review and respond'), primary: true, onTap: () => nav.open(Section.ai)),
+      Act(tr('Review and respond'), primary: true, onTap: () => nav.go(() {
+        nav.section = Section.ai;
+        nav.thread = first['state'] == 'waiting' ? first['id'] as String : null;
+      })),
     ]);
   }
 }

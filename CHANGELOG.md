@@ -1,5 +1,29 @@
 # Changes
 
+## 0.7.0
+
+- Chat with Codex in the app, on Linux and Windows machines: conversations with folder and state, live answers, commands
+  and file changes, files and images, and approval of what it wants to do. Choose model, effort and read-only or edit
+  access. Needs Codex signed in on the machine.
+- Turn on Claude Remote Control for a folder and talk to Claude on that machine from the Claude app. The trust and
+  consent questions of Claude are answered by you in the terminal.
+- Ask Codex about an alert. You review and edit a filtered excerpt before it goes through your own Codex to OpenAI, and
+  the conversation stays read-only until you change access in chat.
+- Install nine packaged Docker apps on managed Linux sources. Review network access and data folders before installing.
+- Search Docker and system service logs together, follow new lines and open a service around an alert. Review filtered
+  logs before copying or sharing them.
+- Turn on automatic fixes for a Linux machine: start crashed containers, restart unhealthy ones and clean a nearly
+  full disk. Every rule is off at first, and each fix is reported as a notification.
+- Put a resizable widget on the Android home screen with CPU, RAM, disk, temperature and alerts. Tall widgets show
+  several machines.
+- Follow first steps before pairing, tour the pages of the first connected machine and review unfinished setup on Home.
+- Report a problem from the app. The report hides private details, and you read and edit it before sharing. The app now
+  records why its last run ended.
+- The AI screen no longer opens Claude Code and Codex in a terminal. Use the Terminal screen for that.
+- The AI screen shows Claude Code plan usage on Linux even without the status line hook. It keeps the last reading when a
+  refresh fails.
+- All of this except the widget, first steps and report needs this version of the core.
+
 ## 0.6.0
 
 - The app speaks 12 languages. New installations start in English; change it in Settings, Display. An app that was used in

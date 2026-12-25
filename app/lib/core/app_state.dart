@@ -12,6 +12,7 @@ import 'journal.dart';
 import 'live.dart';
 import 'tunnel.dart';
 import 'i18n.dart';
+import 'widget_feed.dart';
 
 /// The choices of the settings page.
 class Prefs {
@@ -111,6 +112,13 @@ class AppState extends ChangeNotifier {
   final Api Function(Machine machine, Device device) connect;
 
   final machines = <Machine>[];
+  bool tourPending = false;
+  bool _pairedBefore = false;
+
+  void _firstPairing() {
+    if (!_pairedBefore && machines.isEmpty) tourPending = true;
+    _pairedBefore = true;
+  }
   final alerts = <Alert>[];
   final alertKinds = {...AlertKind.values};
   final _books = <String, NotificationBook>{};
@@ -124,6 +132,20 @@ class AppState extends ChangeNotifier {
   final tunnels = <(String, int), Tunnel>{};
   final _live = <String, Live>{};
   final _delivered = <String, Set<String>>{};
+  final _logServices = <String, List<String>>{};
+  List<String> logServices(String id) => _logServices[id] ?? const [];
+  void saveLogServices(String id, Set<String> services) {
+    _logServices[id] = services.toList();
+    _changed();
+  }
+
+  final _chatSettings = <String, Json>{};
+  Json chatSettings(String machine) => _chatSettings[machine] ?? const {};
+
+  void saveChatSettings(String machine, Json value) {
+    _chatSettings[machine] = value;
+    _changed();
+  }
   final _notifying = <String, Future<void>>{};
   String? _selected;
   Future<void> _writing = Future.value();
@@ -172,6 +194,7 @@ class AppState extends ChangeNotifier {
 
   /// Pairing the same server again replaces its old entry and forgets the old keys.
   Future<void> add(Machine machine) async {
+    _firstPairing();
     final old = machines.where((m) => m.id == machine.id).firstOrNull;
     if (old != null) {
       machine
@@ -189,6 +212,7 @@ class AppState extends ChangeNotifier {
   bool hasMachine(Machine machine) => !_disposed && machines.contains(machine);
 
   void attachGroupMachine(Machine machine) {
+    _firstPairing();
     final old = machineOf(machine.id);
     if (old != null) {
       final index = machines.indexOf(old);
@@ -239,6 +263,8 @@ class AppState extends ChangeNotifier {
     _live.remove(machine.id)?.dispose();
     _sendNotifications(machine.id, const []);
     _delivered.remove(machine.id);
+    _chatSettings.remove(machine.id);
+    _logServices.remove(machine.id);
     _books.remove(machine.id);
     for (final key in [if (!group.keepKeys(machine.keyId)) ...[machine.sessionKey, machine.unlockKey]]) {
       try {
@@ -294,6 +320,9 @@ class AppState extends ChangeNotifier {
       }
       if (ids.length > 2000) ids.remove(ids.first);
     }
+    if (alert.fixed != null) {
+      alerts.removeWhere((a) => a.machine == machine && a.id == alert.fixed);
+    }
     alerts.insert(0, alert);
     if (alerts.length > 500) alerts.removeLast();
     return true;
@@ -309,9 +338,9 @@ class AppState extends ChangeNotifier {
       _ => alert.kind.name,
     };
     if (id != null && !noticesFor(id).choices.contains(category)) return;
-    if (alert.id == null && (Platform.isAndroid || prefs.notify)) {
+    if ((alert.id == null || alert.id!.startsWith('codex:')) && (Platform.isAndroid || prefs.notify)) {
       unawaited(device.notify(alert.title, alert.detail, machine: id,
-          place: alert.kind == AlertKind.agent ? 'ai' : 'overview').catchError((_) {}));
+          place: alert.place ?? (alert.kind == AlertKind.agent ? 'ai' : 'overview')).catchError((_) {}));
     }
   }
 
@@ -378,9 +407,11 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> initRuntime({required bool active}) async {
+    final widgets = WidgetFeed(this);
     _active = active;
     background = await device.backgroundEnabled();
     if (Platform.isAndroid) {
+      await widgets.start();
       final status = await device.notificationStatus();
       notificationDecided |= status['decided'] == true;
       canNotify = status['permission'] == true;
@@ -390,6 +421,8 @@ class AppState extends ChangeNotifier {
     }
     device.onRuntime = (event) async {
       switch (event['type']) {
+        case 'widget':
+          await widgets.refresh(event['on'] == true, active: _active, force: event['force'] == true);
         case 'network':
           for (final live in _live.values) {
             live.networkAvailable();
@@ -564,10 +597,13 @@ class AppState extends ChangeNotifier {
   Future<void> _write() async {
     final text = jsonEncode({
       'machines': machines,
+      'paired_before': _pairedBefore || machines.isNotEmpty,
       'selected': _selected,
       'alerts': alerts,
       'alert_kinds': [for (final kind in alertKinds) kind.name],
       'notification_decided': notificationDecided,
+      'chat_settings': _chatSettings,
+      'log_services': _logServices,
       'notifications': {for (final m in machines) m.id: noticesFor(m.id)},
       'commands': commands,
       'prefs': prefs,
@@ -584,6 +620,7 @@ class AppState extends ChangeNotifier {
     try {
       final data = jsonDecode(await _file.readAsString()) as Json;
       machines.addAll((data['machines'] as List? ?? const []).cast<Json>().map(Machine.fromJson));
+      _pairedBefore = machines.isNotEmpty || data['paired_before'] == true;
       _selected = data['selected'] as String?;
       alerts.addAll((data['alerts'] as List? ?? const []).cast<Json>().map(Alert.fromJson));
       commands.addAll((data['commands'] as List? ?? const []).cast<String>());
@@ -598,6 +635,10 @@ class AppState extends ChangeNotifier {
           ..addAll(kinds.cast<String>().map(AlertKind.values.byName));
       }
       notificationDecided = data['notification_decided'] == true;
+      _chatSettings.addAll((data['chat_settings'] as Json? ?? const {}).cast<String, Json>());
+      for (final entry in (data['log_services'] as Json? ?? const {}).entries) {
+        _logServices[entry.key] = (entry.value as List).cast<String>();
+      }
       for (final machine in machines) {
         _books[machine.id] = NotificationBook(alertKinds, data['notifications']?[machine.id] as Json?);
       }

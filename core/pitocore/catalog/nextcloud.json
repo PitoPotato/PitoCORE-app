@@ -1,0 +1,72 @@
+{
+  "source": "https://github.com/nextcloud/docker#running-this-image-with-docker-compose",
+  "date": "2026-12-25",
+  "id": "nextcloud",
+  "name": "Nextcloud",
+  "description": "Store and share files",
+  "port": 8080,
+  "memory": 2048,
+  "fields": [
+    "name",
+    "folder",
+    "timezone",
+    "port",
+    "network"
+  ],
+  "host": false,
+  "privileged": false,
+  "secrets": [
+    "MYSQL_ROOT_PASSWORD",
+    "MYSQL_PASSWORD"
+  ],
+  "env": {},
+  "services": {
+    "app": {
+      "image": "nextcloud:35-apache",
+      "restart": "unless-stopped",
+      "volumes": [
+        "./html:/var/www/html"
+      ],
+      "depends_on": [
+        "db",
+        "redis"
+      ],
+      "environment": {
+        "MYSQL_HOST": "db",
+        "MYSQL_DATABASE": "nextcloud",
+        "MYSQL_USER": "nextcloud",
+        "MYSQL_PASSWORD": "${MYSQL_PASSWORD}",
+        "REDIS_HOST": "redis",
+        "TZ": "${TZ}"
+      },
+      "ports": [
+        "@binding:80"
+      ]
+    },
+    "db": {
+      "image": "mariadb:11.8",
+      "restart": "unless-stopped",
+      "volumes": [
+        "./db:/var/lib/mysql"
+      ],
+      "command": "--transaction-isolation=READ-COMMITTED",
+      "environment": {
+        "MYSQL_ROOT_PASSWORD": "${MYSQL_ROOT_PASSWORD}",
+        "MYSQL_DATABASE": "nextcloud",
+        "MYSQL_USER": "nextcloud",
+        "MYSQL_PASSWORD": "${MYSQL_PASSWORD}",
+        "TZ": "${TZ}"
+      }
+    },
+    "redis": {
+      "image": "redis:8-alpine",
+      "restart": "unless-stopped",
+      "volumes": [
+        "./redis:/data"
+      ],
+      "environment": {
+        "TZ": "${TZ}"
+      }
+    }
+  }
+}

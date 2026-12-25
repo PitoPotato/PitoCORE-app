@@ -118,10 +118,13 @@ class Terminal:
         flags = ('-N', '-u') if existing else ('-u',)
         return await self.run(*prefix, *self.tmux, *flags, *args, env=environment(), cwd=cwd, **options)
 
-    async def _new_session(self, name, cwd, command=()):
+    async def _new_session(self, name, cwd, command=(), remote=None):
         args = ('new-session', '-d', '-s', name, '-P', '-F', '#{session_id}')
         if command:
             args += ('--', *command)
+        if remote:
+            args += (';', 'set-option', '-t', '=' + name + ':', '@pitocore_remote', remote,
+                     ';', 'set-option', '-p', '-t', '=' + name + ':', 'remain-on-exit', 'on')
         async with self.creating:
             code, output = await self._tmux('show-options', '-sv', 'exit-empty', existing=True)
             if not code:
@@ -187,10 +190,10 @@ class Terminal:
         self.attention = observed
         return sessions
 
-    async def create(self, name, folder, command=()):
+    async def create(self, name, folder, command=(), *, remote=None):
         name_value(name)
         async with self._working_directory(folder) as cwd:
-            code, out = await self._new_session(name, cwd, command)
+            code, out = await self._new_session(name, cwd, command, remote)
         if code:
             if 'duplicate session' in out:
                 raise ApiError(409, 'exists', 'A session with this name already exists')
@@ -204,6 +207,27 @@ class Terminal:
                 entry['attention'] = None
                 return entry
         raise missing('This session ended before it could be attached')
+
+    async def remote_screen(self, marker, stop=False):
+        async with self.managing:
+            code, out = await self._tmux('list-sessions', '-F', '#{session_id} #{@pitocore_remote}', existing=True)
+            if code and not no_server(out) and out.strip() != 'no sessions':
+                raise ApiError(502, 'tmux_failed', 'Cannot check Remote Control sessions')
+            for line in out.splitlines():
+                key, _, owner = line.partition(' ')
+                if owner != marker or not key.startswith('$') or not ID.fullmatch(key[1:]):
+                    continue
+                panes = await self._panes(key)
+                if not panes:
+                    raise missing('Remote Control has no pane')
+                pane = panes[0]
+                screen = await self._change('capture-pane', '-p', '-J', '-t', pane['id'], tail=True)
+                if stop or pane['dead']:
+                    if (await self._change('show-options', '-qv', '-t', key, '@pitocore_remote')).strip() == marker:
+                        await self._change('kill-session', '-t', key)
+                    return None, screen
+                return key, screen
+            return None, ''
 
     async def agent_panes(self):
         sessions = await self._sessions()

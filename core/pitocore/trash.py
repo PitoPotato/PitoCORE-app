@@ -68,7 +68,7 @@ def closest_mount(path):
     raise OSError('Home trash mount is unavailable')
 
 
-def discard(path, parent, name, home):
+def discard(path, parent, name, home, record=None):
     mount = mount_id(parent)
     if closest_mount(home.parent) == mount:
         base, folder, original, create = home.parent, home.name, path, 1
@@ -84,7 +84,9 @@ def discard(path, parent, name, home):
         with private_folder(trash_fd, 'files') as files, private_folder(trash_fd, 'info') as info:
             if any(mount_id(fd) != mount for fd in (base_fd, trash_fd, files, info)):
                 raise OSError('Trash is on another mount')
-            move_to_trash(parent, name, original, files, info)
+            dest, receipt = move_to_trash(parent, name, original, files, info)
+            if record is not None:
+                record(path, trash, dest, files, info, receipt)
 
 
 def move_to_trash(parent, name, original, files, info):
@@ -103,9 +105,10 @@ def move_to_trash(parent, name, original, files, info):
                 stream.write(f'[Trash Info]\nPath={link}\nDeletionDate={date}\n')
                 stream.flush()
                 os.fsync(stream.fileno())
+                receipt = os.fstat(stream.fileno())
             rename_new(parent, name, files, dest)
             moved = True
-            return
+            return dest, receipt
         except FileExistsError:
             continue
         finally:

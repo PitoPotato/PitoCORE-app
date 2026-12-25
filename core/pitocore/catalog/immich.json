@@ -1,0 +1,95 @@
+{
+  "source": "https://github.com/immich-app/immich/releases/latest/download/docker-compose.yml",
+  "website": "https://immich.app/",
+  "date": "2026-12-25",
+  "id": "immich",
+  "name": "Immich",
+  "description": "Back up photos and videos",
+  "port": 2283,
+  "memory": 6144,
+  "fields": [
+    "name",
+    "folder",
+    "timezone",
+    "port",
+    "network"
+  ],
+  "host": false,
+  "privileged": false,
+  "secrets": [
+    "DB_PASSWORD"
+  ],
+  "env": {
+    "IMMICH_VERSION": "v4",
+    "DB_USERNAME": "postgres",
+    "DB_DATABASE_NAME": "immich",
+    "UPLOAD_LOCATION": "./library",
+    "DB_DATA_LOCATION": "./postgres"
+  },
+  "services": {
+    "immich-server": {
+      "image": "ghcr.io/immich-app/immich-server:${IMMICH_VERSION}",
+      "restart": "always",
+      "volumes": [
+        "./library:/data",
+        "./cache:/cache"
+      ],
+      "env_file": ".env",
+      "depends_on": [
+        "redis",
+        "database"
+      ],
+      "healthcheck": {
+        "disable": false
+      },
+      "environment": {
+        "TZ": "${TZ}"
+      },
+      "ports": [
+        "@binding:2283"
+      ]
+    },
+    "immich-machine-learning": {
+      "image": "ghcr.io/immich-app/immich-machine-learning:${IMMICH_VERSION}",
+      "restart": "always",
+      "volumes": [
+        "./model-cache:/cache"
+      ],
+      "env_file": ".env",
+      "healthcheck": {
+        "disable": false
+      },
+      "environment": {
+        "TZ": "${TZ}"
+      }
+    },
+    "redis": {
+      "image": "docker.io/valkey/valkey:9@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7",
+      "restart": "always",
+      "healthcheck": {
+        "test": "redis-cli ping | grep -q PONG || exit 1"
+      },
+      "environment": {
+        "TZ": "${TZ}"
+      }
+    },
+    "database": {
+      "image": "ghcr.io/immich-app/postgres:19-vectorchord1.5.0",
+      "restart": "always",
+      "volumes": [
+        "./postgres:/var/lib/postgresql/data"
+      ],
+      "environment": {
+        "POSTGRES_PASSWORD": "${DB_PASSWORD}",
+        "POSTGRES_USER": "${DB_USERNAME}",
+        "POSTGRES_DB": "${DB_DATABASE_NAME}",
+        "POSTGRES_INITDB_ARGS": "--data-checksums",
+        "TZ": "${TZ}"
+      },
+      "shm_size": "128mb",
+      "healthcheck": {
+        "disable": false
+      }
+    }
+  }
+}

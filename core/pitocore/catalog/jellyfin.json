@@ -1,0 +1,38 @@
+{
+  "source": "https://jellyfin.org/docs/general/installation/container/",
+  "date": "2026-12-25",
+  "id": "jellyfin",
+  "name": "Jellyfin",
+  "description": "Stream movies and music",
+  "port": 8096,
+  "memory": 1024,
+  "fields": [
+    "name",
+    "folder",
+    "timezone",
+    "media",
+    "port",
+    "network"
+  ],
+  "host": false,
+  "privileged": false,
+  "secrets": [],
+  "env": {},
+  "services": {
+    "jellyfin": {
+      "image": "jellyfin/jellyfin:12",
+      "restart": "unless-stopped",
+      "volumes": [
+        "./config:/config",
+        "./cache:/cache",
+        "@media:/media:ro"
+      ],
+      "environment": {
+        "TZ": "${TZ}"
+      },
+      "ports": [
+        "@binding:8096"
+      ]
+    }
+  }
+}

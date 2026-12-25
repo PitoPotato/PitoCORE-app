@@ -8,9 +8,14 @@
 ## Làm được gì
 
 - **Terminal** sống tiếp khi mất mạng hoặc tắt app, gõ tiếng Việt được, dùng chung giữa các thiết bị.
-- **AI**: xem Claude Code và Codex đang làm gì trên máy, nhận thông báo khi cần bạn.
+- **AI**: trò chuyện với Codex chạy trên máy của bạn, duyệt từng việc nó xin làm; bật Claude Remote Control để dùng máy
+  từ app Claude; hỏi Codex về một cảnh báo sau khi xem lại phần sẽ gửi.
 - **File**: duyệt, sửa, tải lên, tải về, thùng rác.
-- **Docker**: container, Compose, image, log, cập nhật có tự quay lại khi bản mới lỗi.
+- **Docker**: container, Compose, image, cập nhật có tự quay lại khi bản mới lỗi, cài sẵn chín ứng dụng như Immich,
+  Jellyfin, Nextcloud.
+- **Log** của Docker và dịch vụ hệ thống ở một chỗ.
+- **Tự khắc phục**: chạy lại container bị lỗi, dọn ổ đĩa sắp đầy rồi báo cho bạn. Mặc định tắt.
+- **Widget Android**: tài nguyên và cảnh báo ngay trên màn hình chính.
 - **Theo dõi**: CPU, RAM, nhiệt độ, ổ đĩa, dịch vụ, cổng đang mở, lịch sử tới một năm.
 - **Thông báo**: chọn riêng cho từng máy: tài nguyên vượt ngưỡng, nguồn điện và pin, Docker, sao lưu, bản mới, mất kết nối,
   báo cáo hằng ngày. Điện thoại nhận được cả khi đóng app nếu bạn cho phép.

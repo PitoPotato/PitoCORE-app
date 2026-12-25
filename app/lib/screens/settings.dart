@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/app_state.dart';
 import '../core/journal.dart';
+import '../core/widget_feed.dart';
 import '../core/i18n.dart';
 import '../core/updates.dart' show appVersion;
 import '../ui/common.dart';
@@ -13,10 +14,12 @@ import '../ui/icons.dart';
 import '../ui/nav.dart';
 import 'notices.dart';
 import 'devices.dart';
+import 'first_steps.dart';
 import 'machines.dart';
 import 'pair_phone.dart';
 import 'terminal.dart';
 import 'updates.dart';
+import 'problem.dart';
 
 export '../core/updates.dart' show appVersion;
 
@@ -99,7 +102,18 @@ class _GeneralState extends State<_General> {
   Widget build(BuildContext context) {
     final state = Scope.of(context), prefs = state.prefs;
     return _Parts([
+      if (Platform.isAndroid)
+        Block(children: [
+          Item(icon: Ico.chart, title: tr('Add a home screen widget'),
+              detail: tr('Background notifications keep the widget fresh while the screen is on. Resize it to see more machines.'),
+              lines: 4, onTap: () async {
+                final offered = await pinWidget();
+                if (!offered && context.mounted) say(context, tr('Choose PitoCORE in the home screen widget picker.'));
+              }),
+        ]),
       Block(title: tr('On startup'), children: [
+        if (state.live?.machine != null)
+          Item(icon: Ico.next, title: tr('Take the tour'), onTap: () => startTour(NavScope.read(context), state.live!)),
         Segments([tr('Home'), tr('Last used machine')],
             index: prefs.startAtMachine ? 1 : 0,
             onChange: (i) => state.setPrefs((p) => p.startAtMachine = i == 1)),
@@ -294,6 +308,7 @@ class _AboutState extends State<_About> {
         Act(tr('View licenses'),
             icon: Ico.file,
             onTap: () => showLicensePage(context: context, applicationName: 'PitoCORE', applicationVersion: appVersion)),
+        Item(icon: Ico.file, title: tr('Report a problem'), onTap: () => reportProblem(context)),
       ]),
       Block(title: tr('App error log'), children: [
         if (lines.isEmpty)

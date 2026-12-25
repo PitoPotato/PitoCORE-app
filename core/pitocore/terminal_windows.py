@@ -253,6 +253,7 @@ class TerminalWindows:
     def __init__(self, files):
         self.files = files
         self.active = {}
+        self.remotes = {}
         self.serial = 0
         self.managing = asyncio.Lock()
 
@@ -269,9 +270,9 @@ class TerminalWindows:
     async def check(self, key):
         return self._get(key).id
 
-    async def create(self, name, folder, shell=None):
+    async def create(self, name, folder, shell=None, *, remote=None):
         name_value(name)
-        command = shells().get(shell or 'powershell')
+        command = shell if remote else shells().get(shell or 'powershell')
         if command is None:
             raise bad('Choose PowerShell or Command Prompt')
         async with self.managing:
@@ -295,7 +296,24 @@ class TerminalWindows:
                 except (ImportError, OSError, RuntimeError, ValueError):
                     raise ApiError(503, 'unavailable', 'Could not start a Windows terminal and its process job') from None
             self.active[key] = session
+            if remote:
+                self.remotes[remote] = session
             return session.row()
+
+    async def remote_screen(self, marker, stop=False):
+        async with self.managing:
+            session = self.remotes.get(marker)
+            if session is None:
+                return None, ''
+            with session.lock:
+                screen = bytes(session.buffer.data[-32768:]).decode('utf-8', errors='replace')
+            if stop or session.ended:
+                if not session.ended:
+                    await disk_work(session.stop)
+                self.active.pop(session.id, None)
+                self.remotes.pop(marker)
+                return None, screen
+            return session.id, screen
 
     @asynccontextmanager
     async def client(self, key, cols, rows):

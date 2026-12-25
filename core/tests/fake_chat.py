@@ -1,0 +1,66 @@
+"""Synthetic stdio peer. No network, real CLI, settings or credentials."""
+import json
+import sys
+from pathlib import Path
+
+
+def emit(**data):
+    print(json.dumps(data), flush=True)
+
+
+root = sys.argv[1]
+turn = dict(id='turn', items=[], status='inProgress')
+thread = dict(id='one', cwd=root, updatedAt=995)
+params = dict(threadId='one', turnId='turn', itemId='item')
+responses = {}
+for line in sys.stdin:
+    packet = json.loads(line)
+    assert 'jsonrpc' not in packet
+    method = packet.get('method')
+    p = packet.get('params', {})
+    if not method:
+        responses[packet['id']] = packet.get('result', 'error')
+        continue
+    if method == 'initialized':
+        continue
+    result = {}
+    if method == 'initialize':
+        assert p['clientInfo']['name'] == 'pitocore' and 'experimentalApi' not in str(p)
+        result = dict(userAgent='pitocore/0.180.0-alpha.5')
+    if method == 'account/read':
+        result = {'account': {'type': 'chatgpt'}}
+    if method == 'model/list':
+        result = {'data': [{'id': 'small', 'isDefault': True}]}
+    if method == 'thread/list':
+        result = dict(data=[thread, dict(thread, id='outside', cwd=str(Path(root).parent))], nextCursor='next')
+    if method == 'thread/read':
+        key = p['threadId']
+        result = dict(thread=dict(thread, id=key, cwd=root if key == 'one' else str(Path(root).parent)))
+    if method == 'thread/turns/list':
+        result = dict(data=[dict(turn, id='foreign', status='completed')])
+    if method in ('thread/start', 'thread/resume', 'turn/start'):
+        assert p['approvalPolicy'] == 'on-request' and p['approvalsReviewer'] == 'user'
+        if method != 'turn/start':
+            assert p['sandbox'] == ('read-only' if method == 'thread/start' else 'workspace-write')
+            result = dict(thread=thread)
+        else:
+            assert p['sandboxPolicy']['type'] == ('workspaceWrite' if p['input'][0]['text'] == 'force' else 'readOnly')
+            result = dict(turn=turn)
+    if method == 'turn/steer':
+        assert p['expectedTurnId'] == 'turn'
+        if p['input'][0]['text'] == 'exit':
+            sys.exit()
+        result = dict(turnId='turn')
+    if method == 'probe':
+        result = responses
+    emit(id=packet['id'], result=result)
+    if method == 'turn/start':
+        emit(method='turn/started', params=dict(threadId='one', turn=turn))
+        emit(method='unknown', params=params)
+        print('x' * (8 * 1024 * 1024 + 500), flush=True)
+        emit(method='future/request', id='unknown', params=params)
+        for delta in 'abc':
+            emit(method='item/agentMessage/delta', params=dict(params, delta=delta))
+        emit(method='item/commandExecution/requestApproval', id='cmd', params=dict(params, command='example'))
+    if method == 'turn/interrupt':
+        emit(method='turn/completed', params=dict(threadId='one', turn=dict(turn, status='interrupted')))

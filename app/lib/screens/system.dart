@@ -10,6 +10,7 @@ import '../ui/icons.dart';
 import '../ui/nav.dart';
 import '../ui/words.dart';
 import 'services.dart';
+import 'logs.dart';
 
 class SystemScreen extends StatefulWidget {
   const SystemScreen(this.live, {super.key});
@@ -49,6 +50,7 @@ class _SystemScreenState extends State<SystemScreen> {
               flex: 3,
               child: Panel(
                   title: tr('System services'),
+                  end: live.core?.has('logs') == true ? Act(tr('Logs'), onTap: () => openLogs(context, live)) : null,
                   detail: errors.isEmpty ? tr('Runs directly on the server without Docker') : '${errors.first['message']}',
                   child: SingleChildScrollView(child: units))),
           const SizedBox(height: 16),
@@ -80,6 +82,7 @@ class _SystemScreenState extends State<SystemScreen> {
       ]);
     }
     return Screen(title: tr('System'), detail: _tab == 1 ? order : live.api.machine.name, onBack: nav.back, children: [
+      if (live.core?.has('logs') == true) Act(tr('Logs'), icon: Ico.file, onTap: () => openLogs(context, live)),
       Segments([tr('Services'), tr('Processes'), tr('Ports'), tr('Audit log')], index: _tab, onChange: (i) => setState(() => _tab = i)),
       if (_tab == 1) Align(alignment: AlignmentDirectional.centerEnd, child: sort),
       Block(children: [

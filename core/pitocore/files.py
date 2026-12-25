@@ -111,6 +111,8 @@ async def disk_context(context):
 
 
 class Files:
+    record_trash = None
+
     def __init__(self, config):
         self.roots, self.private = config.roots, config.data_dir
         self.max_upload = config.max_upload_mb * 1024 * 1024
@@ -459,8 +461,11 @@ class Files:
 
         if not LINUX:
             raise ApiError(503, 'unavailable', 'Desktop trash requires Linux')
-        with self.changes, self.source(raw, reveal) as (path, fd, name, _):
-            discard(path, fd, name, self.home_trash)
+        with self.changes, self.source(raw, reveal) as (path, fd, name, original):
+            def record(*args):
+                if self.record_trash is not None:
+                    self.record_trash(original, *args)
+            discard(path, fd, name, self.home_trash, record)
 
     @contextmanager
     def staging(self, raw, name, reveal):
@@ -878,6 +883,18 @@ class WindowsFiles(Files):
     def text(self, raw, reveal=False):
         with self.download(raw, reveal) as (path, stream, info):
             return self._text(path, info, stream.read(TEXT_LIMIT + 1))
+
+    def chat_folder(self):
+        folder = Path.home() / 'Downloads' / 'PitoCORE'
+        self._inside(folder)
+        for path in (folder.parent, folder):
+            try:
+                self.resolve(str(path))
+            except ApiError as error:
+                if error.status != 404:
+                    raise
+                self.mkdir(str(path.parent), path.name)
+        return folder
 
     @contextmanager
     def target(self, raw, name, reveal):

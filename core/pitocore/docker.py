@@ -3,6 +3,7 @@ import asyncio
 import csv
 import io
 import json
+import logging
 import os
 import re
 import stat
@@ -299,8 +300,7 @@ class Docker:
             if generation == self.disk_generation.get(source.name, 0):
                 self.disk_cache[key] = result
         except (ApiError, OSError, ValueError, KeyError, TypeError):
-            # Failed scans leave the last usable result in place.
-            pass
+            logging.getLogger(__name__).warning('Docker disk scan failed')
         finally:
             if generation == self.disk_generation.get(source.name, 0):
                 self.disk_until[key] = self.services.clock() + DISK_TTL

@@ -241,9 +241,9 @@ void main() {
       'id': 'request:r1',
       'request': 'r1',
       'deny': true,
-      'title': 'Claude Code is waiting for you',
+      'title': 'Claude is waiting for you',
       'text': 'Permission requested',
-      'public': '${machine.name} · Claude Code',
+      'public': '${machine.name} · Claude',
     });
     expect(messages.toString(), isNot(contains('private command')));
     state.dispose();

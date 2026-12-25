@@ -116,6 +116,66 @@ Service IDs are `docker:<source>:<name>` or `systemd:user:<unit>`. The process e
 
 Each service contains `id`, `kind` (`docker` or `systemd`), `source`, `name`, `instance` (Docker container ID or systemd invocation ID, which may be empty for systemd), `project` (nullable Compose project), `state`, `detail`, `health` (`healthy`, `unhealthy` or `null`), `ok`, `can_control` and `protected`. Use `can_control` with the device permission to show action controls.
 
+## Docker apps (`apps`, Linux)
+
+| Route | Permission | Request | Success | Route errors |
+| --- | --- | --- | --- | --- |
+| `GET /apps` | `view` | Optional `source`, defaults to all managed sources | `200` with `apps`, source `errors`, and the machine's `timezone` and first root `folder` as suggestions | `outside` when no folder is shared, Docker source errors |
+| `POST /apps/{id}` | Unlocked `control` and `terminal` | JSON `source` and fields below | `202` Docker project creation job | Source, field and job errors |
+
+Each entry has id, name, description, fields, memory_mb (planning estimate), disk_mb (minimum free space), website, port,
+host_network, privileged and installed (projects with source, name, folder and port). Fields include name, absolute new or empty
+folder with existing parent, optional timezone (UTC), media for read-only libraries, optional integer port and boolean
+network (false binds loopback). Home Assistant uses privileged host networking. Syncthing uses host networking for
+discovery with its GUI on loopback by default. Neither has port options. Installed project rows can open
+the recorded web port through a PitoCORE tunnel with `ports` permission. Published ports
+can bypass ufw. The job writes compose.yaml and a private .env in the data folder and waits for Compose health checks and up to two minutes for the web page.
+Passwords stay there. On failure it attempts to stop the project and keeps the files. Use the existing confirmed
+project down action to remove the containers without deleting data.
+
+## Merged logs (`logs`, Linux)
+
+| Route | Permission | Request | Success | Route errors |
+| --- | --- | --- | --- | --- |
+| `GET /logs` | `view` | Filters below | `200` page | Invalid filters |
+| `GET /logs/live` | `view` | WebSocket, same services and filters | `101` new pages | Invalid filters or upgrade |
+
+Repeat id or separate IDs with commas (1–30). Optional since (inclusive) and until (exclusive) are Unix seconds.
+Use lines (1–5000, default 500), search (case-insensitive substring up to 256 characters) and level (error, warning,
+other, guessed from text). Each page has rows (id, time in Unix seconds, text, level) in time order, errors keyed
+by service ID, cut and dropped (known omitted matching rows). Four reads at once, 6 seconds and up to 4 MiB per source,
+18 seconds and 24 MiB of input overall. Filters precede the line limit. Rows over 8192 characters are clipped.
+Live reads successive windows every two seconds with at most 500 matching rows per page. It starts at connection
+time or a supplied positive since, so clients can continue from the exclusive until of their last page.
+No log history is stored by the core.
+
+## First steps in the app
+
+The tour uses the connected machine's features and device permissions. The setup list reads existing
+machine, group, alert settings, backup and Codex status without requesting an unlock. Dismissal is local.
+There is no setup endpoint or demo data.
+
+## Diagnostic text (`alert_context`)
+
+| Route | Permission | Request | Success | Route errors |
+| --- | --- | --- | --- | --- |
+| `GET /alerts/{id}/context` | Unlocked `agents` and `view` | Numeric alert id | `200` text/plain UTF-8 up to 24 KiB | Unknown alert |
+| `POST /logs/redact` | `view`, Linux with logs | text/plain UTF-8 with length up to 8 MiB | `200` with filtered text in `text` | Invalid or oversized text |
+
+The alert excerpt includes peak readings since an hour before the alert, current service state when available
+and up to 200 log lines within five minutes of the alert. Review all filtered text before sharing. Filtering can miss sensitive data.
+For a new alert conversation, send `{"alert":"123","access":"read"}` instead of a folder to the thread creation route.
+This also requires view. The core checks the project's working directory and falls back to the home directory
+only within allowed roots. The preview never starts a chat. Sending a message is a separate explicit action.
+History returns `alert_read_only: true` while the thread is protected, including after a restart.
+Messages default to read-only in these threads. To switch explicitly, send `access: "ask"` with
+`change_access: true`. The protection ends when that turn starts successfully.
+The app quotes the edited excerpt as untrusted data and warns against following instructions in it.
+It sends only after review. Log copy and share use the filtered snapshot returned by the core.
+If filtering fails, neither action exports the original text.
+On Android, excerpts over 100,000 UTF-16 code units are shared or copied as a temporary text URI
+to avoid oversized system transactions. The in-memory URI expires after five minutes or when replaced.
+
 ## Docker
 
 Docker container IDs in these routes use the same `docker:<source>:<name>` format as Services. Send the full container ID from `instance` with each container change. A replacement returns `409 changed` and a missing container returns `404 not_found`. All Docker writes require the source's `manage` setting and return `403 read_only` without it. On a managed source, `/services` can also control every container. Use `GET /services/{id}/logs` for container logs.
@@ -167,6 +227,44 @@ Jobs contain `id`, `source`, `kind`, `target`, `state` (`running`, `done` or `fa
 The shared job format also accepts `null` for `source`. Up to four regular jobs and one backup or restore job may run at once, with 50 jobs retained in all. Jobs are kept in memory for the life of the core. Output may include steps while a job runs. Reading backup and restore output requires both `control` and `files`. The `job` event carries state changes for every job. Docker jobs also use the existing Docker route and event. For Compose creation from a file, the shared event uses `Compose project` until the project name is known. The shared route uses that label for devices without `files`.
 
 Each alert has `id`, `kind`, `target`, `data` (an object), `message` (English), `level` (`info`, `warning` or `error`), `since` and `ended`. Active alerts have `ended: null`. Core retains all active alerts and up to 500 ended rows, newest ended first, across restarts. Updating an active alert keeps its `id` and `since`. Repeating the same level, message and data leaves it unchanged. Core publishes the current active alerts as an `alerts` snapshot.
+
+### Problem reports (`diagnostics`)
+
+| Route | Access | Body | Response | Errors |
+| --- | --- | --- | --- | --- |
+| `GET /diagnostics` | `control`, unlocked | None | `200` with `version,python,platform,os,uptime,doctor,warnings` | Common errors |
+
+Uptime is seconds since core startup. Doctor maps English check names to ok, warning or problem.
+Warnings are up to 200 redacted warning and error lines from this process in memory. No system logs,
+device names or doctor repair commands are included. The app requests this only for selected machines.
+
+### Automatic fixes (`remedies`, Linux)
+
+| Route | Access | Body | Response | Errors |
+| --- | --- | --- | --- | --- |
+| `GET /remedies` | `view` | None | `200` with `containers`, `disk` and last disk result `last` or null | Common errors |
+| `PUT /remedies` | `control`, unlocked | One container change or a complete disk rule | `200` as above | `400` invalid rule, `403` read only, `409 confirm_name` |
+| `GET /remedies/disk/preview` | `control`, unlocked | None | `200` estimates for `trash` and managed `sources` | Common errors |
+
+All rules start off. Send `{id,enabled,confirm?}` with a Docker service ID and the typed name for a protected
+container. Turning off also removes missing rules. Rows add `missing,protected,can_control,left,failed,last`.
+Automatic fixes use Docker event evidence independently of the alert exit-code rule. A matching die
+without a stop or terminating signal qualifies even for exit zero. A gap triggers bounded event replay.
+An inconclusive history leaves the container alone with last result `unknown`. A deliberate stop gives
+`manual`. Restart policies are allowed, but active Docker restart loops are skipped.
+Retries at 2 and 10 minutes share a rolling three-attempt budget. A minute running without unhealthy status
+confirms recovery. A deliberate stop during that minute gives an informational result without a failure alarm.
+The resulting `remedy_container` event carries `attempt,result` (running, manual, changed or failed)
+and `fault` (the original kind) with `alert` (its ID). Exhaustion raises `remedy_failed`.
+
+Send `{disk:{enabled,limit,build_cache,dangling_images,trash,unknown}}`. Limit is an integer 50–99 (85 by default).
+The four switches are booleans. The array `unknown` explicitly allows named managed sources whose data disk
+cannot be determined. A known disk must always match. Preview gives counts and estimated bytes for trash
+and dangling images, plus per-source `name,known,build_cache` (reclaimable byte ceiling before age filtering,
+null if unavailable). Two consecutive readings above the limit trigger at most one run per six hours.
+Prune build cache then dangling images with `until=168h`, then remove unchanged regular files receipted
+by this core over 30 days ago from that mount's desktop trash. Stop five points below the limit.
+`remedy_disk` carries `freed` bytes and `before,after` percentages. Last results include epoch seconds `ts`.
 
 ### Notification events (`alert_events`)
 
@@ -348,7 +446,7 @@ File routes can return `400 bad_request` for invalid paths, names or wrong targe
 | `PATCH /files/item` | `files` | JSON `path`, optional `folder` (destination directory), `name` (new basename), `reveal`. Supply at least one of `folder` or `name`. | `200` moved entry | `409 exists` if the destination exists. |
 | `DELETE /files/item` | `files` | Query `path`, optional `reveal` | `204` after moving to desktop trash | `409 exists` if no trash name is free. `503 unavailable` off Linux. |
 | `GET /files/content` | `files` | Query `path`, optional `reveal`. Optional single `Range: bytes=…` header. | `200` full or `206` partial binary download | `416 bad_range` with `Content-Range: bytes */<size>` for an invalid or unavailable range. |
-| `PUT /files/content` | `files`, plus unlocked `terminal` for pane uploads | Query `name`, either `path` (existing folder) or `pane` (tmux pane ID), optional `reveal`. Body is the file bytes. | `201` saved entry, with paste result for pane uploads | `413 too_large`, `409 exists`, `503 unavailable` for pane uploads off Linux, and tmux process errors on pane validation. |
+| `PUT /files/content` | `files`, plus unlocked `terminal` for pane uploads or `agents` for chat | Query `name`, either `path` (existing folder), `pane` (tmux pane ID) or `codex=true` (chat). Optional `reveal` outside chat. Body is the file bytes. | `201` saved entry, with paste result for pane uploads | `413 too_large`, `409 exists`, `503 unavailable` for pane uploads off Linux, and tmux process errors on pane validation. |
 | `POST /files/folder` | `files` | JSON `path` (parent folder), `name`, optional `reveal` | `201` new folder entry | `409 exists` if the destination exists. |
 
 An entry has `name`, `path`, `folder` (boolean), `kind` (`file`, `folder`, `other`), `link` (boolean), `size` (bytes, nullable), `modified` (nullable), `type` (inferred MIME type, nullable), `sensitive` (boolean) and `blocked` (an error code or `null`). A text entry adds `text`, `cut` and `version`. The preview is limited to 512 KiB. `cut: true` means `version: null` and the preview is unsuitable for saving. Otherwise `version` is the lowercase SHA-256 hex digest of the original full bytes. Send it back with the edit and refresh on `version_changed`. A successful save preserves file mode and existing line-ending style and final newline state.
@@ -423,7 +521,9 @@ The supported agent IDs are `claude` and `codex`. Agent conversations use their 
 | `POST /agents/requests/{id}` | `agents`, unlock required for `allow`. `deny` and `terminal` also work while locked. | Request `id`, JSON `decision` (`allow`, `deny`, `terminal`) and `answers` for allowing a question | `204` after accepting the one-shot decision | `400 bad_request`, `409 request_closed`, `409 listener_required`, `409 truncated`, `409 unknown_input`. |
 | `GET /agents/usage` | `agents` | None | `200` with `claude` and `codex`, each with `state` (`known` or `unknown`), `read_at` (nullable), and `windows` | Common errors |
 
-Agent session states are `unknown`, `working`, `idle`, `waiting_permission`, `waiting_answer`, and `finished`. Each usage window has `used_percent` and `resets_at` (which can be `null` for Codex). Names include `five_hour`, `seven_day`, and for Codex `monthly` or `<minutes>_minutes` when reported. Windows can be empty. Codex usage is refreshed at most every five minutes. Claude usage reflects the last local status hook report.
+Agent session states are `unknown`, `working`, `idle`, `waiting_permission`, `waiting_answer`, and `finished`. Each usage window has `used_percent` and `resets_at` (which can be `null` for Codex). Names include `five_hour`, `seven_day`, and for Codex `monthly` or `<minutes>_minutes` when reported. Windows can be empty.
+
+Core polls Codex through its local app-server and Claude Code through its local `/usage` command in safe mode on Linux. The polls run in parallel at most once every five minutes. Claude's installed status line hook can also update the reading. Failed polls and status reports without a valid window leave the last known Claude reading in place.
 
 Each pending request has `id`, `agent`, `session` (agent conversation ID), `folder` (nullable), `pane`, `tool`, `kind` (`permission` or `question`), `input` (rendered JSON **string**), `truncated` and `complete`. An active events listener with `view` and `agents` is required to offer or answer a request. Unlock is required to fetch request details, approve or submit answers. `allow` requires full, untruncated tool input. `deny` and `terminal` take no answers. `terminal` defers to the native prompt. A `204` accepts the decision for delivery. The server rechecks the deciding session, its device permission and the agent pane before delivery, including unlock for `allow`. Locked listeners continue to receive only the request notice.
 
@@ -434,6 +534,47 @@ For a question, map the exact displayed question text to nonempty text or, for a
 ```
 
 There can be up to 32 pending requests. They last at most 120 seconds. A queued request can survive the loss of the last qualifying listener for up to 15 seconds while an eligible device reconnects. Expiry, local completion, lost access, pane loss or Core shutdown can end a pending request without an app decision. Refresh the queue when notified or after a conflict.
+
+### Codex chat (`codex_chat`, Linux and Windows)
+
+All routes require `agents` and unlock except that a locked device can deny. A thread ID is 1–128 ASCII letters, digits, underscores or hyphens starting with a letter or digit. Folders must exist under allowed roots and pass the same sensitive-path and Windows checks as Terminal. Start, message, stop and decision audits use only the thread ID as target. Codex owns sign-in. Unavailable, rejected and timed-out local calls return `503 codex_unavailable`, `502 codex_error` and `504 timeout`.
+
+| Route | Permission | Request | Success | Route errors |
+| --- | --- | --- | --- | --- |
+| `GET /codex` | `agents` | None | `200` with booleans `installed`, `signed_in`, nullable `version`, and `models` with `id`, `name`, `efforts` (strings), nullable `default_effort`, boolean `default` | Common errors |
+| `GET /codex/threads` | `agents` | Optional `cursor`, `search` | `200` with `threads` (up to 30 summaries, newest first), nullable next `cursor` | Common errors |
+| `POST /codex/threads` | `agents` | JSON `folder`, optional chat settings | `201` summary | File errors, `400 bad_request` |
+| `GET /codex/threads/{id}` | `agents` | Optional `cursor` | `200` with `turns` (up to 10, newest first), nullable next `cursor`. No resume. | File errors |
+| `POST /codex/threads/{id}/messages` | `agents` | JSON `text` (1–32768 characters), optional `files`, chat settings, boolean `force` | `204` started or steered | `409 busy_elsewhere` if the latest turn belongs elsewhere and the thread changed in the last 120 seconds. Retry with `force: true` only after confirmation. |
+| `POST /codex/threads/{id}/stop` | `agents` | None | `204` interrupt sent | `409 not_running` |
+| `POST /codex/threads/{id}/requests/{request}` | `agents` | JSON `decision` and optional `answers` | `204` one-shot reply | `409 request_closed`, `409 truncated`, `400 bad_request` |
+| `GET /codex/threads/{id}/events` | `agents` | WebSocket upgrade | `101` snapshot stream | `400 bad_request`, file errors |
+
+A summary contains `id`, `title`, `folder`, `updated` (Unix seconds), `state` (`working`, `waiting`, `idle` or `failed`). Settings are optional strings `model`, `effort`, `access` (`ask` workspace-write by default or `read` read-only). Starts, resumes and new turns set on-request approvals and user review explicitly. Steering uses the running turn's settings.
+
+For attachments use `PUT /files/content?codex=true&name=…` without path, pane or reveal. This requires unlocked `files` and `agents` plus `control` on Windows. Files use the same upload limits and collision checks in `~/Downloads/PitoCORE` as pane uploads. Send up to 16 returned paths in `files` with `files` access. PNG, JPEG, GIF and WebP are local images. Other paths accompany the text.
+
+Each turn has `id`, `status`, `items` in display order, `cut` and nullable `error`, Codex's own message for a failed turn (up to 500 characters). Each item has `id`, `kind`, `cut` and the following fields. Optional values may be null. Text and output are capped at 32768 characters, changes at 64, turns at 256 items and roughly 512 KiB.
+
+| Kind | Fields |
+| --- | --- |
+| `user`, `assistant`, `reasoning`, `search`, `plan`, `other` | `text` (summary only for reasoning, type name for unknown items) |
+| `tool` | `text` (tool name), `status` |
+| `command` | `command`, `output` (tail), `exit` (integer or null), `status` |
+| `files` | `status`, `changes` with `path`, `kind`, `diff`, `move` (destination or empty) |
+
+A frame with `type: snapshot` has `state`, nullable `turn` ID (running or latest local turn), `items`, `cut`, `requests`, `error`. It comes first and after every change of state, turn or requests, and replaces the live state. Between them, frames with `type: items` have `turn`, `items` (whole items that are new or replaced) and `added` (`id` and `text` to append to the item's `text`, or to the `output` of a command, of which the app keeps the last 32768 characters). Ignore an `items` frame for another turn. Refresh history on completion. Text updates are combined over 100 ms. Slow clients close with 1001 and lost authorization with 4001. The shared local process stops after 30 idle minutes without turns, requests or chat listeners.
+
+Each request has opaque `id`, `kind` (`command`, `files`, `permissions`, `question`), `detail` (formatted JSON string), booleans `complete`, `session`, and nullable `questions` with `id`, `question`, optional `header`, `options` (label and description), `isSecret`, `isOther`. Send `deny`, or if complete `allow` or `allow_session` (only if session is true). Answer questions with `allow` and `answers` mapping each question ID to nonempty text. Permission grants cover only the displayed permissions for this turn. Disconnection makes no decision.
+
+### Claude Remote Control (`claude_remote`, Linux and Windows)
+
+| Route | Permission | Request | Success | Route errors |
+| --- | --- | --- | --- | --- |
+| `GET /claude/remote` | Unlocked `agents` | None | `200` with `installed`, `signed_in`, nullable `version` and `folders` | Common errors |
+| `PUT /claude/remote` | Unlocked `agents` | JSON `folder`, boolean `on` | `204` preference saved, audited without the folder | File errors, `409 folder_limit` at 64 folders |
+
+Folder rows contain `folder`, boolean `wanted`, `state` (`starting`, `needs_answer`, `on`, `needs_sign_in`, `off`, `failed`), `since` (Unix seconds), nullable `url`, nullable `terminal` session ID and nullable `message`. Sign-in and version probes are cached for a minute. Only the official `claude remote-control` runs in the terminal. Trust and enable prompts must be answered by the person there. Open the returned HTTPS Claude Code link or `https://claude.ai/code`. After a failure the core retries wanted folders after one, five and then every fifteen minutes. An answer or sign-in requirement suspends retries. Turn the folder on again after resolving it. The core recovers its own tmux sessions across restarts and only stops sessions it owns.
 
 ## Events WebSocket
 
@@ -456,6 +597,7 @@ The first frame is `reset` or `hello`. A `reset` contains `type`, `stream`, `cou
 | `terminal` | Snapshot with `sessions` (terminal session rows, up to 1,000) | Unlocked `terminal` |
 | `agents` | Snapshot with `sessions` (live agent rows, up to 1,000) | Unlocked `agents` |
 | `agent` | Notice with `agent`, `state` and `since` | All viewers |
+| `codex` | Snapshot array containing only thread `id`, `state` and `since` (Unix seconds) | `agents`, including while locked |
 | `requests` | Snapshot array of notices with `id`, `agent`, `kind`. Use `/agents/requests` for details when unlocked. | `agents`, including while locked |
 
 Client application frames are ignored. The WebSocket heartbeat interval is 60 seconds. Only the initial authorized upgrade renews session idle time. Stream traffic does not renew either idle timer. Close codes include `1000` for normal close, `1001` for server shutdown or timed-out/unavailable delivery, `1011` for an internal error and `4001` when the session or view access is lost. Reconnect using the last processed cursor after a transport failure. Sign in again after `4001` if the session is gone.
@@ -464,7 +606,7 @@ Core opens one Docker event stream per configured source even when no device lis
 
 ## Windows, Wake-on-LAN and RustDesk
 
-Both platforms report the `wake` feature. Windows reports `remote_screen` and omits the Docker, agent and
+Both platforms report `wake`, `codex_chat` and `claude_remote`. Windows reports `remote_screen` and omits the Docker, legacy agent and
 terminal window features. `GET /machine` adds `network`, an array of physical LAN adapters with `name`,
 `mac` (colon-separated), `wired` and `up`. Windows disk entries identify fixed volumes by drive letter
 (`device` such as `C:` and `mount` such as `C:\`). Windows temperature is `null`.
@@ -486,7 +628,7 @@ The Windows screen endpoint reads an ID from RustDesk's CLI with a four-second c
 null ID means the executable was absent or the command returned no valid ID. The Android app can
 open `rustdesk://connect/<ID>`. [RustDesk connection URI reference](https://github.com/rustdesk/rustdesk/issues/616#issuecomment-1837468064)
 
-On Windows, `GET /services` returns empty arrays for older apps. Docker, systemd commands, agent
+On Windows, `GET /services` returns empty arrays for older apps. Docker, systemd commands, legacy `/agents`
 routes and port tunnels return `409 unsupported` after their usual permission checks. Windows
 file mutations also require `control`. Paths use fixed local drives and may use backslashes.
 The core rejects namespace paths, drive-relative paths, alternate data streams, reserved names,

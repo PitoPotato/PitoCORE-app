@@ -1,4 +1,5 @@
 #include "desktop.h"
+#include "run_marker.h"
 
 #include <shellapi.h>
 
@@ -76,7 +77,10 @@ void OpenMenu(HWND window, const std::function<void(const char*)>& tell) {
   const int picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, at.x, at.y, 0, window, nullptr);
   DestroyMenu(menu);
   if (picked == kOpen) BringToFront(window);
-  if (picked == kExit) tell("quit");
+  if (picked == kExit) {
+    run_marker::Reason("tray quit");
+    tell("quit");
+  }
 }
 
 void SavePlacement(HWND window) {
@@ -205,6 +209,7 @@ bool Handle(HWND window, UINT message, WPARAM wparam, LPARAM lparam, const std::
     return true;
   }
   if (message == QuitMessage()) {
+    run_marker::Reason("external quit");
     // Asks first when a file is not saved.
     tell("quit");
     return true;
@@ -238,12 +243,19 @@ bool Handle(HWND window, UINT message, WPARAM wparam, LPARAM lparam, const std::
       DestroyWindow(window);
       return true;
     case WM_CLOSE:
-      if (!g_tray || !g_icon) return false;
+      if (!g_tray || !g_icon) {
+        run_marker::Reason("window closed");
+        return false;
+      }
       SavePlacement(window);
       ShowWindow(window, SW_HIDE);
       return true;
     case WM_ENDSESSION:
-      if (wparam) SavePlacement(window);
+      if (wparam) {
+        run_marker::Reason(lparam & ENDSESSION_LOGOFF ? "session end" : "shutdown");
+        run_marker::End("session end");
+        SavePlacement(window);
+      }
       return false;
     case WM_DESTROY:
       if (IsWindowVisible(window)) SavePlacement(window);

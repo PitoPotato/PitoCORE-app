@@ -75,7 +75,7 @@ class _SearchBoxState extends State<_SearchBox> {
             Ico.spark,
             '${agentName(a['agent'])}, ${shortPath(a['folder'] as String?)}',
             tr('AI on {machine}', {'machine': machine.name}),
-            () => enter(page, machine, Section.ai, (n) => n.agentPane = a['pane'] as String),
+            () => enter(page, machine, Section.terminal, (n) => n.session = a['session'] as String),
             Hue.fuchsia
           ),
       for (final Json s in live.sessions)

@@ -80,7 +80,7 @@ void main() {
         await r.drain<void>();
         r.response
           ..statusCode = status
-          ..write(jsonEncode(body));
+          ..write(body is String ? body : jsonEncode(body));
         await r.response.close();
       });
       device = FakeDevice();
@@ -95,6 +95,14 @@ void main() {
     Map<String, Object?> error(String code) => {
           'error': {'code': code, 'message': ''}
         };
+
+    test('alert previews preserve plain text and still decode JSON errors', () async {
+      handler = (_) => (200, 'CPU 95%\n> quoted line');
+      expect(await api.call('GET', '/alerts/42/context'), 'CPU 95%\n> quoted line');
+      handler = (_) => (404, error('not_found'));
+      await expectLater(api.call('GET', '/alerts/42/context'),
+          throwsA(isA<ApiError>().having((e) => e.code, 'code', 'not_found')));
+    });
 
     test('an expired session signs in again once', () async {
       handler = (r) => r.headers.value('authorization') == 'Bearer t2' ? (200, {'ok': true}) : (401, error('signed_out'));
@@ -293,7 +301,7 @@ void main() {
 
   test('the error log keeps no address or secret', () {
     Journal.add('GET https://box.tail1.ts.net/x failed, 100.64.0.9, pitocore://pair?secret=abc-1\nBearer tok_en');
-    expect(Journal.lines.last, endsWith('GET https://…/x failed, …, pitocore://pair?… …'));
+    expect(Journal.lines.last, endsWith('GET https://<host-1>/x failed, <host-2>, pitocore://pair?<secret-2> <secret-1>'));
     Journal.clear();
   });
 

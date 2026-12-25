@@ -1,0 +1,16 @@
+[
+  ["\"password\": \"fixture\\\" hidden\"",["fixture","hidden"]],
+  ["C:\\\\Users\\\\Fixture\\\\runner.exe",["Fixture"],["runner.exe"]],
+  ["2001:db8:0:1234::beef",["db8","1234","beef"]],
+  ["token=fiction password: 'fake word' API_KEY=sample",["fiction","fake word","sample"]],
+  ["Bearer fixture.ab-c Basic ZmFrZQ==",["fixture","ZmFrZQ"]],
+  ["-----BEGIN PRIVATE KEY-----\npretend\n-----END PRIVATE KEY-----",["pretend"]],
+  ["eyJfake.test.abc ghp_fakeexample sk-fakevalue",["eyJfake","test","abc","fake"]],
+  ["https://sample:fixture@host.invalid:8765",["sample","fixture"],[":8765"]],
+  ["user@example.invalid 192.0.2.10:8765 [2001:db8::1]:443 host.test.ts.net",["user","example","192.0","db8","test.ts"],[":8765",":443"]],
+  ["00:11:22:33:44:55 2001:db8:0:1:2:3:4:5 ::1",["00:11","db8","::1"]],
+  ["/home/fixture/app.py:32 C:\\Users\\Fake User\\lib.dll",["fixture","Fake User"],["app.py:32","lib.dll"]],
+  ["2026-05-20T10:12:32Z TypeError 0.6.0 3.12.5",[],["2026-05-20T10:12:32Z","TypeError","0.6.0","3.12.5"]],
+  ["abcdefghijklmnopqrstuvwxyz123456789",["abcd"]],
+  ["192.0.2.4 and 192.0.2.4",["192.0"],["<host-1> and <host-1>"]]
+]

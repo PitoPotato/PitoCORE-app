@@ -9,6 +9,9 @@ import '../ui/icons.dart';
 import '../ui/nav.dart';
 import '../ui/words.dart';
 import 'notices.dart';
+import 'remedies.dart';
+import 'logs.dart';
+import 'ask_codex.dart';
 
 Map<AlertKind, (String, String)> get alertKindNames => {
   AlertKind.agent: (tr('AI'), tr('Claude Code or Codex needs approval or has finished')),
@@ -40,6 +43,7 @@ class AlertsScreen extends StatefulWidget {
 }
 
 class _AlertsScreenState extends State<AlertsScreen> {
+  final _ready = <Live, Future<bool>>{};
   var _tab = 0;
 
   Section _place(Alert alert) => switch (alert.kind) {
@@ -71,7 +75,8 @@ class _AlertsScreenState extends State<AlertsScreen> {
               for (final a in shown)
                 () {
                   final machine = state.machineOf(a.machine);
-                  return Item(
+                  final live = machine == null ? null : state.liveOf(machine);
+                  return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [Item(
                       icon: alertIcon(a.kind),
                       hue: alertHue(a.kind),
                       lit: !a.seen,
@@ -90,7 +95,22 @@ class _AlertsScreenState extends State<AlertsScreen> {
                         } else {
                           enter(context, machine, _place(a));
                         }
-                      });
+                      }),
+                    Padding(padding: const EdgeInsetsDirectional.only(start: 60, bottom: 8), child: Wrap(spacing: 8, runSpacing: 8, children: [
+                    if (live != null && live.core?.has('logs') == true &&
+                        (a.place?.startsWith('docker:') == true || a.place?.startsWith('systemd:') == true))
+                      Act(tr('Logs'), icon: Ico.file, height: 40, onTap: () => openLogs(context, live, service: a.place, at: a.at)),
+                    if (live != null && canAsk(live) && a.place != 'report' && a.id?.startsWith('alert:') == true)
+                      FutureBuilder<bool>(
+                        future: _ready.putIfAbsent(live, () => codexReady(live)),
+                        builder: (_, ready) => ready.data == true && canAsk(live)
+                            ? Act(tr('Ask Codex'), icon: Ico.spark, height: 40, onTap: () => askCodex(context, live, a.id!.substring(6)))
+                            : const SizedBox.shrink(),
+                      ),
+                    if (live != null && a.fix != null && live.core?.has('remedies') == true && live.api.can('control'))
+                      Act(tr('Automatic fixes'), icon: Ico.tune, height: 40, onTap: () => remedies(context, live.api, focus: a.fix)),
+                    ])),
+                  ]);
                 }(),
             ]),
           ]),

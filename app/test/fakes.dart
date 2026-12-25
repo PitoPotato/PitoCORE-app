@@ -58,6 +58,8 @@ class FakeDevice implements Device {
   @override
   Future<void> quit() async {}
   @override
+  Future<void> cancelQuit() async {}
+  @override
   Future<String?> scan() async {
     scans++;
     if (scanProblem case final code?) throw PlatformException(code: code);
@@ -153,13 +155,17 @@ class FakeApi extends Api {
   Future<dynamic> call(String method, String path, {Map<String, String>? query, Object? body, bool ask = true}) async {
     calls.add((method, path, body));
     if (method != 'GET') {
+      if (path == '/logs/redact') return {'text': 'filtered excerpt'};
+      if (path == '/codex/threads') return {'id': 't1'};
       if (path == '/docker/containers/docker%3Arootless%3Awebshop-web/update') return {'id': 'job1'};
       if (path.startsWith('/docker/rootless/')) return {'id': 'job1'};
-      return path == '/agents/start' ? {'agent': 'claude', 'session': r'$2'} : null;
+      return null;
     }
     if (!open && !['/machine', '/services', '/docker'].any(path.startsWith)) throw const ApiError('locked');
     if (path == '/machine/history') return jsonDecode(jsonEncode(history(query!)));
-    if (path.endsWith('/logs')) return {'text': '17:20 GET /trips 200\n17:21 GET /health 200\n17:24 POST /trips 201\n'};
+    if (path.startsWith('/services/') && path.endsWith('/logs')) {
+      return {'text': '17:20 GET /trips 200\n17:21 GET /health 200\n17:24 POST /trips 201\n'};
+    }
     if (path.endsWith('/windows')) {
       return {
         'windows': [
