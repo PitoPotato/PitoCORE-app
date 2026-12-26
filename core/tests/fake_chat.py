@@ -14,6 +14,7 @@ thread = dict(id='one', cwd=root, updatedAt=995, gitInfo={'branch': 'fixture'})
 archived = False
 params = dict(threadId='one', turnId='turn', itemId='item')
 responses = {}
+turn_count = 0
 for line in sys.stdin:
     packet = json.loads(line)
     assert 'jsonrpc' not in packet
@@ -41,25 +42,28 @@ for line in sys.stdin:
         key = p['threadId']
         result = dict(thread=dict(thread, id=key, cwd=root if key == 'one' else str(Path(root).parent)))
     if method == 'thread/turns/list':
-        result = dict(data=[dict(turn, id='foreign', status='completed')])
+        result = dict(data=[dict(turn, id=turn['id'] if turn_count else 'foreign', status='completed')])
     if method == 'thread/name/set':
         thread['name'] = p['name']
     if method in ('thread/archive', 'thread/unarchive'):
         archived = method == 'thread/archive'
     if method in ('thread/start', 'thread/resume', 'turn/start'):
-        assert p['approvalPolicy'] == 'on-request' and p['approvalsReviewer'] == 'user'
+        if p.get('model') == 'reject-fixture':
+            emit(id=packet['id'], error={'code': -32602, 'message': 'Mode rejected by fixture'})
+            continue
         if method != 'turn/start':
-            assert p['sandbox'] == ('read-only' if method == 'thread/start' else 'workspace-write')
             result = dict(thread=thread, model=p.get('model') or 'small',
                           reasoningEffort=(p.get('config') or {}).get('model_reasoning_effort'))
         else:
-            assert p['sandboxPolicy']['type'] == ('workspaceWrite' if p['input'][0]['text'] == 'force' else 'readOnly')
+            turn_count += 1
+            turn = dict(turn, id='turn' if turn_count == 1 else f'turn-{turn_count}')
+            params['turnId'] = turn['id']
             result = dict(turn=turn)
     if method == 'turn/steer':
-        assert p['expectedTurnId'] == 'turn'
+        assert p['expectedTurnId'] == turn['id']
         if p['input'][0]['text'] == 'exit':
             sys.exit()
-        result = dict(turnId='turn')
+        result = dict(turnId=turn['id'])
     if method == 'probe':
         result = responses
     emit(id=packet['id'], result=result)

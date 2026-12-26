@@ -1,5 +1,12 @@
 # Changes
 
+## 0.9.2
+
+- Access, model and reasoning effort each have their own button under the text box of a Codex chat.
+- Codex chats have the approval modes of the Codex app: read only, ask me, approve for me and full access. Full access asks
+  for confirmation and needs terminal permission.
+- Update the app and the core together: a core older than 0.9.2 only offers read only and ask me.
+
 ## 0.9.0
 
 - Choose how the app looks. Four styles for the whole app: water glass, color tiles, one sheet and minimal. Then a layout for

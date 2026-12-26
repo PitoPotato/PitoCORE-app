@@ -327,7 +327,6 @@
  "Edit backup schedule": "Edit jadwal pencadangan",
  "Edit container": "Edit kontainer",
  "Edit schedule": "Edit jadwal",
- "Edit workspace": "Edit ruang kerja",
  "Enable Wake-on-LAN in the BIOS and Windows. Connect an Ethernet cable and send the signal from a machine on the same home network.": "Aktifkan Wake-on-LAN di BIOS dan Windows. Sambungkan kabel Ethernet dan kirim sinyal dari mesin di jaringan rumah yang sama.",
  "End": "Akhiri",
  "End session": "Akhiri sesi",
@@ -1400,7 +1399,6 @@
  "Project folder": "Folder proyek",
  "What should we work on?": "Apa yang akan kita kerjakan?",
  "Ask Codex to do something…": "Minta Codex melakukan sesuatu…",
- "Codex asks before anything beyond this.": "Codex bertanya dulu sebelum melakukan lebih dari ini.",
  "Worked for {time}": "Bekerja selama {time}",
  "Working for {time}": "Sedang bekerja {time}",
  "Codex has a question": "Codex punya pertanyaan",
@@ -1426,7 +1424,6 @@
  "{n} seconds": {
   "other": "{n} detik"
  },
- "Can edit": "Boleh mengubah",
  "Back to {folder}": "Kembali ke {folder}",
  "Peak {value}{unit}": "Puncak {value}{unit}",
  "Back to the layouts of “{style}”": "Kembali ke tata letak “{style}”",
@@ -1503,5 +1500,23 @@
  "Fine-tuning": "Penyesuaian detail",
  "Whole app": "Seluruh aplikasi",
  "Back to the details of “{style}”": "Kembali ke detail “{style}”",
- "Flat cards and clear words, color only where it says something": "Kartu datar dan teks jelas, warna hanya di tempat yang bermakna"
+ "Flat cards and clear words, color only where it says something": "Kartu datar dan teks jelas, warna hanya di tempat yang bermakna",
+ "Effort: {level}": "Penalaran: {level}",
+ "Higher effort thinks longer and uses more of your plan.": "Makin tinggi, makin lama berpikir dan makin banyak kuota terpakai.",
+ "Low": "Rendah",
+ "Medium": "Sedang",
+ "High": "Tinggi",
+ "Very high": "Sangat tinggi",
+ "Maximum": "Maksimum",
+ "Codex reads files. It asks you before anything else.": "Codex hanya membaca file. Hal lain ditanyakan dulu kepada Anda.",
+ "Ask me": "Tanya saya",
+ "Codex edits the project folder. It asks you before anything beyond that.": "Codex mengedit folder proyek. Di luar itu, Anda ditanya dulu.",
+ "Approve for me": "Setujui otomatis",
+ "Like Ask me, but an AI reviewer of Codex approves or denies instead of you.": "Seperti Tanya saya, tetapi peninjau AI Codex yang menyetujui atau menolak.",
+ "Full access": "Akses penuh",
+ "Codex runs anything on the whole machine and never asks.": "Codex menjalankan apa pun di seluruh mesin tanpa bertanya.",
+ "Update the core of this machine for more modes.": "Perbarui core mesin ini untuk mode lainnya.",
+ "Give Codex full access?": "Beri Codex akses penuh?",
+ "Codex can change or delete any file, run any command and use the internet on {machine} without asking you. This stays on for all chats on this machine until you change it.": "Codex dapat mengubah atau menghapus file apa pun, menjalankan perintah apa pun, dan memakai internet di {machine} tanpa bertanya. Ini berlaku untuk semua chat di mesin ini sampai Anda mengubahnya.",
+ "Give full access": "Beri akses penuh"
 }

@@ -51,10 +51,12 @@ class Context(CoreTest):
     async def test_read_only_workspace_and_fallback(self):
         await self.unlock(self.device, self.headers)
         with patch.object(self.core.chat, 'create', AsyncMock(return_value={'id': 'one'})) as start:
-            for access, status in [('ask', 400), ('read', 201)]:
+            for access, status in [('ask', 400), ('auto', 400), ('full', 400), ('read', 201)]:
                 await self.request('POST', '/codex/threads', status, headers=self.headers,
                                    json={'alert': self.id, 'access': access})
-            start.assert_awaited_once_with(dict(access='read', folder=str(self.root)), alert=True)
+            start.assert_awaited_once()
+            self.assertEqual(start.await_args.args[0], dict(access='read', folder=str(self.root)))
+            self.assertTrue(start.await_args.kwargs['alert'])
         self.item['Config']['Labels'][COMPOSE + 'project.working_dir'] = str(self.root.parent)
         with patch.object(Path, 'home', return_value=self.root):
             self.assertEqual(await alert_context.workspace(self.core, self.id), str(self.root))

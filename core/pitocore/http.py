@@ -1137,6 +1137,12 @@ class Core:
     async def codex_threads(self, request):
         return web.json_response(await self.chat.threads(request.query))
 
+    async def codex_authorize(self, request, access, *, files=False):
+        device = await asyncio.to_thread(self.auth.require, request[AUTH_KEY], 'agents', False)
+        permissions = device['permissions']
+        if (access == 'full' and 'terminal' not in permissions) or (files and 'files' not in permissions):
+            raise ApiError(403, 'not_permitted', 'This device does not have that permission')
+
     async def codex_new(self, request):
         result = None
         try:
@@ -1147,8 +1153,7 @@ class Core:
                 if set(data) != {'alert', 'access'} or data['access'] != 'read':
                     raise bad('Alert conversations start read-only')
                 data = dict(folder=await alert_context.workspace(self, data['alert']), access='read')
-                await asyncio.to_thread(self.auth.require, request[AUTH_KEY], 'agents', False)
-            result = await self.chat.create(data, alert=alert)
+            result = await self.chat.create(data, partial(self.codex_authorize, request), alert=alert)
         finally:
             await asyncio.to_thread(self.state.audit, request[DEVICE], 'codex.start',
                                     result['id'] if result else None, 'ok' if result else 'failed')
@@ -1172,12 +1177,7 @@ class Core:
         async with self.audit(request, 'codex.message', key):
             data = await body(request, strict=True)
 
-            async def check():
-                await asyncio.to_thread(self.auth.require, request[AUTH_KEY], 'agents', False)
-                if data.get('files'):
-                    await asyncio.to_thread(self.auth.require, request[AUTH_KEY], 'files', False)
-
-            await check()
+            check = partial(self.codex_authorize, request, files=bool(data.get('files')))
             await self.chat.message(key, data, check)
         return web.Response(status=204)
 

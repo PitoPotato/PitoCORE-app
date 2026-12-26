@@ -64,7 +64,7 @@ class _ShowApi extends FakeApi {
   _ShowApi(super.machine, super.device) {
     final pc = this.machine.id == _pc.id;
     final info = answers['/machine']! as Json;
-    info['core'] = {'version': '0.9.0', 'platform': pc ? 'windows' : 'linux', 'features': ['docker', 'agents', 'jobs', 'group', 'alert_events', 'codex_chat', 'claude_remote', 'ai_usage', 'projects']};
+    info['core'] = {'version': '0.9.0', 'platform': pc ? 'windows' : 'linux', 'features': ['docker', 'agents', 'jobs', 'group', 'alert_events', 'codex_chat', 'claude_remote', 'ai_usage', 'projects', 'codex_access']};
     answers.addAll(_chat);
     if (pc) {
       info

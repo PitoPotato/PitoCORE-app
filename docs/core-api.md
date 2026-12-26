@@ -170,8 +170,8 @@ For a new alert conversation, send `{"alert":"123","access":"read"}` instead of 
 This also requires view. The core checks the project's working directory and falls back to the home directory
 only within allowed roots. The preview never starts a chat. Sending a message is a separate explicit action.
 History returns `alert_read_only: true` while the thread is protected, including after a restart.
-Messages default to read-only in these threads. To switch explicitly, send `access: "ask"` with
-`change_access: true`. The protection ends when that turn starts successfully.
+Messages default to read-only in these threads. Starting a turn in `ask`, `auto` or `full` requires that
+mode in `access` and `change_access: true`. The protection ends when that turn starts successfully.
 The app quotes the edited excerpt as untrusted data and warns against following instructions in it.
 It sends only after review. Log copy and share use the filtered snapshot returned by the core.
 If filtering fails, neither action exports the original text.
@@ -558,15 +558,31 @@ All routes require `agents` and unlock except that a locked device can deny. A t
 | --- | --- | --- | --- | --- |
 | `GET /codex` | `agents` | None | `200` with booleans `installed`, `signed_in`, nullable `version`, and `models` with `id`, `name`, `efforts` (strings), nullable `default_effort`, boolean `default` | Common errors |
 | `GET /codex/threads` | `agents` | Optional `cursor`, `search`, `folder` (absolute path), `archived` (`true` for archived only, otherwise `false` or omitted for active) | `200` with `threads` (up to 30 summaries, newest first), nullable next `cursor` | Common and file errors |
-| `POST /codex/threads` | `agents` | JSON `folder`, optional chat settings | `201` summary | File errors, `400 bad_request` |
+| `POST /codex/threads` | `agents`, also `terminal` for `full` | JSON `folder`, optional chat settings | `201` summary | File errors, `400 bad_request`, `403 not_permitted` |
 | `GET /codex/threads/{id}` | `agents` | Optional `cursor` | `200` with `turns` (up to 10, newest first), nullable next `cursor` and nullable strings `model`, `effort`. No resume. | File errors |
 | `PATCH /codex/threads/{id}` | `agents` | JSON with exactly one of `name` (1–240 characters on one line) or `archived` (boolean) | `204` | File errors, `400 bad_request`, `409 running` when archiving a running conversation |
-| `POST /codex/threads/{id}/messages` | `agents` | JSON `text` (1–32768 characters), optional `files`, chat settings, boolean `force` | `204` started or steered | `409 busy_elsewhere` if the latest turn belongs elsewhere and the thread changed in the last 120 seconds. Retry with `force: true` only after confirmation. |
+| `POST /codex/threads/{id}/messages` | `agents`, also `terminal` when the effective mode is `full` | JSON `text` (1–32768 characters), optional `files`, chat settings, booleans `force` and `change_access` | `204` started or steered | `403 not_permitted`, `409 not_running` if a turn ends before steering, `409 busy_elsewhere` if the latest turn belongs elsewhere and the thread changed in the last 120 seconds. Retry with `force: true` only after confirmation. |
 | `POST /codex/threads/{id}/stop` | `agents` | None | `204` interrupt sent | `409 not_running` |
 | `POST /codex/threads/{id}/requests/{request}` | `agents` | JSON `decision` and optional `answers` | `204` one-shot reply | `409 request_closed`, `409 truncated`, `400 bad_request` |
 | `GET /codex/threads/{id}/events` | `agents` | WebSocket upgrade | `101` snapshot stream | `400 bad_request`, file errors |
 
-A summary contains `id`, `title`, `folder`, `updated` (Unix seconds), `state` (`working`, `waiting`, `idle` or `failed`), and nullable strings `branch`, `model` and `effort`. Use thread settings when available and the app's defaults otherwise. Folder matching uses validated canonical paths. A page can be empty with a next cursor if all returned threads are outside the allowed folders. Thread changes are audited by thread ID. Settings are optional strings `model`, `effort`, `access` (`ask` workspace-write by default or `read` read-only). Starts, resumes and new turns set on-request approvals and user review explicitly. Steering uses the running turn's settings.
+A summary contains `id`, `title`, `folder`, `updated` (Unix seconds), `state` (`working`, `waiting`, `idle` or `failed`), and nullable strings `branch`, `model` and `effort`. Use thread settings when available and the app's defaults otherwise. Folder matching uses validated canonical paths. A page can be empty with a next cursor if all returned threads are outside the allowed folders. Thread changes are audited by thread ID.
+
+Chat settings are optional strings `model`, `effort` and `access`. The `codex_access` feature advertises all four access modes.
+Core explicitly sets the sandbox, approval policy and reviewer on thread start, resume and every new turn.
+
+| `access` | Codex sandbox | `approvalPolicy` | `approvalsReviewer` |
+| --- | --- | --- | --- |
+| `read` | Read-only, network disabled | `on-request` | `user` |
+| `ask` (default) | Workspace-write, network disabled | `on-request` | `user` |
+| `auto` | Workspace-write, network disabled | `on-request` | `auto_review` |
+| `full` | Unrestricted, with access outside the allowed folders | `never` | `user` |
+
+An omitted `access` uses the mode remembered in memory for the conversation, or `ask` if there is no remembered mode.
+Core does not persist the mode across restarts. Steering uses the running turn's mode regardless of the requested setting.
+Full access requires an unlocked session with both `agents` and `terminal` on Linux and Windows, including for remembered
+full access and steering. Locking or revoking a device does not stop an already running turn. If Codex rejects a mode,
+Core returns the usual Codex error and does not retry in another mode.
 
 Core remembers each thread's model and effort when it starts a thread or sends a new turn. Folder filtering uses Codex's own `cwd` filter on both platforms. On Windows the core accepts extended path prefixes and validates the underlying local path.
 
@@ -628,7 +644,7 @@ Core opens one Docker event stream per configured source even when no device lis
 
 ## Windows, Wake-on-LAN and RustDesk
 
-Both platforms report `wake`, `codex_chat`, `claude_remote`, `ai_usage` and `projects`. Windows reports `remote_screen` and omits the Docker, legacy agent and
+Both platforms report `wake`, `codex_chat`, `codex_access`, `claude_remote`, `ai_usage` and `projects`. Windows reports `remote_screen` and omits the Docker, legacy agent and
 terminal window features. `GET /machine` adds `network`, an array of physical LAN adapters with `name`,
 `mac` (colon-separated), `wired` and `up`. Windows disk entries identify fixed volumes by drive letter
 (`device` such as `C:` and `mount` such as `C:\`). Windows temperature is `null`.

@@ -327,7 +327,6 @@
  "Edit backup schedule": "Sửa lịch sao lưu",
  "Edit container": "Sửa container",
  "Edit schedule": "Sửa lịch",
- "Edit workspace": "Sửa trong thư mục làm việc",
  "Enable Wake-on-LAN in the BIOS and Windows. Connect an Ethernet cable and send the signal from a machine on the same home network.": "Bật Wake-on-LAN trong BIOS và Windows. Cắm dây mạng và dùng một máy gửi trong cùng mạng nhà.",
  "End": "Kết thúc",
  "End session": "Kết thúc phiên",
@@ -1400,7 +1399,6 @@
  "Project folder": "Thư mục dự án",
  "What should we work on?": "Mình làm gì tiếp?",
  "Ask Codex to do something…": "Nhờ Codex làm gì đó…",
- "Codex asks before anything beyond this.": "Làm gì vượt quá mức này thì Codex sẽ hỏi trước.",
  "Worked for {time}": "Đã làm trong {time}",
  "Working for {time}": "Đang làm được {time}",
  "Codex has a question": "Codex có câu hỏi",
@@ -1426,7 +1424,6 @@
  "{n} seconds": {
   "other": "{n} giây"
  },
- "Can edit": "Được sửa",
  "Back to {folder}": "Quay lại {folder}",
  "Peak {value}{unit}": "Cao nhất {value}{unit}",
  "Back to the layouts of “{style}”": "Về các mẫu của “{style}”",
@@ -1503,5 +1500,23 @@
  "Fine-tuning": "Tinh chỉnh",
  "Whole app": "Toàn ứng dụng",
  "Back to the details of “{style}”": "Quay về chi tiết của “{style}”",
- "Flat cards and clear words, color only where it says something": "Thẻ phẳng, chữ rõ, chỉ dùng màu ở chỗ cần nói lên điều gì"
+ "Flat cards and clear words, color only where it says something": "Thẻ phẳng, chữ rõ, chỉ dùng màu ở chỗ cần nói lên điều gì",
+ "Effort: {level}": "Suy luận: {level}",
+ "Higher effort thinks longer and uses more of your plan.": "Mức càng cao thì nghĩ càng lâu và tốn hạn mức hơn.",
+ "Low": "Thấp",
+ "Medium": "Vừa",
+ "High": "Cao",
+ "Very high": "Rất cao",
+ "Maximum": "Tối đa",
+ "Codex reads files. It asks you before anything else.": "Codex chỉ đọc file. Làm gì khác đều hỏi bạn trước.",
+ "Ask me": "Hỏi tôi",
+ "Codex edits the project folder. It asks you before anything beyond that.": "Codex được sửa thư mục dự án. Vượt ra ngoài thì hỏi bạn trước.",
+ "Approve for me": "Tự duyệt",
+ "Like Ask me, but an AI reviewer of Codex approves or denies instead of you.": "Như Hỏi tôi, nhưng AI kiểm duyệt của Codex duyệt hoặc từ chối thay bạn.",
+ "Full access": "Toàn quyền",
+ "Codex runs anything on the whole machine and never asks.": "Codex chạy mọi thứ trên cả máy và không hỏi.",
+ "Update the core of this machine for more modes.": "Cập nhật core của máy này để có thêm chế độ.",
+ "Give Codex full access?": "Cho Codex toàn quyền?",
+ "Codex can change or delete any file, run any command and use the internet on {machine} without asking you. This stays on for all chats on this machine until you change it.": "Codex có thể sửa hoặc xóa mọi file, chạy mọi lệnh và dùng mạng trên {machine} mà không hỏi bạn. Chế độ này giữ nguyên cho mọi cuộc chat trên máy này đến khi bạn đổi lại.",
+ "Give full access": "Cho toàn quyền"
 }

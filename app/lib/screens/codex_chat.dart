@@ -373,7 +373,7 @@ class _ComposerState extends State<Composer> {
     if (_busy || !widget.connected || text.trim().isEmpty && _files.isEmpty) return;
     final body = {
       ...settings,
-      if (widget.alertReadOnly && _changeAccess && settings['access'] == 'ask') 'change_access': true,
+      if (widget.alertReadOnly && _changeAccess && settings['access'] != 'read') 'change_access': true,
       'text': text.trim().isEmpty ? _files.map(baseName).join('\n') : text,
       if (_files.isNotEmpty) 'files': [..._files],
     };
@@ -400,48 +400,40 @@ class _ComposerState extends State<Composer> {
     return KeyEventResult.handled;
   }
 
-  /// The model and how long it thinks, on one sheet.
-  Future<void> _chooseModel(Json settings, void Function(Json settings) save) => sheet<void>(
-    context,
-    title: tr('Model'),
-    builder: (context) => StatefulBuilder(
-      builder: (context, redraw) {
-        final model = widget.models.where((m) => m['id'] == settings['model']).firstOrNull;
-        final efforts = (model?['efforts'] as List? ?? const []).cast<String>();
-        void set(String key, String value) {
-          redraw(() {
-            settings[key] = value;
-            if (key == 'model') {
-              final next = widget.models.firstWhere((m) => m['id'] == value);
-              if (!(next['efforts'] as List).contains(settings['effort'])) {
-                settings['effort'] = next['default_effort'] ?? (next['efforts'] as List).firstOrNull;
-              }
-            }
-          });
-          save(settings);
-        }
+  /// What Codex may do and who approves the rest. Full access is as strong as a terminal, so it needs that permission.
+  List<(String, String, String, Ico)> _modes() => [
+    ('read', tr('Read only'), tr('Codex reads files. It asks you before anything else.'), Ico.lock),
+    ('ask', tr('Ask me'), tr('Codex edits the project folder. It asks you before anything beyond that.'), Ico.edit),
+    if (live.core?.has('codex_access') ?? false) ...[
+      ('auto', tr('Approve for me'), tr('Like Ask me, but an AI reviewer of Codex approves or denies instead of you.'), Ico.check),
+      if (api.can('terminal'))
+        ('full', tr('Full access'), tr('Codex runs anything on the whole machine and never asks.'), Ico.warning),
+    ],
+  ];
 
-        Widget line(String key, String value, String text) => Item(
-          title: text,
-          chosen: settings[key] == value,
-          end: settings[key] == value ? const Icn(Ico.check) : null,
-          onTap: () => set(key, value),
-        );
-        return Column(
+  /// One setting on a sheet of its own, with what is in use marked.
+  Future<String?> _choose(String title, Object? now, List<(String, String, String?, Ico?)> choices, {String? note}) =>
+      sheet<String>(
+        context,
+        title: title,
+        builder: (context) => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            for (final m in widget.models) line('model', m['id'] as String, m['name'] as String),
-            if (efforts.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(10, 16, 10, 6),
-                child: Text(tr('Reasoning effort'), style: heading),
+            for (final (value, text, detail, icon) in choices)
+              Item(
+                icon: icon,
+                title: text,
+                detail: detail,
+                lines: 2,
+                chosen: value == now,
+                end: value == now ? const Icn(Ico.check) : null,
+                onTap: () => Navigator.pop(context, value),
               ),
-            for (final e in efforts) line('effort', e, e),
+            if (note != null)
+              Padding(padding: const EdgeInsets.fromLTRB(10, 10, 10, 4), child: Text(note, style: small)),
           ],
-        );
-      },
-    ),
-  );
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -457,10 +449,119 @@ class _ComposerState extends State<Composer> {
     final thinking = _picked ? prefs['effort'] : widget.effort ?? prefs['effort'];
     final effort = efforts.contains(thinking) ? thinking : model?['default_effort'] ?? efforts.firstOrNull;
     final protected = widget.alertReadOnly && !_changeAccess;
-    final access = protected || prefs['access'] == 'read' ? 'read' : 'ask';
+    final modes = _modes();
+    // A mode this machine does not offer falls back to asking.
+    final access = protected ? 'read' : modes.map((m) => m.$1).firstWhere((m) => m == prefs['access'], orElse: () => 'ask');
+    final mode = modes.firstWhere((m) => m.$1 == access);
     final settings = <String, dynamic>{'model': ?model?['id'], 'effort': ?effort, 'access': access};
     final empty = _text.text.trim().isEmpty && _files.isEmpty, stop = empty ? widget.stop : null;
     const quiet = TextStyle(fontSize: 13, height: 1.35);
+    void keep(Object? model, Object? effort) {
+      app.saveChatSettings(machine, {...prefs, 'model': ?model, 'effort': ?effort});
+      if (mounted) setState(() => _picked = true);
+    }
+
+    Widget chip(String label, String text, Future<void> Function() onTap, {Ico? icon, Color? tint}) => Semantics(
+      label: label,
+      child: Flat(text, icon: icon, after: Ico.swap, height: 36, tint: tint, style: quiet, onTap: onTap),
+    );
+    final chips = Wrap(
+      spacing: 5,
+      runSpacing: 5,
+      children: [
+        chip(
+          tr('Access'),
+          mode.$2,
+          () async {
+            final value = await _choose(
+              tr('Access'),
+              access,
+              modes,
+              note: live.core?.has('codex_access') ?? true ? null : tr('Update the core of this machine for more modes.'),
+            );
+            if (value == null || value == access || !mounted || !context.mounted) return;
+            if (value == 'full' &&
+                !await confirm(
+                  context,
+                  tr('Give Codex full access?'),
+                  tr(
+                    'Codex can change or delete any file, run any command and use the internet on {machine} without asking you. This stays on for all chats on this machine until you change it.',
+                    {'machine': api.machine.name},
+                  ),
+                  tr('Give full access'),
+                )) {
+              return;
+            }
+            if (!mounted) return;
+            setState(() => _changeAccess = value != 'read');
+            app.saveChatSettings(machine, {...prefs, 'access': value});
+          },
+          icon: wide(context) || access == 'full' ? mode.$4 : null,
+          tint: access == 'full' ? const Color(0x66d9622b) : null,
+        ),
+        if (model != null)
+          chip(tr('Model'), '${model['name']}'.replaceFirst('GPT-', ''), () async {
+            final value = await _choose(tr('Model'), model['id'], [
+              for (final m in models) (m['id'] as String, m['name'] as String, null, null),
+            ]);
+            final next = models.where((m) => m['id'] == value).firstOrNull;
+            if (next == null) return;
+            final levels = next['efforts'] as List;
+            keep(value, levels.contains(effort) ? effort : next['default_effort'] ?? levels.firstOrNull);
+          }),
+        if (effort != null)
+          chip(tr('Reasoning effort'), tr('Effort: {level}', {'level': _level('$effort')}), () async {
+            final value = await _choose(tr('Reasoning effort'), effort, [
+              for (final e in efforts) (e, _level(e), null, null),
+            ], note: tr('Higher effort thinks longer and uses more of your plan.'));
+            if (value != null) keep(model?['id'], value);
+          }),
+      ],
+    );
+    final field = Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (_, event) => _key(event, settings),
+      child: TextField(
+        controller: _text,
+        minLines: 1,
+        maxLines: 8,
+        autocorrect: false,
+        textCapitalization: TextCapitalization.sentences,
+        style: const TextStyle(fontSize: 15, height: 1.45, color: Colors.white),
+        decoration: InputDecoration(
+          border: InputBorder.none,
+          isDense: true,
+          contentPadding: const EdgeInsets.fromLTRB(12, 11, 12, 9),
+          hintText: widget.hint,
+          hintStyle: const TextStyle(color: Color(0xffa3a3a3)),
+        ),
+        onChanged: (text) => setState(() => live.drafts[widget.id] = text),
+      ),
+    );
+    final attach = api.can('files') && (!live.windows || api.can('control'))
+        ? Quiet(Ico.plus, label: tr('Send a file or image'), onTap: _busy ? null : _attach)
+        : null;
+    final send = Tap(
+      label: stop != null ? tr('Stop') : (_busy ? tr('Sending…') : tr('Send')),
+      radius: 20,
+      onTap: !widget.connected || _busy
+          ? null
+          : stop != null
+          ? () => attempt(context, stop)
+          : empty
+          ? null
+          : () => _send(settings),
+      child: Padding(
+        padding: const EdgeInsets.all(3),
+        child: Container(
+          width: 38,
+          height: 38,
+          decoration: BoxDecoration(color: Agent.codex.fill, shape: BoxShape.circle),
+          child: Center(child: Icn(stop != null ? Ico.stop : Ico.up, size: 19, color: Agent.codex.ink)),
+        ),
+      ),
+    );
     return Container(
       padding: const EdgeInsets.fromLTRB(6, 4, 6, 6),
       decoration: BoxDecoration(
@@ -489,106 +590,25 @@ class _ComposerState extends State<Composer> {
                 ],
               ),
             ),
-          Focus(
-            canRequestFocus: false,
-            skipTraversal: true,
-            onKeyEvent: (_, event) => _key(event, settings),
-            child: TextField(
-              controller: _text,
-              minLines: 1,
-              maxLines: 8,
-              autocorrect: false,
-              textCapitalization: TextCapitalization.sentences,
-              style: const TextStyle(fontSize: 15, height: 1.45, color: Colors.white),
-              decoration: InputDecoration(
-                border: InputBorder.none,
-                isDense: true,
-                contentPadding: const EdgeInsets.fromLTRB(12, 11, 12, 9),
-                hintText: widget.hint,
-                hintStyle: const TextStyle(color: Color(0xffa3a3a3)),
-              ),
-              onChanged: (text) => setState(() => live.drafts[widget.id] = text),
-            ),
-          ),
-          Row(
-            children: [
-              if (api.can('files') && (!live.windows || api.can('control')))
-                Quiet(Ico.plus, label: tr('Send a file or image'), onTap: _busy ? null : _attach),
-              Expanded(
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-              Flexible(
-                flex: 5,
-                child: Semantics(
-                  label: tr('Access'),
-                  child: Flat(
-                    access == 'read' ? tr('Read only') : tr('Can edit'),
-                    icon: access == 'read' ? Ico.lock : Ico.edit,
-                    height: 38,
-                    tint: Colors.transparent,
-                    style: quiet,
-                    onTap: () async {
-                      final value = await choose(context, tr('Access'), [
-                        ('read', tr('Read only'), Ico.lock),
-                        ('ask', tr('Edit workspace'), Ico.edit),
-                      ], note: tr('Codex asks before anything beyond this.'));
-                      if (value == null || !mounted) return;
-                      setState(() => _changeAccess = value == 'ask');
-                      app.saveChatSettings(machine, {...prefs, 'access': value});
-                    },
-                  ),
-                ),
-              ),
-              if (model != null)
-                Flexible(
-                  flex: 6,
-                  child: Semantics(
-                    label: tr('Model'),
-                    child: Flat(
-                      ['${model['name']}'.replaceFirst('GPT-', ''), ?effort].join(' · '),
-                      height: 38,
-                      tint: Colors.transparent,
-                      style: quiet,
-                      onTap: () => _chooseModel({...settings}, (next) {
-                        app.saveChatSettings(machine, {
-                          ...prefs,
-                          'model': ?next['model'],
-                          'effort': ?next['effort'],
-                        });
-                        if (mounted) setState(() => _picked = true);
-                      }),
-                    ),
-                  ),
-                ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 4),
-              Tap(
-                label: stop != null ? tr('Stop') : (_busy ? tr('Sending…') : tr('Send')),
-                radius: 20,
-                onTap: !widget.connected || _busy
-                    ? null
-                    : stop != null
-                    ? () => attempt(context, stop)
-                    : empty
-                    ? null
-                    : () => _send(settings),
-                child: Padding(
-                  padding: const EdgeInsets.all(3),
-                  child: Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(color: Agent.codex.fill, shape: BoxShape.circle),
-                    child: Center(child: Icn(stop != null ? Ico.stop : Ico.up, size: 19, color: Agent.codex.ink)),
-                  ),
-                ),
-              ),
-            ],
-          ),
+          if (wide(context)) ...[
+            field,
+            Row(children: [?attach, Expanded(child: chips), const SizedBox(width: 4), send]),
+          ] else ...[
+            Row(crossAxisAlignment: CrossAxisAlignment.end, children: [?attach, Expanded(child: field), send]),
+            Padding(padding: const EdgeInsets.fromLTRB(2, 4, 0, 2), child: chips),
+          ],
         ],
       ),
     );
   }
 }
+
+/// Codex names its levels in lower case and may add more.
+String _level(String name) => switch (name) {
+  'low' => tr('Low'),
+  'medium' => tr('Medium'),
+  'high' => tr('High'),
+  'xhigh' => tr('Very high'),
+  'max' => tr('Maximum'),
+  _ => name.isEmpty ? name : name[0].toUpperCase() + name.substring(1),
+};

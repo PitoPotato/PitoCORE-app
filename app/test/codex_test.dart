@@ -36,7 +36,7 @@ class _Api extends FakeApi {
     (answers['/machine'] as Json)['core'] = {
       'platform': 'windows',
       'version': 'test',
-      'features': ['codex_chat', 'claude_remote', 'alert_context'],
+      'features': ['codex_chat', 'claude_remote', 'alert_context', 'codex_access'],
     };
     answers.addAll({
       '/codex': {
@@ -163,7 +163,7 @@ void main() {
     await tester.ensureVisible(find.text('Read only'));
     await tester.tap(find.text('Read only'));
     await settle(tester);
-    await tester.tap(find.text('Edit workspace'));
+    await tester.tap(find.text('Ask me'));
     await settle(tester);
     await tester.enterText(find.byType(TextField), 'Make a change');
     await tester.pump();
@@ -381,6 +381,78 @@ void main() {
     await nav.back();
     await settle(tester);
     expect(nav.room, isNull);
+    await finish(tester, state);
+  });
+
+  testWidgets('access, model and effort are apart and go with the next message', (tester) async {
+    await start(tester);
+    expect(find.text('Ask me'), findsOneWidget);
+    expect(find.text('Test model'), findsOneWidget);
+    await tester.tap(find.text('Effort: Low'));
+    await settle(tester);
+    await tester.tap(find.text('High'));
+    await settle(tester);
+    expect(find.text('Effort: High'), findsOneWidget);
+    await tester.tap(find.text('Ask me'));
+    await settle(tester);
+    await tester.tap(find.text('Read only'));
+    await settle(tester);
+    await tester.enterText(find.byType(TextField), 'Look');
+    await tester.pump();
+    await tester.tap(find.bySemanticsLabel('Send'));
+    await settle(tester);
+    expect(api.calls.singleWhere((c) => c.$2 == '$_path/messages').$3, {
+      'model': 'm1',
+      'effort': 'high',
+      'access': 'read',
+      'text': 'Look',
+    });
+    await finish(tester, state);
+  });
+
+  testWidgets('full access asks first', (tester) async {
+    await start(tester);
+    Future<void> pick(String now, String next) async {
+      await tester.tap(find.text(now));
+      await settle(tester);
+      await tester.tap(find.text(next));
+      await settle(tester);
+    }
+
+    Future<Object?> sent(String text) async {
+      await tester.enterText(find.byType(TextField), text);
+      await tester.pump();
+      await tester.tap(find.bySemanticsLabel('Send'));
+      await settle(tester);
+      return (api.calls.lastWhere((c) => c.$2 == '$_path/messages').$3 as Json)['access'];
+    }
+
+    await pick('Ask me', 'Approve for me');
+    expect(await sent('One'), 'auto');
+    await pick('Approve for me', 'Full access');
+    await tester.tap(find.text('Never mind'));
+    await settle(tester);
+    expect(await sent('Two'), 'auto');
+    await pick('Approve for me', 'Full access');
+    await tester.tap(find.text('Give full access'));
+    await settle(tester);
+    expect(await sent('Three'), 'full');
+    await finish(tester, state);
+  });
+
+  testWidgets('an older core never gets a mode it does not know', (tester) async {
+    await start(tester, prepare: () {
+      ((api.answers['/machine'] as Json)['core'] as Json)['features'] = ['codex_chat', 'claude_remote'];
+    });
+    state.saveChatSettings(machine.id, {'access': 'full'});
+    await settle(tester);
+    await tester.tap(find.text('Ask me'));
+    await settle(tester);
+    expect(find.text('Full access'), findsNothing);
+    expect(find.text('Approve for me'), findsNothing);
+    expect(find.text('Update the core of this machine for more modes.'), findsOneWidget);
+    await tester.tapAt(const Offset(5, 5));
+    await settle(tester);
     await finish(tester, state);
   });
 

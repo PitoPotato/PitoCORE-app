@@ -14,6 +14,7 @@ ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,127}')
 IDLE = 1800
 SEND_TIMEOUT = 3
 FRAMES = 64
+ACCESS = ('read', 'ask', 'auto', 'full')
 
 
 def folder(files, raw):
@@ -58,7 +59,7 @@ def inputs(files, data):
 
 
 def options(data, allowed):
-    if data.keys() - {'access', 'model', 'effort'} - allowed or data.get('access', 'ask') not in ('ask', 'read'):
+    if data.keys() - {'access', 'model', 'effort'} - allowed or data.get('access', 'ask') not in ACCESS:
         raise bad('Invalid chat settings')
     if 'force' in data and type(data['force']) is not bool:
         raise bad('force must be a boolean')
@@ -68,19 +69,29 @@ def options(data, allowed):
 
 
 def policy(path, settings, message=False):
-    read = settings.get('access', 'ask') == 'read'
-    args = dict(cwd=path, approvalPolicy='on-request', approvalsReviewer='user')
+    access = settings.get('access', 'ask')
+    args = dict(cwd=path, approvalPolicy='never' if access == 'full' else 'on-request',
+                approvalsReviewer='auto_review' if access == 'auto' else 'user')
     if settings.get('model'):
         args['model'] = settings['model']
     if message:
-        args['sandboxPolicy'] = (dict(type='readOnly', networkAccess=False) if read else
-                                 dict(type='workspaceWrite', networkAccess=False, writableRoots=[path]))
+        if access == 'full':
+            args['sandboxPolicy'] = dict(type='dangerFullAccess')
+        elif access == 'read':
+            args['sandboxPolicy'] = dict(type='readOnly', networkAccess=False)
+        else:
+            args['sandboxPolicy'] = dict(type='workspaceWrite', networkAccess=False, writableRoots=[path])
         if settings.get('effort'):
             args['effort'] = settings['effort']
     else:
-        args['sandbox'] = 'read-only' if read else 'workspace-write'
+        args['sandbox'] = {'read': 'read-only', 'full': 'danger-full-access'}.get(access, 'workspace-write')
+        config = {}
+        if access in ('ask', 'auto'):
+            config['sandbox_workspace_write'] = {'network_access': False}
         if settings.get('effort'):
-            args['config'] = {'model_reasoning_effort': settings['effort']}
+            config['model_reasoning_effort'] = settings['effort']
+        if config:
+            args['config'] = config
     return args
 
 
@@ -356,11 +367,14 @@ class CodexChat:
             rows = [row for row in rows if row['folder'] == path]
         return dict(threads=rows, cursor=page.get('nextCursor'))
 
-    async def create(self, data, *, alert=False):
+    async def create(self, data, authorize, *, alert=False):
         options(data, {'folder'})
+        access = data.get('access', 'ask')
         path = await asyncio.to_thread(folder, self.files, data.get('folder'))
         async with self.lock:
+            await authorize(access)
             await self.ready()
+            await authorize(access)
             result = await self.rpc.call('thread/start', policy(path, data))
             summary = await asyncio.to_thread(self.summary, result['thread'])
             if summary['folder'] != path or not ID.fullmatch(summary['id']):
@@ -434,36 +448,45 @@ class CodexChat:
 
     async def message(self, key, data, authorize):
         options(data, {'text', 'files', 'force', 'change_access'})
-        if 'change_access' in data and (data['change_access'] is not True or data.get('access') != 'ask'):
+        if 'change_access' in data and (data['change_access'] is not True
+                                        or data.get('access') not in ('ask', 'auto', 'full')):
             raise bad('Invalid access change')
-        content = await asyncio.to_thread(inputs, self.files, data)
         async with self.lock:
+            current = self.rooms.get(key)
+            running = current.turn if current else None
+            remembered = current.settings.get('access', 'ask') if current else 'ask'
+            access = remembered if running else data.get('access', remembered)
+            protected = not running and await self.alert_read_only(key)
+            if protected and not data.get('change_access'):
+                if data.get('access', 'read') != 'read':
+                    raise bad('Change access in this chat first')
+                access = 'read'
+            await authorize(access)
+            content = await asyncio.to_thread(inputs, self.files, data)
             room, updated = await self.lookup(key)
-            if room.turn:
-                await authorize()
-                await self.rpc.call('turn/steer', dict(threadId=key, expectedTurnId=room.turn, input=content))
+            if running:
+                await authorize(access)
+                if room.turn != running:
+                    raise ApiError(409, 'not_running', 'No running turn')
+                await self.rpc.call('turn/steer', dict(threadId=key, expectedTurnId=running, input=content))
                 return
             if updated > self.state.clock() - 120 and not data.get('force') and not room.new:
                 page = await self.rpc.call('thread/turns/list', dict(threadId=key, limit=1, sortDirection='desc'))
                 recent = page.get('data') or []
                 if recent and (not room.last or recent[0].get('id') != room.last):
                     raise ApiError(409, 'busy_elsewhere', 'This conversation was recently active elsewhere')
-            settings = room.settings | {k: data[k] for k in ('access', 'effort', 'model') if k in data}
+            settings = room.settings | {k: data[k] for k in ('effort', 'model') if k in data}
+            settings['access'] = access
             if 'model' in data and data['model'] != room.settings.get('model') and 'effort' not in data:
                 settings.pop('effort', None)
-            protected = await self.alert_read_only(key)
-            if protected and not data.get('change_access'):
-                if data.get('access') == 'ask':
-                    raise bad('Change access in this chat first')
-                settings['access'] = 'read'
-            await authorize()
             if not room.loaded:
+                await authorize(access)
                 result = await self.rpc.call('thread/resume', dict(threadId=key, **policy(room.path, settings)))
                 if result['thread']['id'] != key or await asyncio.to_thread(
                         codex_folder, self.files, result['thread'].get('cwd')) != room.path:
                     raise ApiError(409, 'changed', 'The thread folder changed')
                 room.loaded = True
-            await authorize()
+            await authorize(access)
             room.starting = True
             try:
                 result = await self.rpc.call('turn/start', dict(threadId=key, input=content,

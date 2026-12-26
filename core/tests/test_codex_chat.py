@@ -16,6 +16,7 @@ from test_core_auth import CoreTest
 codex_rpc_executable = codex_rpc.executable  # The tests below replace it.
 BASE = '/codex/threads'
 THREAD = BASE + '/one'
+CHAT_PERMISSIONS = ('agents', 'view', 'files', 'control')
 
 
 class Chat(CoreTest):
@@ -23,7 +24,7 @@ class Chat(CoreTest):
         await super().asyncSetUp()
         self.core = self.client.server.app[CORE]
         self.chat = self.core.chat
-        self.device = await self.register(('agents', 'view', 'files', 'control'))
+        self.device = await self.register(CHAT_PERMISSIONS)
         self.headers = await self.sign_in(self.device)
         await self.unlock(self.device, self.headers)
         spawn = codex_rpc.spawn
@@ -70,13 +71,116 @@ class Chat(CoreTest):
         await self.request('GET', route, 403, headers=self.headers)
 
     async def test_alert_thread_needs_an_explicit_access_change(self):
-        await self.chat.create(dict(folder=str(self.root), access='read'), alert=True)
-        self.chat.rooms['one'].settings.clear()
-        history = await self.request('GET', THREAD, headers=self.headers)
-        self.assertTrue(history['alert_read_only'])
-        await self.post('/messages', 400, text='hello', access='ask')
-        await self.post('/messages', text='force', access='ask', change_access=True)
-        self.assertFalse(await self.chat.alert_read_only('one'))
+        await self.chat.create(dict(folder=str(self.root), access='read'), AsyncMock(), alert=True)
+        room = self.chat.rooms['one']
+        room.settings.clear()
+        self.state.allow(self.device, (*CHAT_PERMISSIONS, 'terminal'))
+        for access in ('ask', 'auto', 'full'):
+            with self.subTest(access=access):
+                history = await self.request('GET', THREAD, headers=self.headers)
+                self.assertTrue(history['alert_read_only'])
+                await self.post('/messages', 400, text='fixture', access=access)
+                await self.post('/messages', text='fixture', access=access, change_access=True)
+                self.assertEqual(room.settings['access'], access)
+                self.assertFalse(await self.chat.alert_read_only('one'))
+                await self.post('/stop')
+                await asyncio.to_thread(self.state.run, "INSERT INTO meta VALUES ('alert_chat:one', 'read')")
+        await self.post('/messages', 400, text='fixture', access='read', change_access=True)
+        await self.post('/messages', text='fixture')
+        self.assertEqual(room.settings['access'], 'read')
+
+    async def test_access_modes_on_start_resume_and_turn(self):
+        self.state.allow(self.device, (*CHAT_PERMISSIONS, 'terminal'))
+        path = str(self.root)
+        workspace = dict(type='workspaceWrite', writableRoots=[path], networkAccess=False)
+        modes = (
+            ('read', 'read-only', dict(type='readOnly', networkAccess=False), 'on-request', 'user'),
+            ('ask', 'workspace-write', workspace, 'on-request', 'user'),
+            ('auto', 'workspace-write', workspace, 'on-request', 'auto_review'),
+            ('full', 'danger-full-access', dict(type='dangerFullAccess'), 'never', 'user'),
+        )
+        with patch.object(self.chat.rpc, 'call', wraps=self.chat.rpc.call) as rpc:
+            for access, sandbox, turn_sandbox, approval, reviewer in modes:
+                with self.subTest(access=access):
+                    choice = {} if access == 'ask' else {'access': access}
+                    common = dict(cwd=path, approvalPolicy=approval, approvalsReviewer=reviewer)
+                    start = dict(common, sandbox=sandbox)
+                    if access in ('auto', 'ask'):
+                        start['config'] = {'sandbox_workspace_write': {'network_access': False}}
+                    await self.request('POST', BASE, 201, headers=self.headers, json={'folder': path, **choice})
+                    self.assertEqual(rpc.await_args.args, ('thread/start', start))
+                    room = self.chat.rooms['one']
+                    room.loaded = False
+                    rpc.reset_mock()
+                    await self.post('/messages', text='fixture', **choice)
+                    self.assertEqual([call.args for call in rpc.await_args_list], [
+                        ('thread/resume', dict(start, threadId='one', model='small')),
+                        ('turn/start', dict(common, threadId='one', model='small', sandboxPolicy=turn_sandbox,
+                                            input=[dict(type='text', text='fixture')])),
+                    ])
+                    await self.post('/stop')
+                    self.assertIsNone(room.turn)
+
+    async def test_full_access_checks_terminal_for_creation_turns_and_steering(self):
+        path = str(self.root)
+        with patch.object(self.chat.rpc, 'call', wraps=self.chat.rpc.call) as rpc:
+            response = await self.request('POST', BASE, 403, headers=self.headers, json={'folder': path, 'access': 'full'})
+            self.assertEqual(response['error']['code'], 'not_permitted')
+            response = await self.post('/messages', 403, text='fixture', access='full')
+            self.assertEqual(response['error']['code'], 'not_permitted')
+            rpc.assert_not_awaited()
+            self.assertIsNone(self.chat.rpc.process)
+
+            self.state.allow(self.device, (*CHAT_PERMISSIONS, 'terminal'))
+            await self.request('POST', BASE, 201, headers=self.headers, json={'folder': path, 'access': 'full'})
+            await self.post('/messages', text='fixture')
+            room = self.chat.rooms['one']
+            self.assertEqual(rpc.await_args.args[1]['sandboxPolicy'], {'type': 'dangerFullAccess'})
+            await self.post('/messages', text='steer', access='ask')
+            self.assertEqual(rpc.await_args.args, ('turn/steer', dict(
+                threadId='one', expectedTurnId=room.turn, input=[dict(type='text', text='steer')])))
+            self.assertEqual(room.settings['access'], 'full')
+
+            self.state.allow(self.device, CHAT_PERMISSIONS)
+            rpc.reset_mock()
+            await self.post('/messages', 403, text='steer', access='read')
+            await self.request('POST', '/auth/lock', 204, headers=self.headers)
+            await self.post('/messages', 403, text='steer')
+            self.assertIsNotNone(room.turn)
+            rpc.assert_not_awaited()
+            await self.unlock(self.device, self.headers)
+            await self.post('/stop')
+            rpc.reset_mock()
+            await self.post('/messages', 403, text='fixture')
+            rpc.assert_not_awaited()
+
+            await self.post('/messages', text='fixture', access='ask')
+            method, params = rpc.await_args.args
+            self.assertEqual(method, 'turn/start')
+            self.assertEqual((params['sandboxPolicy'], params['approvalPolicy'], params['approvalsReviewer']),
+                             (dict(type='workspaceWrite', networkAccess=False, writableRoots=[path]), 'on-request', 'user'))
+            await self.post('/messages', text='steer', access='full')
+            self.assertEqual(rpc.await_args.args[0], 'turn/steer')
+            self.assertEqual(room.settings['access'], 'ask')
+
+    async def test_rechecks_terminal_after_resuming_and_passes_codex_errors_through(self):
+        self.state.allow(self.device, (*CHAT_PERMISSIONS, 'terminal'))
+        rpc = self.chat.rpc.call
+
+        async def remove_terminal(method, params):
+            result = await rpc(method, params)
+            if method == 'thread/resume':
+                self.state.allow(self.device, CHAT_PERMISSIONS)
+            return result
+
+        with patch.object(self.chat.rpc, 'call', side_effect=remove_terminal) as calls:
+            await self.post('/messages', 403, text='fixture', access='full', force=True)
+            self.assertEqual(calls.await_args.args[0], 'thread/resume')
+        with patch.object(self.chat.rpc, 'call', wraps=rpc) as calls:
+            response = await self.post('/messages', 502, text='fixture', access='auto', force=True, model='reject-fixture')
+            self.assertEqual(response['error']['code'], 'codex_error')
+            self.assertEqual([call.args[0] for call in calls.await_args_list], ['thread/read', 'turn/start'])
+            self.assertEqual(calls.await_args.args[1]['approvalsReviewer'], 'auto_review')
 
     async def test_projects_merge_sources_and_forget_names_only(self):
         remote = self.root / 'remote'
@@ -238,13 +342,13 @@ class Chat(CoreTest):
         self.assertEqual([r['id'] for r in page['threads']], ['one'])
         await self.request('GET', BASE + '/outside', 403, headers=self.headers)
         await self.request('POST', BASE, 403, headers=self.headers, json=dict(folder=str(self.root.parent)))
-        await self.request('POST', BASE, 400, headers=self.headers, json=dict(folder=str(self.root), access='full'))
+        await self.request('POST', BASE, 400, headers=self.headers, json=dict(folder=str(self.root), access='invalid'))
         history = await self.request('GET', THREAD, headers=self.headers)
         self.assertEqual(history['turns'][0]['id'], 'foreign')
         room = self.chat.rooms['one']
         self.assertFalse(room.loaded)
         self.assertEqual((await self.post('/messages', 409, text='new'))['error']['code'], 'busy_elsewhere')
-        await self.post('/messages', 400, text='new', access='full')
+        await self.post('/messages', 400, text='new', access='invalid')
         await self.post('/messages', text='force', force=True)
         async with asyncio.timeout(8):
             while not room.pending:

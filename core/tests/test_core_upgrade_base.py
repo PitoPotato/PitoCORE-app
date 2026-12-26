@@ -24,7 +24,8 @@ class UpgradeRoutesTests(CoreTest):
         features = ['alert_events', 'alert_settings', 'alerts', 'group', 'jobs', 'remote_screen', 'updates', 'wake'] if platform == 'windows' else [
             'agents', 'alert_events', 'alert_settings', 'alerts', 'backup_store_client', 'backups', 'docker', 'group', 'image_updates', 'jobs',
             'apps', 'logs', 'remedies', 'terminal_windows', 'updates', 'wake']
-        features = sorted(features + ['ai_usage', 'alert_context', 'diagnostics', 'claude_remote', 'codex_chat', 'projects'])
+        features = sorted(features + ['ai_usage', 'alert_context', 'diagnostics', 'claude_remote',
+                                      'codex_access', 'codex_chat', 'projects'])
         network = [{'name': 'Ethernet', 'mac': '02:00:00:00:00:01', 'wired': True, 'up': True}]
         with patch('pitocore.wake.inventory', return_value=(network, [])):
             self.assertEqual(await self.request('GET', '/machine', headers=view), before | {

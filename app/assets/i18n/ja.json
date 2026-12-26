@@ -327,7 +327,6 @@
  "Edit backup schedule": "バックアップスケジュールの編集",
  "Edit container": "コンテナの編集",
  "Edit schedule": "スケジュールの編集",
- "Edit workspace": "ワークスペースを編集",
  "Enable Wake-on-LAN in the BIOS and Windows. Connect an Ethernet cable and send the signal from a machine on the same home network.": "BIOS と Windows で Wake-on-LAN を有効にしてください。LAN ケーブルを接続し、同じ家庭内ネットワーク上のマシンから信号を送信してください。",
  "End": "終了",
  "End session": "セッションの終了",
@@ -1400,7 +1399,6 @@
  "Project folder": "プロジェクトフォルダー",
  "What should we work on?": "何に取り組みましょうか？",
  "Ask Codex to do something…": "Codex に頼む…",
- "Codex asks before anything beyond this.": "この範囲を超える操作は Codex が事前に確認します。",
  "Worked for {time}": "作業時間 {time}",
  "Working for {time}": "作業中 {time}",
  "Codex has a question": "Codex からの質問",
@@ -1426,7 +1424,6 @@
  "{n} seconds": {
   "other": "{n} 秒"
  },
- "Can edit": "編集可",
  "Back to {folder}": "{folder} に戻る",
  "Peak {value}{unit}": "最大 {value}{unit}",
  "Back to the layouts of “{style}”": "「{style}」のレイアウトに戻す",
@@ -1503,5 +1500,23 @@
  "Fine-tuning": "細かい調整",
  "Whole app": "アプリ全体",
  "Back to the details of “{style}”": "「{style}」の細部に戻す",
- "Flat cards and clear words, color only where it says something": "平らなカードとはっきりした文字、色は意味のある所だけ"
+ "Flat cards and clear words, color only where it says something": "平らなカードとはっきりした文字、色は意味のある所だけ",
+ "Effort: {level}": "推論：{level}",
+ "Higher effort thinks longer and uses more of your plan.": "高いほど長く考え、プランの使用量も増えます。",
+ "Low": "低",
+ "Medium": "中",
+ "High": "高",
+ "Very high": "非常に高い",
+ "Maximum": "最大",
+ "Codex reads files. It asks you before anything else.": "Codex はファイルを読むだけです。それ以外は先に確認します。",
+ "Ask me": "確認する",
+ "Codex edits the project folder. It asks you before anything beyond that.": "Codex はプロジェクトフォルダーを編集します。それ以上は先に確認します。",
+ "Approve for me": "自動承認",
+ "Like Ask me, but an AI reviewer of Codex approves or denies instead of you.": "「確認する」と同じですが、Codex の AI レビュアーが代わりに承認または拒否します。",
+ "Full access": "フルアクセス",
+ "Codex runs anything on the whole machine and never asks.": "Codex はマシン全体で何でも実行し、確認しません。",
+ "Update the core of this machine for more modes.": "このマシンのコアを更新すると、他のモードも使えます。",
+ "Give Codex full access?": "Codex にフルアクセスを許可しますか？",
+ "Codex can change or delete any file, run any command and use the internet on {machine} without asking you. This stays on for all chats on this machine until you change it.": "Codex は {machine} 上で確認なしにファイルの変更や削除、コマンドの実行、インターネットの使用ができます。変更するまで、このマシンのすべてのチャットで有効です。",
+ "Give full access": "フルアクセスを許可"
 }
