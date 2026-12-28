@@ -206,7 +206,7 @@ class Core:
                                                           'backup_restore',
                                                           'backup_store_client',
                                                           'docker_resource_delete', 'docker_submit', 'app_install',
-                                                          'alert_configure', 'remedy_change', 'update_core', 'wake_machine',
+                                                          'alert_configure', 'remedy_change', 'update_core', 'update_windows_app', 'wake_machine',
                                                           'battery_configure'):
                     raise bad('This route does not accept a request body')
             return await handler(request)
@@ -423,15 +423,30 @@ class Core:
 
     async def update_core(self, request):
         await asyncio.to_thread(self.auth.require, request[AUTH_KEY], 'terminal')
-        data = await body(request)
-        fields(data, 'version')
+        data = await body(request, strict=True)
+        fields(data, 'version app')
+        app = data.get('app', False)
+        if not isinstance(app, bool):
+            raise bad('app must be a boolean')
         version = string(data, 'version', 29)
         try:
             update_version(version)
         except ValueError as error:
             raise bad(str(error)) from None
         async with self.audit(request, 'updates.core', version):
-            result = await self.updates.start(version, self.state.machine_id)
+            result = await self.updates.start(version, self.state.machine_id, device=request[DEVICE] if app else None)
+        return web.json_response(result, status=202)
+
+    async def update_windows_app(self, request):
+        await asyncio.to_thread(self.auth.require, request[AUTH_KEY], 'terminal')
+        data = await body(request, strict=True)
+        fields(data, 'version')
+        version = string(data, 'version', 29)
+        try:
+            update_version(version)
+        except ValueError as error:
+            raise bad(str(error)) from None
+        result = await self.updates.start_app(version, request[DEVICE])
         return web.json_response(result, status=202)
 
     async def job(self, request):
@@ -1378,6 +1393,7 @@ ROUTES = (
     ('GET', '/updates', 'view', 'update_list'),
     ('POST', '/updates/check', 'view', 'update_check'),
     ('GET', '/updates/app/{platform:android|windows}', 'view', 'update_app'),
+    ('POST', '/updates/app', 'control', 'update_windows_app'),
     ('POST', '/updates/core', 'control', 'update_core'),
     ('GET', '/jobs/{id:[a-f0-9]{32}}', 'view', 'job'),
     ('GET', '/services', 'view', 'service_list'),
@@ -1543,6 +1559,7 @@ async def close_socket(ws, code):
 async def collect_events(app):
     core = app[CORE]
     await core.alerts.start()
+    await core.updates.app.recover()
     try:
         await core.updates.scan()
     except OSError as error:
@@ -1555,11 +1572,11 @@ async def collect_events(app):
     async def maintain_updates():
         while True:
             results = await asyncio.gather(core.updates.scan(), core.updates.recover_periodic(),
-                                           core.updates.refresh(), return_exceptions=True)
+                                           core.updates.refresh(), core.updates.resume_app(), return_exceptions=True)
             for result in results:
                 if isinstance(result, Exception):
                     log_failure('Update maintenance failed', result)
-            await asyncio.sleep(RECOVERY_SECONDS)
+            await asyncio.sleep(2 if core.updates.app.queued else RECOVERY_SECONDS)
 
     core.auth.on_access_change = core.state.on_revoke = notify
     try:

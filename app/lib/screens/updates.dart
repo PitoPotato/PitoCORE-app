@@ -8,6 +8,8 @@ import '../core/app_state.dart';
 import '../core/app_updates.dart';
 import '../core/i18n.dart';
 import '../core/live.dart';
+import '../core/this_pc.dart';
+import '../core/update_all.dart';
 import '../core/updates.dart';
 import '../ui/common.dart';
 import '../ui/glass.dart';
@@ -39,6 +41,55 @@ Future<void> offerUpdate(BuildContext context, AppRelease release) async {
   if (yes && context.mounted) await installUpdate(context);
 }
 
+/// The versions a machine goes from and to.
+String _offered(Offer offer) => [
+      if (offer.core case final version?)
+        tr('Core {from} to {to}', {'from': offer.live.core!.version, 'to': version}),
+      if (offer.app case final version?)
+        tr('App {from} to {to}', {'from': offer.live.updates!['windows_app']['version'], 'to': version}),
+    ].join('\n');
+
+String _held(Hold? hold) => switch (hold) {
+      Hold.offline => tr('Couldn’t connect'),
+      Hold.old => tr('The core is old and needs a manual update'),
+      Hold.permission => tr('This device needs control and terminal permissions.'),
+      Hold.manual => tr('This machine needs a manual update.'),
+      Hold.updating => tr('Updating…'),
+      null => tr('Up to date'),
+    };
+
+/// Asks once, then updates every chosen machine at the same time and this app after them.
+Future<void> updateMachines(BuildContext context, List<Offer> offers, {required bool self}) async {
+  final state = Scope.read(context), app = state.updates.available;
+  final yes = await confirm(
+    context,
+    tr('Update these machines?'),
+    [
+      for (final offer in offers) '${offer.live.api.machine.name}\n${_offered(offer)}',
+      if (self && app != null)
+        '${tr('This device')}\n${tr('App {from} to {to}', {'from': appVersion, 'to': app.version})}',
+      [
+        tr('Each connection drops for about a minute.'),
+        if (offers.any((offer) => offer.app != null))
+          tr('An open PitoCORE app on a PC closes and opens again. It stays open if something is unsaved.'),
+        if (self) Platform.isAndroid ? _androidAsks : tr('This app restarts last.'),
+      ].join(' '),
+    ].join('\n\n'),
+    tr('Update'),
+  );
+  if (!yes || !context.mounted) return;
+  openUpdates(context);
+  await attempt(context, () => state.updateAll.start([for (final offer in offers) offer.live], self: self));
+}
+
+void openUpdates(BuildContext context) {
+  final nav = NavScope.read(context);
+  nav.go(() {
+    nav.section = Section.settings;
+    nav.settings = updatesPart;
+  });
+}
+
 Widget? updateCard(BuildContext context, List<Live> all) {
   final updates = Scope.of(context).updates, app = updates.available;
   final cores = [
@@ -48,14 +99,16 @@ Widget? updateCard(BuildContext context, List<Live> all) {
       else if (live.updates?['core'] case {'available': final String version})
         tr('{machine} has core {version} available', {'machine': live.api.machine.name, 'version': version}),
   ];
-  if (app == null && cores.isEmpty) return null;
-  void open() {
-    final nav = NavScope.read(context);
-    nav.go(() {
-      nav.section = Section.settings;
-      nav.settings = updatesPart;
-    });
+  final offers = [for (final live in all) Offer(live)];
+  for (final offer in offers) {
+    if (offer.app case final version? when offer.core == null) {
+      cores.add(tr('{machine} has app {version} available', {'machine': offer.live.api.machine.name, 'version': version}));
+    }
   }
+  if (app == null && cores.isEmpty) return null;
+  final ready = [for (final offer in offers) if (offer.ready) offer];
+  final running = Scope.of(context).updateAll.running;
+  void open() => openUpdates(context);
 
   return Block(
     children: [
@@ -68,17 +121,25 @@ Widget? updateCard(BuildContext context, List<Live> all) {
           end: const Icn(Ico.next),
           onTap: open,
         ),
-        const SizedBox(height: 8),
-        _InstallButton(updates),
+        if (ready.isEmpty) ...[const SizedBox(height: 8), _InstallButton(updates)],
       ],
       if (cores.isNotEmpty)
         Item(
           icon: Ico.server,
-          title: tr('Update core'),
+          title: tr('Update machines'),
           detail: cores.join('\n'),
           end: const Icn(Ico.next),
           onTap: open,
         ),
+      if (ready.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        Act(
+          running ? tr('Updating…') : tr('Update all'),
+          icon: Ico.down,
+          primary: true,
+          onTap: running ? null : () => updateMachines(context, ready, self: app != null),
+        ),
+      ],
     ],
   );
 }
@@ -110,6 +171,9 @@ class UpdatesPane extends StatefulWidget {
 class _UpdatesPaneState extends State<UpdatesPane> {
   final _starting = <String>{};
 
+  /// What the person left out of the update of all machines. The empty text is this device.
+  final _left = <String>{};
+
   @override
   void initState() {
     super.initState();
@@ -139,6 +203,98 @@ class _UpdatesPaneState extends State<UpdatesPane> {
       if (mounted) setState(() => _starting.remove(live.api.machine.id));
     }
   }
+
+  Future<void> _updateApp(Live live, String version) async {
+    if (!await confirm(
+      context,
+      tr('Update the app on {machine} to {version}?', {'machine': live.api.machine.name, 'version': version}),
+      tr('An open PitoCORE app on a PC closes and opens again. It stays open if something is unsaved.'),
+      tr('Update'),
+    )) {
+      return;
+    }
+    if (mounted) await attempt(context, () => live.updateApp(version));
+  }
+
+  Widget _all(AppState state, List<Live> all) {
+    final work = state.updateAll, app = state.updates.available, progress = state.updates.progress;
+    final offers = [for (final live in all) Offer(live)];
+    final chosen = [for (final offer in offers) if (offer.ready && !_left.contains(offer.live.api.machine.id)) offer];
+    final self = app != null && !_left.contains('');
+    final everything = self == (app != null) && chosen.length == offers.where((offer) => offer.ready).length;
+
+    Widget row(String id, String name, Ico icon, String detail, {required bool ready, Run? run}) {
+      if (run == null && ready && !work.running) {
+        return SwitchItem(
+          icon: icon,
+          title: name,
+          detail: detail,
+          on: !_left.contains(id),
+          onChange: (on) => setState(() => on ? _left.remove(id) : _left.add(id)),
+        );
+      }
+      return Item(
+        icon: icon,
+        title: name,
+        lines: 2,
+        beat: run?.busy ?? false,
+        detail: detail,
+        end: switch (run?.step) {
+          null => null,
+          Phase.done => const Icn(Ico.check, color: Tint.added),
+          Phase.failed => const Icn(Ico.warning, color: Tint.removed),
+          _ => const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+        },
+      );
+    }
+
+    return Block(
+      title: tr('All machines'),
+      children: [
+        ...ruled([
+          for (final offer in offers)
+            () {
+              final live = offer.live, last = work.runs[live.api.machine.id];
+              final run = !work.running && last?.step == Phase.done && offer.ready ? null : last;
+              return row(live.api.machine.id, live.api.machine.name, live.windows ? Ico.screen : Ico.server,
+                  run == null ? (offer.ready ? _offered(offer) : _held(offer.hold)) : _progress(live, run),
+                  ready: offer.ready, run: run);
+            }(),
+          if (app != null)
+            row(
+              '',
+              tr('This device'),
+              Ico.screen,
+              progress != null
+                  ? tr('Downloading {percent}%', {'percent': (100 * progress).round()})
+                  : '${tr('App {from} to {to}', {'from': appVersion, 'to': app.version})}\n${tr('Always last')}',
+              ready: true,
+            ),
+        ]),
+        if (work.running || chosen.isNotEmpty || self) ...[
+          const SizedBox(height: 10),
+          Act(
+            work.running
+                ? tr('Updating…')
+                : everything
+                ? tr('Update all')
+                : tr('Update selected'),
+            icon: Ico.down,
+            primary: true,
+            onTap: work.running || progress != null ? null : () => updateMachines(context, chosen, self: self),
+          ),
+        ],
+      ],
+    );
+  }
+
+  String _progress(Live live, Run run) => switch (run.step) {
+        Phase.waiting => tr('Waiting…'),
+        Phase.core => tr('Updating the core…'),
+        Phase.app => tr('Updating the app…'),
+        Phase.done => tr('Updated'),
+        Phase.failed => run.error != null ? '${run.error}' : _failure(live.updates?['core']?['error']),
+      };
 
   Future<void> _source(AppState state) async {
     final text = await askText(
@@ -174,6 +330,7 @@ class _UpdatesPaneState extends State<UpdatesPane> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 14,
       children: [
+        if (all.isNotEmpty) _all(state, all),
         Block(
           title: tr('App'),
           children: [
@@ -287,11 +444,46 @@ class _UpdatesPaneState extends State<UpdatesPane> {
                           ? tr('This device needs control and terminal permissions.')
                           : tr('This core needs a manual update.'),
                     ),
+                if (live.updates?['windows_app'] case final Json app) ..._windowsApp(live, app, permitted, busy),
               ],
             );
           }(),
       ],
     );
+  }
+}
+
+extension on _UpdatesPaneState {
+  /// The PitoCORE app on a Windows machine.
+  List<Widget> _windowsApp(Live live, Json app, bool permitted, bool coreBusy) {
+    final version = app['available'] as String?, failure = appFailure(live.updates);
+    final busy = app['state'] == 'updating' || app['state'] == 'queued';
+    return [
+      const Rule(),
+      Item(
+        icon: Ico.screen,
+        title: tr('Windows app {version}', {'version': app['version']}),
+        beat: busy,
+        lines: 2,
+        detail: [
+          if (busy)
+            app['state'] == 'queued' ? tr('Waiting for the core update…') : tr('Updating the app…')
+          else if (version != null)
+            tr('Version {version} available', {'version': version})
+          else
+            tr('No update available'),
+        ].join('\n'),
+      ),
+      if (!busy && failure != null)
+        Note(tr('Update failed\n{error}', {'error': failure}), icon: Ico.warning)
+      else if (!busy && app['state'] == 'done' && app['finished'] is num)
+        Note(tr('Updated on {date}', {'date': _finishedDate(app['finished'] as num)}), icon: Ico.check),
+      if (version != null && !busy && !isThisPc(live.api.machine))
+        if (app['can_update'] == true && permitted)
+          Act(tr('Update app'), icon: Ico.down, onTap: coreBusy ? null : () => _updateApp(live, version))
+        else
+          Note(permitted ? tr('This machine needs a manual update.') : tr('This device needs control and terminal permissions.')),
+    ];
   }
 }
 

@@ -1,10 +1,9 @@
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../core/i18n.dart';
 import '../core/api.dart';
 import '../core/app_state.dart';
+import '../core/this_pc.dart';
 import '../ui/common.dart';
 import '../ui/glass.dart';
 import '../ui/icons.dart';
@@ -92,7 +91,7 @@ Future<Machine?> pickBackupStore(BuildContext context, Api sender) async {
   }
   return choose(context, tr('Choose machine'), [
     for (final machine in choices)
-      (machine, _isThisPc(machine) ? tr('This PC · {machine}', {'machine': machine.name}) : machine.name, Ico.server),
+      (machine, isThisPc(machine) ? tr('This PC · {machine}', {'machine': machine.name}) : machine.name, Ico.server),
   ]);
 }
 
@@ -106,10 +105,6 @@ bool _tailnet(String origin) {
       !uri.hasQuery &&
       !uri.hasFragment;
 }
-
-bool _isThisPc(Machine machine) =>
-    Platform.isWindows &&
-    Uri.parse(machine.url).host.split('.').first.toLowerCase() == Platform.localHostname.toLowerCase().split('.').first;
 
 Future<Json> provisionBackupStore(Api sender, Api receiver, String name) async {
   final clientName = String.fromCharCodes('${sender.machine.name} · $name'.runes.take(120));

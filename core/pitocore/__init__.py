@@ -2,7 +2,7 @@
 import sys
 
 API_VERSION = 1
-VERSION = '1.0.0'
+VERSION = '1.1.0'
 PLATFORM = 'windows' if sys.platform == 'win32' else 'linux'
 FEATURES = (
     'ai_usage',
@@ -23,6 +23,7 @@ FEATURES = (
 )
 if sys.platform == 'win32':
     FEATURES += (
+        'app_update',
         'remote_screen',
     )
 if sys.platform == 'linux':

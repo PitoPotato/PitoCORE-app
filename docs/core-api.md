@@ -92,7 +92,7 @@ The machine snapshot contains `ts`, `name`, `os`, `uptime_seconds`, `cpu` (perce
 
 ### Core information
 
-The snapshot also contains `core` with `version` (`x.y.z`), `platform` (`linux` or `windows`) and a sorted `features` array. Both platforms report `alerts`, `group` and `jobs`. Linux also reports `agents`, `docker` and `terminal_windows`. Apps use the feature names to choose available sections. If `core` is absent, apps keep the original sections and indicate that the core is old.
+The snapshot also contains `core` with `version` (`x.y.z`), `platform` (`linux` or `windows`) and a sorted `features` array. Both platforms report `alerts`, `group` and `jobs`. Linux also reports `agents`, `docker` and `terminal_windows`. Windows reports `app_update`. Apps use the feature names to choose available sections. If `core` is absent, apps keep the original sections and indicate that the core is old.
 
 The updates feature adds `updates` and `alert_settings` on both platforms. The ability to update the core in place is reported separately by `GET /updates`.
 
@@ -350,10 +350,11 @@ For Docker logs, optional query parameters `timestamps` (true by default, or fal
 
 | Route | Access | Request | Reply | Other errors |
 | --- | --- | --- | --- | --- |
-| `GET /updates` | `view` | Optional query `platform` of `android` or `windows` to select the signed app manifest | `200` with `core`, `app`, `release` and `signature` | `400 bad_request` for an unknown platform |
+| `GET /updates` | `view` | Optional query `platform` of `android` or `windows` to select the signed app manifest | `200` with `core`, `app`, `release`, `signature` and `windows_app` | `400 bad_request` for an unknown platform |
 | `POST /updates/check` | `view` | Empty body. Same optional `platform` query as `GET /updates`. | `200` with the same body as `GET /updates` | `400 bad_request` for an unknown platform, `429 busy` if a check was requested in the past minute |
 | `GET /updates/app/{platform}` | `view` | `platform` of `android` or `windows`, optional `version`. Supports a single byte `Range`. | `200` full download or `206` partial download | `404 not_found`, `416 bad_range` |
-| `POST /updates/core` | `control` and `terminal`, unlocked | JSON `version` | `202` with `state: updating` and the requested `version` | `409 jobs_running`, `409 release_changed`, `409 update_running`, `409 update_recovery_needed`, `409 update_unsupported`, `503 updater_unavailable` or `503 update_stage_failed` |
+| `POST /updates/app` | `control` and `terminal`, unlocked | JSON object with the exact offered `version` | `202` with `state: updating` and the requested `version` | `409 release_changed`, `409 update_running`, `409 jobs_running` or `409 update_unsupported` |
+| `POST /updates/core` | `control` and `terminal`, unlocked | JSON `version` and optional boolean `app`, default `false` | `202` with `state: updating` and the requested `version` | `400 bad_request` for a non-boolean `app`, `409 jobs_running`, `409 release_changed`, `409 update_running`, `409 update_recovery_needed`, `409 update_unsupported`, `503 updater_unavailable` or `503 update_stage_failed` |
 
 The installation capability check is shared for up to ten minutes. Starting a core update checks again, as does the first status read after a failed or rolled-back update.
 | `GET /alerts/settings` | `view` | None | `200` alert settings | Common errors |
@@ -368,6 +369,16 @@ The installation capability check is shared for up to ten minutes. Starting a co
 The core installs wheels offline and checks dependencies before restarting. On Windows the updater uses the existing sign-in task, with a launcher outside the virtual environment so the next task start can recover an interrupted update. A rollback restores the saved virtual environment and the Windows core and history databases.
 
 `app.android` and `app.windows` are independently the newest locally published `version`, `size` (bytes), `sha256` (lowercase hex) and `notes`, or `null`. `release` and `signature` are standard base64 of the exact `release.json` bytes and the raw 64-byte P-256 signature (`r || s`). They describe the latest local release with an app by default, or the latest for the requested platform. Verify the signature over the exact bytes with ECDSA and SHA-256. Use the signed platform entry to check file name, size and SHA-256, and require a version strictly newer than the installed app. Pin the download to the signed `version` to avoid fetching a replacement release.
+
+`windows_app` is `null` outside Windows or when the current Windows user has no registered app. `version` is the registered version when it can be read. `available`, `notes` and `size` in bytes describe the newest higher Windows app release and are `null` when there is none. Local releases win ties. `running` describes the app in the core's Windows session. `can_update` describes whether the installation is eligible and `problem` is `null`, `app_files` or `app_busy`. The response contains no installation paths.
+
+The app update runs as a job and is audited as `updates.app` with the requesting device. It cannot overlap a core update. `state` is initially `null` and can be `queued`, `updating`, `done`, `rolled_back` or `failed`. `step` is `download`, `close`, `install` or `start` during an update and `null` otherwise. `finished` is the Unix completion time or `null`. An unsuccessful update reports `app_unsaved`, `app_download`, `app_signature`, `app_archive`, `app_files`, `app_start`, `app_busy`, `app_denied`, `core_failed` or `interrupted` in `error`.
+
+On a core with `app_update`, `app: true` queues an installed Windows app older than the requested core version after the core upgrade is staged. `windows_app.state` is `queued` while the request waits. `POST /updates/app` returns `409 update_running` during that time. The queue permits other jobs and core upgrade requests. After the staged core upgrade succeeds, core starts the app job only if the exact version is still offered, checking the public source once if needed. The requesting device must still be paired and have `control` and `terminal`. The original approval covers the second job across the restart.
+
+The queued request fails with `core_failed` if its core upgrade fails, rolls back, is superseded, or the queue is older than 30 minutes. It fails with `app_denied` if device access has changed, `app_download` if the exact app release is unavailable, or `app_busy` if the app job cannot start. Each approval can start at most one app job.
+
+Core verifies the signature, size and SHA-256 of local and public packages before closing the app. A public download has a ten-minute deadline. If the app is open and Windows allows core to launch its replacement outside the core's job, the app gets 20 seconds to close and the replacement gets 45 seconds to signal readiness. If Windows blocks detachment, core leaves the app open. An app that was closed stays closed. If the replacement fails to start or signal readiness, core restores the old files and tries to reopen the old app. An interrupted swap is restored at the next core start.
 
 Thresholds `disk`, `cpu`, `ram` (percent, 0–100) and `temperature` (Celsius, 0–200) default to 90, 90, 90 and 85 respectively. `null` disables a threshold. CPU, RAM and temperature must remain strictly above the limit for `minutes` (0–1,440, default 5). Disk alerts use each sampled mount and start immediately. The alert clears at or below the recovery value, by default five units below the limit. Mount targets are opaque identifiers. `ignore` is an array of up to 1,000 service IDs or full Docker container IDs. The settings are stored with the core state and audited under `alerts.settings`.
 
@@ -648,7 +659,7 @@ The first frame is `reset` or `hello`. A `reset` contains `type`, `stream`, `cou
 | Type | Data | Access on a `view` stream |
 | --- | --- | --- |
 | `services` | Snapshot with `services` (rows with `id`, `state`, `health`, `ok`) and `errors` (rows with `source`, `message`) | All viewers |
-| `updates` | Snapshot hint with local `releases` (versions), offered `core` version, `source`, update `state` and `finished`. Read `GET /updates` for details. | All viewers |
+| `updates` | Snapshot hint with local `releases` (versions), offered `core` version, `source`, core update `state` and `finished`, and Windows app update `app_state` and `app_finished`. Read `GET /updates` on each hint for details and the current step. | All viewers |
 | `docker_job` | Notice with `id`, `kind`, `target` and `state` | All viewers |
 | `job` | Notice with `id`, `kind`, `target` and `state` | All viewers |
 | `alerts` | Snapshot with `active`, `latest` and `mute_until` | All viewers |

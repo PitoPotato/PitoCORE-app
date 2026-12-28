@@ -24,7 +24,8 @@
   báo cáo hằng ngày. Điện thoại nhận được cả khi đóng app nếu bạn cho phép.
 - **Sao lưu** bằng restic, có thể gửi sang một PC khác của bạn.
 - **12 ngôn ngữ**, đổi trong Cài đặt, Hiển thị.
-- **Tự cập nhật**: có bản mới thì app báo, bấm một lần là xong.
+- **Tự cập nhật**: có bản mới thì app báo, bấm một lần là xong. **Cập nhật tất cả** làm việc đó cho mọi máy từ một
+  thiết bị, kể cả app trên máy Windows.
 
 ## Hai phần
 

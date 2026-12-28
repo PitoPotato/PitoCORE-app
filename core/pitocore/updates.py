@@ -6,6 +6,7 @@ import logging
 import os
 import random
 import re
+import secrets
 import shutil
 import sys
 import tempfile
@@ -192,6 +193,7 @@ class Updates:
         self.root = config.data_dir / 'releases'
         self.windows = sys.platform == 'win32'
         self.lock = asyncio.Lock()
+        self.app_resume_lock = asyncio.Lock()
         self.scan_lock = asyncio.Lock()
         self.public_lock = asyncio.Lock()
         self.problem_lock = asyncio.Lock()
@@ -205,10 +207,15 @@ class Updates:
         self.public_due = self.clock() + random.uniform(0, PUBLIC_JITTER)
         self.source = update_url(config.update_source, loopback=loopback).rstrip('/') if config.update_source else ''
         self.public = None
+        self.public_release = None
         self.bad_signature_logged = False
         self.queue_seen = None
+        self.app_refresh_attempt = None
         self.scan_stamp = None
         self.rows = []
+        from .app_update import AppUpdate
+
+        self.app = AppUpdate(self)
         jobs.admit = self.admit_job
 
     @contextmanager
@@ -308,8 +315,7 @@ class Updates:
             except SourceSizeError:
                 raise InvalidSignature from None
             verify_release(bytes(manifest), signature)
-            data = parse_manifest(manifest)
-            return data if 'core' in data['files'] else None
+            return parse_manifest(manifest), bytes(manifest), bytes(signature)
 
     async def refresh(self, *, requested=False):
         if not self.source or not requested and self.clock() < self.public_due:
@@ -329,11 +335,14 @@ class Updates:
             except (ClientError, OSError, ValueError):
                 return
             async with self.scan_lock:
-                self.public = public
-                await self.alert()
+                old = self.public_release
+                self.public_release = public
+                self.public = public[0] if public and 'core' in public[0]['files'] else None
+                await self.alert(app_change=self.windows and old != public and any(
+                    row and 'windows' in row[0]['files'] for row in (old, public)))
 
-    async def alert(self):
-        self.announce()
+    async def alert(self, *, app_change=False):
+        self.announce(app_change=app_change)
         core, _ = self._offer()
         if core and version(core['version']) > version(VERSION):
             await self.alerts.set('core_update', 'core', 'info', 'A core update is available',
@@ -341,15 +350,20 @@ class Updates:
         else:
             await self.alerts.clear('core_update', 'core')
 
-    def announce(self):
+    def announce(self, *, app_change=False):
         if self.events is None:
             return
         core, source = self._offer()
         versions = [row[1]['version'] for row in self.rows]
-        self.events.publish('updates', {
+        data = {
             'releases': versions, 'core': core['version'] if core else None, 'source': source,
             'state': self.update_status.get('state'), 'finished': self.update_status.get('finished'),
-        }, snapshot=True)
+            'app_state': self.app.state.get('state'), 'app_finished': self.app.state.get('finished'),
+        }
+        if app_change and self.events.snapshots.get('updates') == (None, data):
+            self.events.publish('updates', data)
+        else:
+            self.events.publish('updates', data, snapshot=True)
 
     async def get(self, platform=None):
         if platform not in (None, 'android', 'windows'):
@@ -362,7 +376,8 @@ class Updates:
                                source=source if available else None,
                                can_update=problem is None, problem=problem, state=status.get('state'),
                                error=status.get('error'), finished=status.get('finished')),
-                  'app': {'android': None, 'windows': None}, 'release': None, 'signature': None}
+                  'app': {'android': None, 'windows': None}, 'release': None, 'signature': None,
+                  'windows_app': await self.app.status()}
         for _, data, manifest, sig in rows:
             for kind in result['app']:
                 item = data['files'].get(kind)
@@ -424,7 +439,7 @@ class Updates:
             pass
         return None
 
-    def _stage(self, data, machine_id, public_wheel=None, windows=None):
+    def _stage(self, data, machine_id, public_wheel=None, windows=None, app_device=None):
         self.folder.mkdir(mode=0o700, exist_ok=True)
         name = NAMES['core'].format(version=data['version'])
         item = data['files']['core']
@@ -441,6 +456,31 @@ class Updates:
             shutil.copyfile(updater.__file__, self.folder / 'updater.py.tmp')
             (self.folder / 'updater.py.tmp').replace(self.folder / 'updater.py')
             updater.write(self.folder / 'job.json', job)
+            if app_device is not None:
+                from .app_update import AppError
+
+                try:
+                    installed = self.app.installed()
+                except (AppError, OSError, ValueError):
+                    installed = None
+                if installed and version(installed[1]) < version(data['version']):
+                    with self.app.gate():
+                        try:
+                            latest = self.app._load()
+                        except (AppError, OSError, ValueError):
+                            raise ApiError(409, 'update_unsupported', 'The app update journal cannot be read') from None
+                        if latest.get('state') == 'updating' or latest.get('transaction') is not None:
+                            raise ApiError(409, 'update_running', 'A previous Windows app update needs recovery')
+                        attempt = secrets.token_hex(16)
+                        queue = dict(state='queued', version=data['version'], device=app_device,
+                                     attempt=attempt, queued=self.wall(), step=None, error=None, finished=None)
+                        updater.record(self.folder, 'updating', 'queued', attempt=attempt)
+                        try:
+                            self.app._write(queue)
+                        except OSError:
+                            updater.record(self.folder, 'failed', 'queued', 'The app update could not be queued')
+                            raise
+                    return queue
             updater.record(self.folder, 'updating', 'queued')
 
     async def _launch(self, mode):
@@ -453,19 +493,47 @@ class Updates:
             return
         args = [sys._base_executable, '-I', str(self.folder / 'updater.py'), str(self.folder)]
         recovery = ':' + ' '.join(json.dumps(arg.replace('%', '%%'), ensure_ascii=False) for arg in (*args, 'recover'))
+        # systemd before 254 has no --expand-environment=no, so "$" is escaped instead.
         code, _ = await self.run('systemd-run', '--user', '--collect', '--quiet', '--unit=' + UNIT,
-                                 '--expand-environment=no', '--property=Type=exec',
+                                 '--property=Type=exec',
                                  '--property=ExecStopPost=' + recovery, '--property=TimeoutStopSec=240',
-                                 *args, mode, timeout=15)
+                                 *(arg.replace('$', '$$') for arg in args), mode, timeout=15)
         if code:
             raise ApiError(503, 'updater_unavailable', 'The systemd updater could not be started')
 
-    async def start(self, requested, machine_id):
+    async def start_app(self, requested, device):
+        from .app_update import AppError, bundle
+
+        unsupported = ApiError(409, 'update_unsupported', 'A safe Windows app installation is required')
+        if not self.windows:
+            raise unsupported
+        async with self.lock:
+            if self.app.queued or self.app.active or self.app.interrupted:
+                raise ApiError(409, 'update_running', 'A Windows app update is already running')
+            current = await disk_work(updater.status, self.folder)
+            if current.get('state') == 'updating' or current.get('scratch'):
+                raise ApiError(409, 'jobs_running', 'Wait for the core update to finish')
+            await self.scan(requested=True)
+            try:
+                installed = await disk_work(self.app.installed)
+                if installed is None:
+                    raise unsupported
+                await disk_work(bundle, installed[0].parent)
+            except (AppError, OSError, ValueError):
+                raise unsupported from None
+            choice = self.app.offer(installed[1])
+            if choice is None or choice[0][0]['version'] != requested:
+                raise ApiError(409, 'release_changed', 'This Windows app release is no longer available for update')
+            return self.app.submit(installed, choice, device)
+
+    async def start(self, requested, machine_id, *, device=None):
         try:
             wanted = version(requested)
         except ValueError as error:
             raise bad(str(error)) from None
         async with self.lock:
+            if self.app.active or self.app.interrupted:
+                raise ApiError(409, 'jobs_running', updater.JOBS_RUNNING)
             if await self.installation_problem(fresh=True):
                 message = ('Core updates require the recorded Windows setup and its running sign-in task'
                            if self.windows else 'Core updates require a Linux systemd user service and virtual environment')
@@ -492,9 +560,9 @@ class Updates:
                         await self.scan(requested=True)
                         if self._offer() != (release, source):
                             raise ApiError(409, 'release_changed', 'This core release is no longer available for update')
-                        await self._queue(release, machine_id, wheel)
+                        await self._queue(release, machine_id, wheel, device)
                 else:
-                    await self._queue(release, machine_id, None)
+                    await self._queue(release, machine_id, None, device)
                 await self._launch('apply')
             except BlockingIOError:
                 raise ApiError(409, 'jobs_running', updater.JOBS_RUNNING) from None
@@ -509,12 +577,101 @@ class Updates:
             self.announce()
             return {'state': 'updating', 'version': requested}
 
-    async def _queue(self, release, machine_id, wheel):
+    async def _queue(self, release, machine_id, wheel, device):
         windows = await asyncio.to_thread(self._windows_install) if self.windows else None
         if self.jobs.tasks:
             raise ApiError(409, 'jobs_running', updater.JOBS_RUNNING)
+        app_device = {key: device[key] for key in ('id', 'name')} if self.windows and device else None
         with updater.job_gate(self.folder, exclusive=True):
-            await disk_work(self._stage, release, machine_id, wheel, windows)
+            queue = await disk_work(self._stage, release, machine_id, wheel, windows, app_device)
+        if queue is not None:
+            self.app.state = queue
+            self.announce()
+
+    def _app_core_result(self, queue):
+        from .app_update import QUEUE_SECONDS
+
+        current = updater.status(self.folder)
+        if self.wall() - queue['queued'] > QUEUE_SECONDS or current.get('attempt') != queue['attempt']:
+            return 'failed'
+        if current.get('state') == 'done' and VERSION != queue['version']:
+            return 'failed'
+        return current.get('state')
+
+    async def resume_app(self):
+        from .app_update import AppError, bundle
+
+        if not self.windows or not self.app.queued or self.app_resume_lock.locked():
+            return
+        async with self.app_resume_lock:
+            queue = self.app.state
+            result = await disk_work(self._app_core_result, queue)
+            if result in ('failed', 'rolled_back'):
+                try:
+                    self.app.finish_queue(queue, 'core_failed')
+                except BlockingIOError:
+                    pass
+                return
+            if result != 'done':
+                return  # The new core starts serving before the worker writes its final outcome.
+            try:
+                with updater.job_gate(self.folder, exclusive=False):
+                    pass
+            except BlockingIOError:
+                return
+
+            state = self.jobs.state
+            device = queue['device']
+            requested = queue['version']
+
+            def allowed():
+                paired = state.device(device['id'])
+                return paired is not None and {'control', 'terminal'}.issubset(paired['permissions'])
+
+            error = None
+            if not await disk_work(allowed):
+                error = 'app_denied'
+            else:
+                try:
+                    installed = await disk_work(self.app.installed)
+                    if installed is None or version(installed[1]) >= version(requested):
+                        raise AppError('app_busy')
+                    await disk_work(bundle, installed[0].parent)
+                    await disk_work(self.app.busy, installed[0].parent)
+                except (AppError, OSError, ValueError):
+                    error = 'app_busy'
+                else:
+                    try:
+                        await self.scan(requested=True)
+                        choice = self.app.offer(installed[1])
+                        if (self.source and self.app_refresh_attempt != queue['attempt']
+                                and (choice is None or version(choice[0][0]['version']) < version(requested))):
+                            self.app_refresh_attempt = queue['attempt']
+                            await self.refresh(requested=True)
+                            choice = self.app.offer(installed[1])
+                    except (OSError, ValueError):
+                        choice = None
+                    if choice is None or choice[0][0]['version'] != requested:
+                        error = 'app_download'
+
+            try:
+                with updater.job_gate(self.folder, exclusive=False), state.lock:
+                    result = self._app_core_result(queue)
+                    if result in ('failed', 'rolled_back'):
+                        error = 'core_failed'
+                    elif result != 'done':
+                        return
+                    elif not allowed():
+                        error = 'app_denied'
+                    if error:
+                        self.app.finish_queue(queue, error)
+                    else:
+                        try:
+                            self.app.submit(installed, choice, device, queue=queue)
+                        except ApiError:
+                            self.app.finish_queue(queue, 'app_busy')
+            except BlockingIOError:
+                pass
 
     def _failed_launch(self, error):
         try:

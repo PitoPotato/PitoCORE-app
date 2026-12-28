@@ -33,6 +33,11 @@ class PairFailed extends PairStep {
 
 enum PairProblem { missing, old, stopped, noAddress, expired, failed }
 
+/// Whether [machine] is the PC this app runs on.
+bool isThisPc(Machine machine) =>
+    Platform.isWindows &&
+    Uri.parse(machine.url).host.split('.').first.toLowerCase() == Platform.localHostname.toLowerCase().split('.').first;
+
 /// The core on this PC. It talks to it by running its own command as the signed-in user, never over the network.
 class ThisPc {
   Process? _process;

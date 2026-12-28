@@ -444,7 +444,7 @@ their compiled-in key.
 Core self-update works on Windows installations made by `setup.ps1` and on Linux. Linux needs a
 virtual environment separate from its data,
 running as the main process of `pitocore.service` under the user systemd
-manager. That manager needs `systemd-run --collect` and `--expand-environment=no`.
+manager. That manager needs `systemd-run --collect`. Before 1.1.0 it also had to be systemd 254 or later.
 The updater uses the venv's base interpreter and leaves the venv at its original
 path. It needs space beside the venv for a complete copy and space in the data
 directory for the wheel and SQLite backup. It installs from the wheel offline,

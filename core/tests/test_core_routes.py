@@ -50,6 +50,7 @@ EXPECTED = {
     ('GET', '/updates'): 'view',
     ('POST', '/updates/check'): 'view',
     ('GET', '/updates/app/{platform}'): 'view',
+    ('POST', '/updates/app'): 'control',
     ('POST', '/updates/core'): 'control',
     ('GET', '/jobs/{id}'): 'view',
     ('GET', '/services'): 'view',

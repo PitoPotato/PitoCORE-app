@@ -103,6 +103,10 @@ Thiết bị có quyền terminal thêm và gỡ được các thiết bị khá
 - **App**: khi có bản mới, app hiện thông báo. Bấm **Cập nhật ngay**, app tải, kiểm chữ ký, cài rồi mở lại. Trên Android
   hệ thống luôn hỏi xác nhận một lần nữa, app không được phép bỏ qua bước này.
 - **Lõi**: vào **Hệ thống**, phần cập nhật, bấm một nút. Nếu bản mới không chạy, lõi tự quay về bản cũ.
+- **Mọi máy**: cập nhật app trên thiết bị bạn đang cầm trước. Sau đó bấm **Cập nhật tất cả** ở **Trang chính** hoặc trong
+  **Cài đặt**, **Cập nhật** để cập nhật lõi của mọi máy và app trên mọi máy Windows. Thiết bị cần quyền điều khiển và
+  terminal trên các máy đó. Máy đang tắt hoặc đang bận được bỏ qua và ghi rõ lý do. App có việc chưa lưu thì không bị
+  đóng. Điện thoại và app chạy từ file ZIP vẫn phải cập nhật trên chính thiết bị.
 
 App tìm bản mới lúc mở và vài giờ một lần. Tắt hoặc đổi nguồn trong phần cập nhật. Chỉ bản được ký bằng khóa phát hành của
 PitoCORE mới cài được.

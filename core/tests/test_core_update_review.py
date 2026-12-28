@@ -70,6 +70,7 @@ class UpdateJobTests(CoreTest):
 
 class UpdateMaintenanceTests(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        self.enterContext(patch('pitocore.app_update.WindowsDesktop.registry', return_value=None))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)

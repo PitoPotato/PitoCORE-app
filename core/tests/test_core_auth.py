@@ -32,6 +32,7 @@ class TestMetrics(Metrics):
 
 class CoreTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        self.enterContext(patch('pitocore.app_update.WindowsDesktop.registry', return_value=None))
         power_off = self.enterContext(patch('pitocore.battery.power_off', AsyncMock(
             side_effect=AssertionError('A core test must never reach the real power-off function'))))
         self.addCleanup(power_off.assert_not_awaited)

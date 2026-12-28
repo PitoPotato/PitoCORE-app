@@ -1,5 +1,17 @@
 # Changes
 
+## 1.1.0
+
+- Update every machine from one device. "Update all" on Home and in Settings, under Updates, updates the cores of all paired
+  machines at the same time, and this device last. Machines can be left out. One that is offline, busy or lacks permission says
+  why and stops no other.
+- The PitoCORE app on a Windows PC can be updated from another device too. An open app closes and opens again, a closed one stays
+  closed, and unsaved work stops the update. The core of the PC checks the signature and restores the previous app on failure.
+- Update the app on the device you press the button on by hand first. A phone always updates itself, since Android asks to
+  confirm, and an app on Windows that runs from the ZIP is still updated by hand.
+- A core on Linux with systemd older than 254, such as Debian 12, can be updated from the app. Up to 1.0.0 it could not, so run
+  the install command once more on such a machine.
+
 ## 1.0.0
 
 - A machine with a battery has a Battery page: charge, time left, power draw, wear against the design, voltage and charge

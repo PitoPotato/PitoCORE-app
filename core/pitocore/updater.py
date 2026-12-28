@@ -107,10 +107,15 @@ def status(folder):
         return {}
 
 
-def record(folder, state, step, error=None, scratch=None):
-    write(folder / 'status.json', dict(state=state, step=step, error=error, scratch=scratch,
-                                      queued=time.time() if step == 'queued' and state == 'updating' else None,
-                                      finished=None if state == 'updating' else time.time()))
+def record(folder, state, step, error=None, scratch=None, *, attempt=None):
+    staging = step == 'queued' and state == 'updating'
+    row = dict(state=state, step=step, error=error, scratch=scratch,
+               queued=time.time() if staging else None, finished=None if state == 'updating' else time.time())
+    if not staging:
+        attempt = status(folder).get('attempt')
+    if attempt is not None:
+        row['attempt'] = attempt
+    write(folder / 'status.json', row)
 
 
 def execute(args, error, *, env=None, timeout=60, capture=False):

@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 
 import 'api.dart';
 import 'app_updates.dart';
+import 'update_all.dart';
 import 'device.dart';
 import 'group.dart';
 import 'journal.dart';
@@ -177,6 +178,7 @@ class AppState extends ChangeNotifier {
   bool pendingAlerts = false;
   void Function()? openAlerts;
   late final updates = AppUpdates(this);
+  late final updateAll = UpdateAll(this);
 
   Machine? get selected => machines.where((m) => m.id == _selected).firstOrNull ?? machines.firstOrNull;
   Live? get live => selected == null ? null : liveOf(selected!);

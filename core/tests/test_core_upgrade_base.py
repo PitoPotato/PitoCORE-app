@@ -21,7 +21,7 @@ class UpgradeRoutesTests(CoreTest):
         before = dict(core.metrics.current)
         view = await self.sign_in(await self.register(('view',)))
         platform = 'windows' if sys.platform == 'win32' else 'linux'
-        features = ['alert_events', 'alert_settings', 'alerts', 'group', 'jobs', 'remote_screen', 'updates', 'wake'] if platform == 'windows' else [
+        features = ['alert_events', 'alert_settings', 'alerts', 'app_update', 'group', 'jobs', 'remote_screen', 'updates', 'wake'] if platform == 'windows' else [
             'agents', 'alert_events', 'alert_settings', 'alerts', 'backup_store_client', 'backups', 'docker', 'group', 'image_updates', 'jobs',
             'apps', 'logs', 'remedies', 'terminal_windows', 'updates', 'wake']
         features = sorted(features + ['ai_usage', 'alert_context', 'battery', 'diagnostics', 'claude_remote',

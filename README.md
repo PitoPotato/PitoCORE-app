@@ -63,7 +63,8 @@ The screenshots show made-up machines and data.
 - **Many machines.** Approve a new phone or PC once and it can use all your machines. Remove it once and it is off all of
   them. Wake a sleeping PC through another machine at home.
 - **Updates.** The app finds new versions of itself and of the core, checks their signature and installs them with one
-  press. A core that does not start goes back to the old version.
+  press. **Update all** does it for every machine from one device, the app on a Windows PC included. A version that does
+  not start goes back to the old one.
 - **12 languages.** English, 简体中文, हिन्दी, Español, العربية, Français, Português, Русский, Bahasa Indonesia, Deutsch,
   日本語 and Tiếng Việt. Change it in **Settings**, **Display**.
 

@@ -144,6 +144,8 @@ class UpdateRouteTests(CoreTest):
             commands = [call.args for call in run.await_args_list if call.args[0] == 'systemd-run']
             self.assertEqual(len(commands), 1)
             self.assertIn('--collect', commands[0])
+            # Debian 12 has systemd 252, which does not know this option.
+            self.assertFalse([part for part in commands[0] if part.startswith('--expand-environment')])
             self.assertEqual(commands[0][-1], 'apply')
             self.assertEqual(self.state.audits(1)[0]['result'], 'update_running')
 

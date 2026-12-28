@@ -101,6 +101,10 @@ A device with terminal access can add and remove the others, so approve only you
 - **App**: it tells you about a new version. Press **Update now** and it downloads, checks the signature,
   installs and opens again. Android always asks once more; no app may skip that.
 - **Core**: one button in the update part of **System**. If the new version does not start, the old one returns.
+- **All machines**: update the app on the device in your hand first. Then **Update all**, on Home or in **Settings**,
+  **Updates**, updates the core of every machine and the app on every Windows PC. The device needs control and terminal
+  permission there. Machines that are offline or busy are left as they are and say why. An app with unsaved work stays
+  open. Phones, and an app that runs from the ZIP, are updated on the device itself.
 
 The app looks when it opens and every few hours. You can switch that off or change the source there. Only releases signed
 with the PitoCORE release key can be installed.

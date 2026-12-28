@@ -283,7 +283,8 @@ class Live extends ChangeNotifier {
     } on ApiError catch (error) {
       if (_disposed || problem?.code == 'device_removed') return;
       if (error.code == 'sign_in_failed') onSignInFailed?.call();
-      if (problem == null && (machine != null || _stream != null) && error.code == 'offline') {
+      if (problem == null && (machine != null || _stream != null) && error.code == 'offline' &&
+          updates?['core']?['state'] != 'updating') {
         _alert(AlertKind.offline, tr('Disconnected'), api.machine.name);
       }
       problem = error.code == 'sign_in_failed' && api.machine.awaiting ? const ApiError('group_waiting') : error;
@@ -306,7 +307,7 @@ class Live extends ChangeNotifier {
   }
 
   void _scheduleUpdatePoll() {
-    if (_polling && updates?['core']?['state'] == 'updating') {
+    if (_polling && const ['core', 'windows_app'].any((part) => const ['updating', 'queued'].contains(updates?[part]?['state']))) {
       _updatePoll ??= Timer.periodic(const Duration(seconds: 15), (_) => loadUpdates());
     } else {
       _updatePoll?.cancel();
@@ -346,10 +347,16 @@ class Live extends ChangeNotifier {
     }
   }
 
-  Future<void> updateCore(String version) async {
-    await api.call('POST', '/updates/core', body: {'version': version});
+  /// With [app], the core goes on with the Windows app of its machine once it runs again.
+  Future<void> updateCore(String version, {bool app = false}) =>
+      _startUpdate('/updates/core', 'core', {'version': version, if (app) 'app': true});
+
+  Future<void> updateApp(String version) => _startUpdate('/updates/app', 'windows_app', {'version': version});
+
+  Future<void> _startUpdate(String path, String part, Json body) async {
+    await api.call('POST', path, body: body);
     if (_disposed || updates == null) return;
-    updates = {...updates!, 'core': {...updates!['core'] as Json, 'state': 'updating', 'error': null}};
+    updates = {...updates!, part: {...updates![part] as Json, 'state': 'updating', 'error': null}};
     _scheduleUpdatePoll();
     notifyListeners();
     await loadUpdates();
