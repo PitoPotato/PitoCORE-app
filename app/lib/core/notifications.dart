@@ -12,7 +12,7 @@ String noticeTime(num seconds) {
 
 String _category(String kind) => switch (kind) {
   'remedy_container' || 'remedy_disk' || 'remedy_failed' => 'remedies',
-  'power' || 'battery_low' || 'battery_critical' => 'power',
+  'power' || 'battery_low' || 'battery_critical' || 'battery_shutdown' || 'battery_shutdown_failed' => 'power',
   'container_unhealthy' || 'container_stopped' || 'container_required' || 'docker_unavailable' => 'faults',
   'core_update' => 'updates',
   'image_update' || 'image_update_failed' => 'images',
@@ -31,6 +31,7 @@ String _place(Json row) {
     'changes' || 'faults' || 'images' =>
       kind != 'container_removed' && '${row['target']}'.startsWith('docker:') ? row['target'] as String : 'docker',
     'backups' => 'backups',
+    'power' => 'battery',
     'updates' => 'updates',
     'report' => 'report',
     'test' => 'alerts',
@@ -67,7 +68,13 @@ String _description(Json row, String fallback) {
     'remedy_container' => tr('Attempt {attempt} failed for {name}', {'attempt': data['attempt'], 'name': target}),
     'remedy_disk' => tr('Disk cleanup freed {mb} MB. Usage went from {before}% to {after}%.',
         {...data, 'mb': ((data['freed'] as num) / 1000000).toStringAsFixed(1)}),
+    'power' when data['seconds'] is num && data['began'] is num && data['ended'] is num => _cut(data),
+    'power' when data['began'] is num && data['percent'] is num =>
+      tr('Power cut since {time}, battery {percent}%', {'time': noticeTime(data['began']), 'percent': (data['percent'] as num).round()}),
     'power' => tr('Running on battery'),
+    'battery_shutdown' when data['at'] is num => tr('Shutting down at {time} to protect the machine', {'time': noticeTime(data['at'])}),
+    'battery_shutdown' => tr('Shutting down soon to protect the machine'),
+    'battery_shutdown_failed' => tr('The machine could not be shut down safely'),
     'docker_unavailable' => tr('Docker source {name} is unavailable', {'name': target}),
     'container_required' => tr('Required container {name} needs attention', {'name': target}),
     'container_started' => tr('{name} started', {'name': target}),
@@ -89,6 +96,20 @@ String _description(Json row, String fallback) {
     'test' => tr('Test notification'),
     _ => fallback,
   };
+}
+
+/// A whole power cut in one line, also for a device that was offline during it.
+String _cut(Json data) {
+  final duration = lasted(data['seconds'] as num);
+  return [
+    tr('Power was out for {duration}, from {from} to {to}', {
+      'duration': data['exact'] == true ? duration : tr('at most {duration}', {'duration': duration}),
+      'from': noticeTime(data['began']),
+      'to': noticeTime(data['ended']),
+    }),
+    if (data case {'start_percent': final num from, 'end_percent': final num to})
+      tr('Battery {from} to {to}', {'from': '${from.round()}%', 'to': '${to.round()}%'}),
+  ].join(' · ');
 }
 
 String _report(Json data) {
@@ -182,9 +203,13 @@ class NotificationBook {
           !(muted && resources.contains(kind)) &&
           !recent.any((r) => 'alert:${r['id']}' == id &&
               (r['data']?['muted'] == true || (r['ended'] as num) < now - 86400))) {
+        final done = kind == 'power' ? recent.where((r) => 'alert:${r['id']}' == id && r['data']?['seconds'] is num).firstOrNull : null;
         fresh.add({
           ...previous,
-          'title': tr('{alert} · back to normal', {'alert': previous['title']}),
+          'title': done == null
+              ? tr('{alert} · back to normal', {'alert': previous['title']})
+              : tr('Power is back'),
+          if (done != null) 'text': '${machine.name} · ${_cut(done['data'] as Json)}',
           'high': false,
           'once': true,
         });

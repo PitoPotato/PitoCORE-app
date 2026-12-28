@@ -26,7 +26,7 @@ from pitocore.updates import CHECK_COOLDOWN, NAMES, PUBLIC_INTERVAL, PUBLIC_JITT
 from test_core_auth import CoreTest
 
 
-def release(folder, version='1.0.0', kinds=('core', 'android', 'windows')):
+def release(folder, version='9.0.0', kinds=('core', 'android', 'windows')):
     folder.mkdir()
     data = {'version': version, 'notes': 'Test', 'files': {}}
     for kind in kinds:
@@ -107,7 +107,7 @@ class UpdateRouteTests(CoreTest):
                 await asyncio.gather(updates.get(), updates.get())
             self.assertEqual(probe.await_count, 3)
             with self.assertRaises(ApiError):
-                await updates.start('1.0.0', 'fixture')
+                await updates.start('9.0.0', 'fixture')
             self.assertEqual(probe.await_count, 4)
 
     async def test_release_download_uses_view_and_ranges(self):
@@ -115,9 +115,9 @@ class UpdateRouteTests(CoreTest):
         add_release(self.config.data_dir / 'releases', self.root / 'inbox')
         session = await self.sign_in(await self.register(('view',)))
         updates = await self.request('GET', '/updates', headers=session)
-        self.assertEqual(updates['core']['available'], '1.0.0')
+        self.assertEqual(updates['core']['available'], '9.0.0')
         self.assertEqual(updates['app']['android']['size'], 7)
-        response = await self.client.get('/api/v1/updates/app/android?version=1.0.0',
+        response = await self.client.get('/api/v1/updates/app/android?version=9.0.0',
                                          headers=session | {'Range': 'bytes=1-3'})
         self.assertEqual(response.status, 206)
         self.assertEqual(await response.read(), b'ndr')
@@ -128,7 +128,7 @@ class UpdateRouteTests(CoreTest):
         add_release(self.config.data_dir / 'releases', self.root / 'inbox')
         updates = self.client.server.app[CORE].updates
         updates.windows = False
-        target = {'version': '1.0.0'}
+        target = {'version': '9.0.0'}
         for permissions in (('view', 'control'), ('view', 'control', 'terminal')):
             self.state.run("DELETE FROM pairings WHERE status='approved'")
             device = await self.register(permissions)
@@ -324,7 +324,7 @@ class WorkerTests(TestCase):
                     db.execute('CREATE TABLE fixture (value TEXT)')
                     db.execute("INSERT INTO fixture VALUES ('kept')")
                 job = dict(env=str(env), wheel=wheel.name, size=5, sha256=hashlib.sha256(b'wheel').hexdigest(),
-                           config=str(root / 'config.toml'), version='1.0.0', pid=5)
+                           config=str(root / 'config.toml'), version='9.0.0', pid=5)
 
                 def fake_command(args, error, **kwargs):
                     if 'install' in args:
@@ -378,7 +378,7 @@ class WorkerTests(TestCase):
                 db.execute('CREATE TABLE fixture (id INTEGER)')
             updater.write(folder / 'job.json', dict(env=str(env), wheel=wheel.name, size=5,
                           sha256=hashlib.sha256(b'wheel').hexdigest(), config=str(root / 'config.toml'),
-                          version='1.0.0', pid=5, port=1, machine='fixture'))
+                          version='9.0.0', pid=5, port=1, machine='fixture'))
             updater.record(folder, 'updating', 'queued')
             # Refuse restart in the stand-in so the worker never tries to talk to a live server.
             with (commands / 'systemctl').open('a') as script:
@@ -419,7 +419,7 @@ class WindowsWorkerTests(TestCase):
                        launcher=str(install / 'update-launcher.py'), pythonw=str(root / 'base/pythonw.exe'))
         updater.write(install / 'setup.json', dict(task=windows['task'], owner=windows['owner'], corePort=8765))
         job = dict(env=str(env), wheel=wheel.name, size=5, sha256=hashlib.sha256(b'wheel').hexdigest(),
-                   config=str(root / 'config.toml'), version='1.0.0', previous='0.3.0', pid=5,
+                   config=str(root / 'config.toml'), version='9.0.0', previous='0.3.0', pid=5,
                    port=8765, machine='fixture', windows=windows)
         updater.write(folder / 'job.json', job)
         updater.record(folder, 'updating', 'queued')
@@ -515,7 +515,7 @@ class WindowsWorkerTests(TestCase):
     def test_windows_health_requires_same_instance_machine_and_version(self):
         from contextlib import nullcontext
 
-        for machine, reported, healthy in (('fixture', '1.0.0', True), ('other', '1.0.0', False),
+        for machine, reported, healthy in (('fixture', '9.0.0', True), ('other', '9.0.0', False),
                                            ('fixture', '0.3.0', False)):
             with self.subTest(machine=machine, version=reported), tempfile.TemporaryDirectory() as tmp:
                 _, _, job = self.fixture(Path(tmp))

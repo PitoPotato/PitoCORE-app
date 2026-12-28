@@ -3,8 +3,10 @@ from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
+from unittest.mock import AsyncMock
 
 from pitocore.alerts import Alerts
+from pitocore.battery import Battery
 from pitocore.errors import ApiError
 from pitocore.events import Events
 from pitocore.history import History
@@ -266,12 +268,22 @@ class Notifications(IsolatedAsyncioTestCase):
         self.assertEqual(await self.kinds(), set())
 
     async def test_power(self):
-        async def sample(value, mains=False):
-            await self.watch.sample({'on_mains': mains, 'battery': {'percent': value}})
+        reading = True, {'percent': 9}
+        self.watch.battery = battery = Battery(
+            self.state, self.alerts, clock=self.state.clock, reader=lambda **_: reading,
+            boot=lambda: 'fixture', action=AsyncMock(side_effect=AssertionError('No power-off in tests')))
+        await battery.start(await self.watch.settings())
+
+        async def sample(value, mains=False, advance=5):
+            nonlocal reading
+            self.now += advance
+            reading = mains, {'percent': value}
+            await battery.tick()
             return await self.kinds()
 
         self.assertEqual(await sample(9, True), set())
-        self.assertEqual(await sample(20), {'power', 'battery_low'})
+        self.assertEqual(await sample(20), set())
+        self.assertEqual(await sample(20, advance=10), {'power', 'battery_low'})
         self.assertEqual(await sample(10), {'power', 'battery_low', 'battery_critical'})
         self.assertIn('battery_critical', await sample(14))
         self.assertEqual(await sample(15), {'power', 'battery_low'})

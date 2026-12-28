@@ -314,6 +314,28 @@ that socket. Each device can have 64 connections across its sign-ins.
 Only bytes sent by the device refresh the unlock, and no tunnel can outlive
 the session maximum. Locking or revoking the device closes its tunnels.
 
+## Automatic battery shutdown on Linux
+
+Automatic shutdown is off by default. It is available only when logind authorizes the
+Core account to power off without an interactive prompt. If the distribution already
+allows it, no additional rule is needed. An administrator can otherwise create a
+root-owned `/etc/polkit-1/rules.d/49-pitocore-poweroff.rules` with the rule below.
+Replace `pitocore-user` with the exact Linux login that runs Core.
+
+```javascript
+polkit.addRule(function (action, subject) {
+    if (action.id === "org.freedesktop.login1.power-off" &&
+        subject.user === "pitocore-user") {
+        return polkit.Result.YES;
+    }
+});
+```
+
+This grants ordinary power-off to processes running as that user. Separate actions
+for other logged-in sessions or ignoring inhibitors keep the distribution's policy.
+Remove that rules file to revoke this grant. Core caches the capability answer
+for up to three minutes. [systemd-logind authorization](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.login1.html) · [polkit rules](https://polkit.pages.freedesktop.org/polkit/polkit.8.html)
+
 ## Machine history and terminal
 
 `GET /api/v1/machine/history` accepts `from` and `to` as Unix seconds and uses

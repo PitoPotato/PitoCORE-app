@@ -88,7 +88,7 @@ HTTP API errors have this shape. Branch on `code` and display `message` as appro
 | `GET /machine/processes` | `view` | Optional query `by` (`cpu`, default, or `ram`) | `200` with `processes` (up to 12 objects with `name`, `cpu`, `ram` in bytes and `ram_percent`), sorted highest first, and `more` | `400 bad_request` for an invalid sort. |
 | `GET /audit` | `view` | Optional integer query `limit` (default 200, clamped to 1–200) | `200` with `entries` and `more`. Each entry has `ts`, `device_id` (nullable), `device`, `action`, `target` (nullable), and `result`. Newest entries come first. | Common errors |
 
-The machine snapshot contains `ts`, `name`, `os`, `uptime_seconds`, `cpu` (percent, or `null` without a baseline), `on_mains` (boolean or `null`), and `ram` (`total`, `used`, `percent`). Each `disks` entry has `device`, `mount`, `filesystem`, `total`, `used`, `percent`. Memory and disk sizes are bytes. Each `temperature` entry has `sensor`, `label`, `celsius`. `battery` is `null` or an object with `percent`, `charging`, and `seconds_left` (nullable).
+The machine snapshot contains `ts`, `name`, `os`, `uptime_seconds`, `cpu` (percent, or `null` without a baseline), `on_mains` (boolean or `null`), and `ram` (`total`, `used`, `percent`). Each `disks` entry has `device`, `mount`, `filesystem`, `total`, `used`, `percent`. Memory and disk sizes are bytes. Each `temperature` entry has `sensor`, `label`, `celsius`. `battery` is `null` or an object with `percent`, `charging` (legacy mains flag), `seconds_left` (nullable), `state` and `watts`.
 
 ### Core information
 
@@ -100,9 +100,27 @@ Linux cores with this upgrade also advertise `image_updates` and `backups`.
 
 History uses `[from, to)` and returns equally spaced buckets except where the first timestamp is clipped to `from`. `oldest` is the first retained sample time, or `null`. `resolution_seconds` is the bucket width and `source_resolutions_seconds` lists contributing source resolutions. The raw samples are retained for about two days, five-minute summaries for about 30 days and hourly summaries for `history_days` (365 by default). A stored summary that overlaps a range edge can include readings outside the requested range. Samples carry `ts`, `cpu`, `ram`, `battery`, `on_mains`, `disks`, and `temperature`. Metrics are `null` when missing. Values have `avg` and `max`, with `min` added for `battery`. CPU, RAM, disks and battery use percentages, temperature uses Celsius, and `on_mains.avg` is the fraction of readings on mains with a boolean `max`. Disks are keyed by device and temperatures by `sensor/label`, with numbered suffixes for duplicates. Break chart lines across the half-open intervals in `gaps`.
 
+If a range contains battery rate readings, its samples also include `battery_watts` with `avg` and `max` in watts, or `null` in empty buckets.
+
 ```json
 {"from":0,"to":60,"oldest":30,"resolution_seconds":30,"source_resolutions_seconds":[30],"samples":[{"ts":0,"cpu":null,"ram":null,"battery":null,"on_mains":null,"disks":{},"temperature":{}},{"ts":30,"cpu":{"avg":12.5,"max":12.5},"ram":{"avg":38.2,"max":38.2},"battery":null,"on_mains":null,"disks":{},"temperature":{}}],"gaps":[]}
 ```
+
+### Battery and outages (`battery`, Linux and Windows)
+
+| Route | Permission | Request | Success | Route errors |
+| --- | --- | --- | --- | --- |
+| `GET /battery` | `view` | None | `200` with `battery`, `on_mains`, `outages`, `months`, `health` and `shutdown` | Common errors |
+| `PUT /battery/shutdown` | Unlocked `control` | Strict JSON with `enabled` (boolean), `percent` (integer 5–50), `delay` (integer seconds, 60–600) | `200` with the saved `shutdown` object | `400 bad_request`, `409 unsupported` if enabling is unavailable |
+| `POST /battery/shutdown/cancel` | Unlocked `control` | Empty body | `204`, cancels for the current outage | `409 not_counting_down` |
+
+`battery` is the last full sample or `null`. It has `percent`, `state` (`charging`, `discharging`, `full`, `idle` or `unknown`), `watts` (rate magnitude), `seconds_left` (to empty), `seconds_to_full`, `volts`, `celsius`, `energy_wh`, `full_wh`, `design_wh`, `health` (full capacity as a percent of design), `cycles` and `technology`. Unavailable fields are `null`. A rate of zero is valid only when full or idle. On Linux, several internal packs contribute additive energy and power, while `percent` averages the reported pack percentages when all are known. The five-second `on_mains` reading is independent of battery charge state.
+
+`outages` lists the newest 100 of the 1,000 retained cuts. Each row has `id`, `began`, `began_exact`, `ended` (null while open), `ended_exact`, `seen` (last observed off mains), `start_percent`, `end_percent` (at `seen`), `machine_off` (a reboot was detected) and `cancelled` (automatic shutdown was cancelled for this cut). Times are Unix seconds. Core confirms a cut after at least two off-mains readings spanning ten seconds and confirms restoration after 60 seconds back on mains. Unknown readings never confirm either change. Times use the first reading of each transition. A cut already in progress at startup has an inexact start. If an open cut is found back on mains at startup, its recorded end is inexact.
+
+`months` returns the last twelve local calendar months oldest first, each with `month` (YYYY-MM), `count`, `seconds` and `longest` in seconds. A cut is counted in its start month and an open cut contributes up to now. `health` returns up to 730 local calendar days oldest first, with `day` (YYYY-MM-DD), `health`, `full_wh` and `cycles` from each day's last full battery reading.
+
+`shutdown` contains the settings (defaults `false`, 15 percent and 120 seconds), `at` (Unix seconds or null) and `available` (Linux with unattended logind authorization). A countdown requires a confirmed cut and a known percentage at or below the limit. Core verifies mains and percentage before issuing the once-per-cut request. During the countdown, `battery_shutdown` is active at error level with `at` and `percent`. A failed request emits an ended `battery_shutdown_failed` event. Settings and cancellation are audited as `battery.shutdown.settings` and `battery.shutdown.cancel`.
 
 ## Services
 
@@ -289,10 +307,12 @@ Additional shared alert settings are optional on PUT. `clear` contains all four 
 nonnegative recovery values strictly below the enabled limit, or null (default, limit minus five).
 An older writer lowering or disabling a limit resets an incompatible recovery value to null.
 Resource rows contain the triggering `value` and `limit`. Disk `mount` is omitted except for the
-root label `/` or a drive letter such as `C:`. The `power` switch (default true) controls the on-battery
-alert. Independently, `battery_low` and `battery_critical` default to 20 and 10 percent and accept
-0–100 or null to disable. They start at or below the limit on battery and clear five points above
-it or on mains.
+root label `/` or a drive letter such as `C:`. The `power` switch (default true) controls the confirmed-cut
+alert while outage history is recorded independently. The active alert gives `began` and `percent`.
+Its ended data gives `began`, `ended`, `exact` (both boundaries observed), `seconds`,
+`start_percent`, `end_percent` and `machine_off`. Independently, `battery_low` and
+`battery_critical` default to 20 and 10 percent and accept 0–100 or null to disable.
+They start at or below the limit during a confirmed cut and clear five points above it or immediately on mains.
 
 `mute_until` accepts Unix seconds up to 30 days ahead or null. Only resource notifications are silenced.
 Rows remain visible. A resource that ends during mute carries `data.muted: true` for offline catch-up.

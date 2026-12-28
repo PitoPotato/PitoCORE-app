@@ -49,6 +49,13 @@ String took(num seconds) {
   return '${span(all)} $short';
 }
 
+/// How long something lasted: to the second below an hour, to the minute below a day.
+String lasted(num seconds) {
+  final minutes = seconds ~/ 60, rest = minutes % 60;
+  if (minutes < 60) return took(seconds);
+  return minutes >= 60 * 24 || rest == 0 ? span(seconds) : '${span(seconds)} ${span(rest * 60)}';
+}
+
 String size(num bytes) {
   var value = bytes.toDouble();
   for (final unit in ['B', 'KB', 'MB', 'GB', 'TB']) {

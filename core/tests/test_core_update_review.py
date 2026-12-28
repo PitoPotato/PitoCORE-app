@@ -37,12 +37,12 @@ class UpdateJobTests(CoreTest):
         task = core.jobs.tasks[job['id']]
         with patch.object(core.updates, 'problem', AsyncMock(return_value=None)), \
                 patch.object(core.updates, '_launch', AsyncMock()) as launch:
-            result = await self.request('POST', '/updates/core', 409, headers=headers, json={'version': '1.0.0'})
+            result = await self.request('POST', '/updates/core', 409, headers=headers, json={'version': '9.0.0'})
             self.assertEqual(result['error']['code'], 'jobs_running')
             launch.assert_not_called()
             wait.set()
             await task
-            await self.request('POST', '/updates/core', 202, headers=headers, json={'version': '1.0.0'})
+            await self.request('POST', '/updates/core', 202, headers=headers, json={'version': '9.0.0'})
             with self.assertRaisesRegex(ApiError, 'Wait for the core update'):
                 core.jobs.submit(None, 'backup', 'fixture', None, work, key=('backup',))
 
@@ -96,7 +96,7 @@ class UpdateMaintenanceTests(IsolatedAsyncioTestCase):
                     await self.updates.get()
                 elif trigger == 'post':
                     with self.assertRaisesRegex(ApiError, 'already running'):
-                        await self.updates.start('1.0.0', 'fixture')
+                        await self.updates.start('9.0.0', 'fixture')
                 else:
                     await self.updates.recover_periodic()
                 launch.assert_awaited_once_with('recover')
@@ -140,7 +140,7 @@ class UpdateMaintenanceTests(IsolatedAsyncioTestCase):
             release(self.root / 'inbox')
             add_release(self.updates.root, self.root / 'inbox')
             before_get = scan.call_count  # Publishing scans once for retention.
-            self.assertEqual((await self.updates.get())['core']['available'], '1.0.0')
+            self.assertEqual((await self.updates.get())['core']['available'], '9.0.0')
             await self.updates.scan()
             self.assertEqual(scan.call_count, before_get + 1)
 

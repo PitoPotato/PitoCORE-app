@@ -15,6 +15,7 @@ from urllib.parse import quote
 from aiohttp import WSCloseCode, web
 
 from . import API_VERSION, FEATURES, PLATFORM, VERSION, group, ports, wake
+from .battery import Battery
 from .agents import Agents
 from .alerts import Alerts
 from .codex_chat import CodexChat, ID as THREAD_ID
@@ -160,6 +161,7 @@ class Core:
         self.jobs = Jobs(state, self.events)
         self.docker = Docker(services, self.files, self.events, state, jobs=self.jobs)
         self.watch = Watch(state, self.alerts, self.docker)
+        self.battery = self.watch.battery = Battery(state, self.alerts)
         if PLATFORM == 'linux':
             self.watch.remedies = Remedies(self.watch, self.files, config.backup_store)
         self.updates = Updates(config, self.alerts, self.jobs, events=self.events)
@@ -204,7 +206,8 @@ class Core:
                                                           'backup_restore',
                                                           'backup_store_client',
                                                           'docker_resource_delete', 'docker_submit', 'app_install',
-                                                          'alert_configure', 'remedy_change', 'update_core', 'wake_machine'):
+                                                          'alert_configure', 'remedy_change', 'update_core', 'wake_machine',
+                                                          'battery_configure'):
                     raise bad('This route does not accept a request body')
             return await handler(request)
 
@@ -340,7 +343,12 @@ class Core:
         features = FEATURES + (('backup_store',) if self.config.backup_store is not None else ())
         core = dict(version=VERSION, platform=PLATFORM, features=sorted(features))
         network = await self.wake.adapters()
-        return web.json_response({**(self.metrics.current or {}), 'core': core, 'network': network})
+        sample = self.metrics.current or {}
+        battery = sample.get('battery')
+        if battery is not None:
+            brief = {key: battery.get(key) for key in ('percent', 'seconds_left', 'state', 'watts')}
+            sample = sample | {'battery': brief | {'charging': sample.get('on_mains')}}
+        return web.json_response({**sample, 'core': core, 'network': network})
 
     async def wake_machine(self, request):
         async with self.audit(request, 'machine.wake', None):
@@ -390,6 +398,18 @@ class Core:
     async def alert_configure(self, request):
         async with self.audit(request, 'alerts.settings', None):
             return web.json_response(await self.watch.configure(await body(request)))
+
+    async def battery_status(self, request):
+        return web.json_response(await self.battery.describe(self.metrics.current or {}))
+
+    async def battery_configure(self, request):
+        async with self.audit(request, 'battery.shutdown.settings', None):
+            return web.json_response(await self.battery.configure(await body(request, strict=True)))
+
+    async def battery_cancel(self, request):
+        async with self.audit(request, 'battery.shutdown.cancel', None):
+            await self.battery.cancel()
+        return web.Response(status=204)
 
     async def update_list(self, request):
         return web.json_response(await self.updates.get(request.query.get('platform')))
@@ -1340,6 +1360,9 @@ ROUTES = (
     ('GET', '/machine', 'view', 'machine'),
     ('GET', '/machine/screen', 'control', 'machine_screen'),
     ('GET', '/machine/history', 'view', 'machine_history'),
+    ('GET', '/battery', 'view', 'battery_status'),
+    ('PUT', '/battery/shutdown', 'control', 'battery_configure'),
+    ('POST', '/battery/shutdown/cancel', 'control', 'battery_cancel'),
     ('GET', '/machine/processes', 'view', 'machine_processes'),
     ('POST', '/wake', 'control', 'wake_machine'),
     ('GET', '/monitor', 'view', 'monitor'),
@@ -1466,6 +1489,18 @@ ROUTES = (
 )
 
 
+async def collect_battery(app):
+    core = app[CORE]
+    await core.battery.start(await core.watch.settings())
+    await core.battery.tick()
+    task = asyncio.create_task(core.battery.run())
+    try:
+        yield
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
 async def collect_metrics(app):
     core = app[CORE]
     metrics = core.metrics
@@ -1474,6 +1509,10 @@ async def collect_metrics(app):
     metrics.history_log = history
 
     async def observe(sample):
+        try:
+            await core.battery.health(sample)
+        except Exception as error:
+            log_failure('Battery health write failed', error)
         try:
             await core.watch.sample(sample, history)
             core.watch.problem = None
@@ -1593,6 +1632,7 @@ def create_app(config, state, *, auth=None, metrics=None, services=None, termina
                 metrics if metrics is not None else Metrics(config.sample_seconds),
                 services if services is not None else Services(config), terminal)
     app[CORE] = core
+    app.cleanup_ctx.append(collect_battery)
     app.cleanup_ctx.append(collect_metrics)
     app.cleanup_ctx.append(collect_events)
     if PLATFORM == 'linux':

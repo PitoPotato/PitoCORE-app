@@ -16,6 +16,7 @@ class Series {
       'RAM' => tr('RAM'),
       'Disk' => tr('Disk'),
       'Temp' => tr('Temp'),
+      'Battery' => tr('Battery'),
       _ => _name,
     };
   final Color color;
@@ -61,6 +62,17 @@ class History {
       Series('Temp', Tint.heat, '°', [for (final s in samples) hottest(s, 'avg')],
           [for (final s in samples) hottest(s, 'max')]),
     ];
+  }
+
+  /// Only the battery. Its lowest reading in each step matters, not the highest.
+  History.battery(Json data)
+      : from = data['from'] as num,
+        to = data['to'] as num,
+        oldest = data['oldest'] as num? {
+    final samples = (data['samples'] as List).cast<Json>();
+    times = [for (final s in samples) s['ts'] as num];
+    final points = [for (final s in samples) ((s['battery'] as Json?)?['min'] as num?)?.toDouble()];
+    series = [Series('Battery', Tint.disk, '%', points, points)];
   }
 
   final num from;

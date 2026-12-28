@@ -33,6 +33,8 @@ EXPECTED = {
     ('GET', '/machine'): 'view',
     ('GET', '/machine/screen'): 'control',
     ('GET', '/machine/history'): 'view',
+    ('GET', '/battery'): 'view', ('PUT', '/battery/shutdown'): 'control',
+    ('POST', '/battery/shutdown/cancel'): 'control',
     ('GET', '/machine/processes'): 'view',
     ('POST', '/wake'): 'control',
     ('GET', '/monitor'): 'view',

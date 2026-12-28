@@ -462,7 +462,7 @@ class Segments extends StatelessWidget {
       final face = Container(
           height: 44,
           alignment: Alignment.center,
-          padding: EdgeInsets.symmetric(horizontal: scroll ? 20 : 6),
+          padding: EdgeInsets.symmetric(horizontal: scroll ? 20 : 2),
           child: Row(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
             if (icons != null) ...[Icn(icons![i], size: 18), const SizedBox(width: 8)],
             Flexible(

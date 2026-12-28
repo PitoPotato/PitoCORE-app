@@ -20,7 +20,8 @@ BUILTINS = ('cpu', 'ram', 'battery', 'on_mains')
 def metrics(sample):
     battery = sample.get('battery')
     values = {'cpu': sample['cpu'], 'ram': sample['ram']['percent'],
-              'battery': battery['percent'] if battery else None, 'on_mains': sample.get('on_mains')}
+              'battery': battery['percent'] if battery else None, 'on_mains': sample.get('on_mains'),
+              'battery_watts': battery.get('watts') if battery else None}
     values.update(('disk:' + disk['device'], disk['percent']) for disk in sample.get('disks', ()))
     counts = {}
     for reading in sample.get('temperature') or ():
@@ -233,12 +234,13 @@ class History:
                 resolutions.add(period or self.interval)
 
         keys = {key for values in buckets.values() for key in values}
+        builtins = (*BUILTINS, 'battery_watts') if 'battery_watts' in keys else BUILTINS
         disks = sorted(name[5:] for name in keys if name.startswith('disk:'))
         temperatures = sorted(name[12:] for name in keys if name.startswith('temperature:'))
         samples = []
         for stamp in range(start // width * width, end, width):
             values = buckets.get(stamp, {})
-            samples.append({'ts': max(stamp, start), **{key: summary(values, key) for key in BUILTINS},
+            samples.append({'ts': max(stamp, start), **{key: summary(values, key) for key in builtins},
                             'disks': {key: summary(values, 'disk:' + key) for key in disks},
                             'temperature': {key: summary(values, 'temperature:' + key) for key in temperatures}})
         gaps = self.gaps(start, end, first, last)

@@ -1,5 +1,16 @@
 # Changes
 
+## 1.0.0
+
+- A machine with a battery has a Battery page: charge, time left, power draw, wear against the design, voltage and charge
+  cycles, as far as the machine reports them, with the level over the past day to year and the wear over time.
+- Power cuts are recorded with their start, end, length and battery use, and summed up by month. The notice tells the length
+  and the battery level when power is back. A phone that was offline gets the whole cut in one notice.
+- Machines whose mains adapter has a name other than AC no longer report false or endless power cuts.
+- Safe shutdown at a chosen battery level during a power cut, with time to cancel. Off by default, Linux only. The Linux
+  machine first has to allow the core to power off, see [docs/core-setup.md](docs/core-setup.md).
+- Update the app and the core together: the Battery page needs both at 1.0.0.
+
 ## 0.9.2
 
 - Access, model and reasoning effort each have their own button under the text box of a Codex chat.

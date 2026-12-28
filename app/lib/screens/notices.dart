@@ -63,6 +63,7 @@ Future<void> openNotification(BuildContext context, Machine machine, String plac
   final section = switch (place.split(':').first) {
     'docker' => Section.docker,
     'backups' => Section.backups,
+    'battery' => Section.battery,
     'ai' => Section.ai,
     'updates' => Section.settings,
     'alerts' => Section.alerts,

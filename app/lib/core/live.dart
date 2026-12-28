@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../ui/words.dart';
 import 'api.dart';
 import 'i18n.dart';
 import 'updates.dart';
@@ -41,7 +42,7 @@ class Alert {
 Alert serverAlert(Json row, Machine machine) {
   final target = row['target'] as String? ?? '';
   final (kind, title) = switch (row['kind']) {
-    'power' || 'battery_low' || 'battery_critical' || 'report' || 'test' || 'machine_started' => (AlertKind.limit, ''),
+    'power' || 'battery_low' || 'battery_critical' || 'battery_shutdown' || 'battery_shutdown_failed' || 'report' || 'test' || 'machine_started' => (AlertKind.limit, ''),
     'container_stopped' => (AlertKind.error, tr('{name} stopped or keeps restarting', {'name': target.split(':').last})),
     'container_unhealthy' => (AlertKind.error, tr('{name} failed its health check', {'name': target.split(':').last})),
     'disk' => (AlertKind.limit, tr('Disk usage above the limit')),

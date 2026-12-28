@@ -33,6 +33,15 @@ class HistoryStoreTests(unittest.TestCase):
         self.addCleanup(store.close)
         return store
 
+    def test_battery_watts_only_in_ranges_that_have_rate_samples(self):
+        self.store.add(sample(BASE - 20, battery=80))
+        self.store.add(sample(BASE - 10) | {'battery': {'percent': 70, 'watts': 5.2}})
+        self.assertTrue(all('battery_watts' not in point
+                            for point in self.store.query(BASE - 25, BASE - 15)['samples']))
+        points = self.store.query(BASE - 25, BASE)['samples']
+        self.assertEqual([p['battery_watts'] for p in points if p['battery_watts'] is not None],
+                         [{'avg': 5.2, 'max': 5.2}])
+
     def test_retention_and_boundaries_between_resolutions(self):
         for delta in (366 * DAY, 150 * DAY, 31 * DAY, 30 * DAY, 29 * DAY, 2 * DAY + 5, 2 * DAY,
                       2 * DAY - 5, 24 * HOUR, 0):

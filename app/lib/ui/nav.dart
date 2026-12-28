@@ -18,7 +18,8 @@ enum Section {
   terminal(Ico.terminal, Hue.violet),
   ai(Ico.spark, Hue.fuchsia),
   system(Ico.chip, Hue.indigo),
-  backups(Ico.backup, Hue.teal);
+  backups(Ico.backup, Hue.teal),
+  battery(Ico.battery, Hue.cyan);
 
   const Section(this.icon, this.hue);
 
@@ -35,6 +36,7 @@ enum Section {
       ai => tr('AI'),
       system => tr('System'),
       backups => tr('Backups'),
+      battery => tr('Battery'),
     };
   final Ico icon;
   final Hue hue;
@@ -42,7 +44,7 @@ enum Section {
   bool get ofApp => index <= settings.index;
 
   static final app = [for (final s in values) if (s.ofApp) s];
-  static final machine = [for (final s in values) if (!s.ofApp && s != backups) s];
+  static final machine = [for (final s in values) if (!s.ofApp && s != backups && s != battery) s];
 }
 
 List<Section> sectionsOf(Live? live) {
@@ -52,8 +54,14 @@ List<Section> sectionsOf(Live? live) {
     for (final section in Section.machine)
       if (section != Section.docker || core.has('docker')) section,
     if (core.has('backups') || core.has('backup_store')) Section.backups,
+    // Only a machine that has one.
+    if (core.has('battery') && live!.machine?['battery'] != null) Section.battery,
   ];
 }
+
+/// Whether a section can open. A notification may open one before the machine has answered.
+bool canOpen(Live? live, Section section) =>
+    section.ofApp || live?.machine == null && const [Section.backups, Section.battery].contains(section) || sectionsOf(live).contains(section);
 
 /// Where the person is. Pages read it instead of being pushed on a stack, so phone and wide layouts share it.
 class Nav extends ChangeNotifier {
@@ -148,7 +156,8 @@ class Nav extends ChangeNotifier {
       room != null ||
       history && section == Section.overview ||
       service != null && section == Section.docker ||
-      section == Section.system;
+      section == Section.system ||
+      section == Section.battery;
 
   bool get canBack => section != Section.main;
 
@@ -184,7 +193,7 @@ Future<void> enter(BuildContext context, Machine machine, Section section, [void
     if (state.selected != machine) nav.forget();
     state.select(machine);
     nav.history = false;
-    if (section.ofApp || sectionsOf(state.live).contains(section)) {
+    if (canOpen(state.live, section)) {
       nav.section = section;
       more?.call(nav);
     } else {

@@ -2,6 +2,7 @@ import base64
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 from aiohttp.test_utils import TestClient, TestServer
 from cryptography.hazmat.primitives import hashes, serialization
@@ -31,6 +32,9 @@ class TestMetrics(Metrics):
 
 class CoreTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        power_off = self.enterContext(patch('pitocore.battery.power_off', AsyncMock(
+            side_effect=AssertionError('A core test must never reach the real power-off function'))))
+        self.addCleanup(power_off.assert_not_awaited)
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name).resolve()

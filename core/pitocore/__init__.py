@@ -2,7 +2,7 @@
 import sys
 
 API_VERSION = 1
-VERSION = '0.9.2'
+VERSION = '1.0.0'
 PLATFORM = 'windows' if sys.platform == 'win32' else 'linux'
 FEATURES = (
     'ai_usage',
@@ -10,6 +10,7 @@ FEATURES = (
     'alert_context',
     'alert_settings',
     'alert_events',
+    'battery',
     'diagnostics',
     'codex_access',
     'codex_chat',

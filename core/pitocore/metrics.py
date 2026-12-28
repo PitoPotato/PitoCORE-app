@@ -9,6 +9,7 @@ import time
 import psutil
 
 from .files import disk_work
+from .power import read_power
 
 PROCESS_LIMIT = 12
 
@@ -158,16 +159,15 @@ class Metrics:
                        for sensor, group in readings.items() for reading in group]
         if sys.platform == 'win32':
             temperature = None
-        battery = getattr(psutil, 'sensors_battery', lambda: None)()
+        mains, battery = read_power()
         now, timestamp = self.clock(), self.wall()
         current = {
             'ts': timestamp, 'name': platform.node(), 'os': self.os or platform.platform(),
             'uptime_seconds': max(0, int(timestamp - psutil.boot_time())),
-            'cpu': cpu_percent, 'on_mains': battery.power_plugged if battery else None,
+            'cpu': cpu_percent, 'on_mains': mains,
             'ram': {'total': total_ram.total, 'used': total_ram.used, 'percent': total_ram.percent},
             'disks': disks, 'temperature': temperature,
-            'battery': {'percent': battery.percent, 'charging': battery.power_plugged,
-                        'seconds_left': battery.secsleft if battery.secsleft >= 0 else None} if battery else None,
+            'battery': battery,
         }
         ram_total = total_ram.total
         elapsed = now - self.previous_at if self.previous_at is not None else 0

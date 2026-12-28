@@ -25,7 +25,8 @@ between, no PitoCORE account and nothing is collected: the app talks straight to
 <p align="center"><img src="docs/images/wide-styles.webp" width="860" alt="The home page in the four styles: water glass, color tiles, one sheet and minimal"></p>
 
 <p align="center"><img src="docs/images/wide-files.webp" width="425" alt="Editing a file in the Windows app"> <img src="docs/images/wide-docker.webp" width="425" alt="Docker in the Windows app"></p>
-<p align="center"><img src="docs/images/wide-ai.webp" width="425" alt="The AI page with Claude and Codex and what is left of each plan"> <img src="docs/images/wide-chat.webp" width="425" alt="Codex conversations by project folder in the Windows app"></p>
+<p align="center"><img src="docs/images/wide-ai.webp" width="425" alt="The AI page with Claude and Codex and what is left of each plan"> <img src="docs/images/wide-chat.webp" width="425" alt="A Codex chat with access, model and effort under the text box"></p>
+<p align="center"><img src="docs/images/wide-battery.webp" width="640" alt="The battery page with charge, wear, the past day and power cuts"> <img src="docs/images/phone-battery.webp" width="185" alt="The battery page on the phone"></p>
 
 The screenshots show made-up machines and data.
 
@@ -49,6 +50,9 @@ The screenshots show made-up machines and data.
   asks once, and everything can be changed later under **Settings**, **Appearance**.
 - **Android widget.** CPU, memory, disk, temperature and alerts on the home screen, in four sizes and four styles.
 - **Monitoring.** CPU, memory, temperature and disks with up to a year of history, services, open ports and processes.
+- **Battery and power cuts.** For a machine with a battery, such as a laptop used as a server: charge, time left, power draw and
+  wear, and every power cut with its length. On Linux it can shut down safely before the battery is empty, once you allow
+  it there and turn it on.
 - **Notifications.** Choose for each machine what your phone or PC tells you: high CPU, memory, disk or temperature, power
   and battery, containers that stop, fail or change, new versions, backups, a machine that disconnects or starts, and a
   daily report. The limits are yours, alerts can be muted for a while, and Android gets them with the app closed if you

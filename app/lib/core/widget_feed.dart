@@ -130,6 +130,8 @@ const _alertKinds = {
   'power',
   'battery_low',
   'battery_critical',
+  'battery_shutdown',
+  'battery_shutdown_failed',
   'core_update',
   'docker_unavailable',
   'container_stopped',

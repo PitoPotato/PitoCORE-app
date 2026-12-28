@@ -124,8 +124,9 @@ class Alerts:
             SET level=excluded.level,message=excluded.message,data=excluded.data
         ''', (*values, self.clock(), *values))
 
-    async def clear(self, kind, target, *, muted=False):
+    async def clear(self, kind, target, *, muted=False, data=None, ended=None):
+        value = json.dumps(data, sort_keys=True, allow_nan=False) if data is not None else None
         await disk_work(self._change, asyncio.get_running_loop(),
-                        "UPDATE alerts SET ended=?, data=CASE WHEN ? THEN json_set(data,'$.muted',json('true')) "
-                        "ELSE data END WHERE kind=? AND target=? AND ended IS NULL",
-                        (self.clock(), muted, kind, target))
+                        "UPDATE alerts SET ended=?, data=CASE WHEN ? THEN json_set(COALESCE(?,data),'$.muted',json('true')) "
+                        "ELSE COALESCE(?,data) END WHERE kind=? AND target=? AND ended IS NULL",
+                        (self.clock() if ended is None else ended, muted, value, value, kind, target))

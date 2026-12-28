@@ -15,6 +15,7 @@ import '../ui/nav.dart';
 import '../ui/readings.dart';
 import '../ui/words.dart';
 import 'ai.dart';
+import 'battery.dart';
 import 'machines.dart';
 import 'services.dart';
 import 'terminal.dart';
@@ -115,6 +116,15 @@ class _Phone extends StatelessWidget {
                 ServiceGrid(live, live.containers, limit: 4, onPick: (s) => _container(nav, s))
               else
                 _DockerRows(live, limit: 6),
+            ]),
+          if (sections.contains(Section.battery))
+            Block(hue: Hue.cyan, children: [
+              Item(
+                  icon: Ico.battery,
+                  title: tr('Battery'),
+                  detail: batteryLine(live),
+                  end: const Icn(Ico.next),
+                  onTap: () => nav.open(Section.battery)),
             ]),
           Block(hue: Hue.indigo, children: [
             Item(

@@ -7,6 +7,7 @@ import '../core/live.dart';
 import '../screens/ai.dart';
 import '../screens/alerts.dart';
 import '../screens/backups.dart';
+import '../screens/battery.dart';
 import '../screens/docker.dart';
 import '../screens/files.dart';
 import '../screens/first_steps.dart';
@@ -80,6 +81,7 @@ class _ShellState extends State<Shell> {
         LogicalKeyboardKey.digit5,
         LogicalKeyboardKey.digit6,
         LogicalKeyboardKey.digit7,
+        LogicalKeyboardKey.digit8,
       ].indexOf(key);
       final sections = sectionsOf(state.live);
       if (place < 0 || place >= sections.length || state.selected == null) return KeyEventResult.ignored;
@@ -97,6 +99,7 @@ class _ShellState extends State<Shell> {
     return switch (section) {
       Section.docker => DockerScreen(live),
       Section.backups => BackupsScreen(live, initialContainer: NavScope.read(context).backupContainer),
+      Section.battery => BatteryScreen(live),
       Section.files => FilesScreen(live),
       Section.terminal => TerminalScreen(live),
       Section.ai => AiScreen(live),
@@ -118,11 +121,11 @@ class _ShellState extends State<Shell> {
     }
     final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
     final ofMachine = live != null && !nav.section.ofApp;
-    final unavailable = ofMachine && !sectionsOf(live).contains(nav.section);
+    final unavailable = ofMachine && !canOpen(live, nav.section);
     final section = unavailable ? Section.overview : nav.section;
     if (unavailable) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !nav.section.ofApp && !sectionsOf(state.live).contains(nav.section)) {
+        if (mounted && !canOpen(state.live, nav.section)) {
           nav.open(Section.overview);
         }
       });
@@ -430,13 +433,13 @@ class _Bar extends StatelessWidget {
         SizedBox(
             height: 76,
             child: Row(children: [
-              // The machine header opens backups. The overview opens system details.
+              // The machine header opens backups. The overview opens system details and the battery.
               for (final s in nav.section.ofApp ? Section.app : sectionsOf(state.live)
-                  .where((s) => s != Section.system && s != Section.backups))
+                  .where((s) => !const [Section.system, Section.backups, Section.battery].contains(s)))
                 Expanded(
                     child: Center(
                         child: _Spot(s.icon, s.title,
-                            on: nav.section == s || s == Section.overview && nav.section == Section.system,
+                            on: nav.section == s || s == Section.overview && const [Section.system, Section.battery].contains(nav.section),
                             big: true,
                             hue: s.hue,
                             mark: _marked(state, s),

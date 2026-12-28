@@ -13,6 +13,7 @@ import 'package:pitocore/core/live.dart';
 import 'package:pitocore/main.dart';
 import 'package:pitocore/ui/nav.dart';
 
+import 'battery_test.dart' show batteryAnswer;
 import 'fakes.dart';
 
 /// Draws the pictures of the README with invented machines. `SHOWCASE` names the folder for them.
@@ -64,7 +65,14 @@ class _ShowApi extends FakeApi {
   _ShowApi(super.machine, super.device) {
     final pc = this.machine.id == _pc.id;
     final info = answers['/machine']! as Json;
-    info['core'] = {'version': '0.9.0', 'platform': pc ? 'windows' : 'linux', 'features': ['docker', 'agents', 'jobs', 'group', 'alert_events', 'codex_chat', 'claude_remote', 'ai_usage', 'projects', 'codex_access']};
+    info['core'] = {'version': '1.0.0', 'platform': pc ? 'windows' : 'linux', 'features': ['docker', 'agents', 'jobs', 'group', 'alert_events', 'codex_chat', 'claude_remote', 'ai_usage', 'projects', 'codex_access', if (!pc) 'battery']};
+    if (!pc) {
+      info['battery'] = {'percent': 100.0, 'charging': false, 'seconds_left': null};
+      info['on_mains'] = true;
+      final battery = answers['/battery'] = batteryAnswer();
+      (battery['battery'] as Json).addAll({'health': 86.0, 'full_wh': 43.2, 'design_wh': 50.2, 'volts': 15.4, 'cycles': 214, 'celsius': 31});
+      battery['health'] = [for (var i = 1; i < 31; i++) {'day': '2026-11-${'$i'.padLeft(2, '0')}', 'health': 88 - i / 15}];
+    }
     answers.addAll(_chat);
     if (pc) {
       info
@@ -145,6 +153,20 @@ class _ShowApi extends FakeApi {
     }
   }
 
+  /// A server that is plugged in and had one power cut.
+  @override
+  Future<Json> get(String path, {Map<String, String>? query, bool ask = true}) async {
+    final data = await super.get(path, query: query, ask: ask);
+    if (path == '/machine/history' && this.machine.id != _pc.id) {
+      final samples = (data['samples'] as List).cast<Json>();
+      for (final (i, s) in samples.indexed) {
+        final p = i / samples.length;
+        s['battery'] = {'min': p < .55 ? 100 : p < .65 ? 100 - (p - .55) * 380 : p < .75 ? 62 + (p - .65) * 380 : 100};
+      }
+    }
+    return data;
+  }
+
   @override
   Json get events => {
         ...super.events,
@@ -203,6 +225,8 @@ void main() {
     ('wide-chat', wide, (n) => n..section = Section.ai..thread = 't1'),
     ('wide-ai', wide, (n) => n.section = Section.ai),
     ('phone-overview', phone, (n) => n.section = Section.overview),
+    ('phone-battery', phone, (n) => n.section = Section.battery),
+    ('wide-battery', wide, (n) => n.section = Section.battery),
     ('phone-alerts', phone, (n) => n.section = Section.alerts),
     ('wide-home', wide, (_) {}),
     for (final style in ['water', 'tiles', 'sheet', 'plain']) ('style-$style', wide, (_) {}),

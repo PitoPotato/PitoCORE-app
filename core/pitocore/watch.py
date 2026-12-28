@@ -10,12 +10,12 @@ from collections import Counter
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 
+from .battery import LOW_ALERTS
 from .errors import ApiError, bad
 from .files import disk_work
 from .services import EVENT_JOIN
 
 LIMITS = ('disk', 'cpu', 'ram', 'temperature')
-BATTERY = ('battery_low', 'battery_critical')
 DEFAULTS = dict(disk=90, cpu=90, ram=90, temperature=85, minutes=5, ignore=[],
                 clear=dict.fromkeys(LIMITS), power=True, battery_low=20, battery_critical=10,
                 containers=['started', 'stopped', 'restarted', 'paused', 'removed'],
@@ -30,6 +30,7 @@ LOG = logging.getLogger(__name__)
 
 class Watch:
     remedies = None
+    battery = None
 
     def __init__(self, state, alerts, docker=None, clock=time.monotonic):
         self.state, self.alerts, self.docker, self.clock = state, alerts, docker, clock
@@ -70,7 +71,7 @@ class Watch:
     async def configure(self, changes):
         if not changes or set(changes) - set(DEFAULTS):
             raise bad('Expected alert settings')
-        for key in (*LIMITS, *BATTERY, 'minutes'):
+        for key in (*LIMITS, *LOW_ALERTS, 'minutes'):
             if key not in changes:
                 continue
             value = changes[key]
@@ -109,6 +110,8 @@ class Watch:
                     self.since.pop(key)
             if self.current is not None:
                 await self._sample(self.current, settings)
+            if self.battery is not None:
+                await self.battery.alert_settings(settings)
             if 'mute_until' in changes:
                 self.muted = settings['mute_until'] is not None
                 await self.alerts.start()
@@ -201,7 +204,6 @@ class Watch:
                 labels[target] = mount.rstrip('\\')
         rows = await self.alerts.active()
         active = {(row['kind'], row['target']) for row in rows if row['kind'] in LIMITS}
-        await self._power(current, settings, {row['kind'] for row in rows})
         now = self.clock()
         for key in values.keys() | active | self.since.keys():
             kind, target = key
@@ -222,29 +224,6 @@ class Watch:
                         data['mount'] = labels[target]
                     await self.alerts.set(kind, target, 'warning', f'{kind.capitalize()} is above its alert limit', data)
                     self.since.pop(key, None)
-
-    async def _power(self, current, settings, active):
-        mains = current.get('on_mains')
-        value = (current.get('battery') or {}).get('percent')
-        for kind in ('power', *BATTERY):
-            limit = settings[kind]
-            if limit is None or limit is False or mains is True:
-                on = False
-            elif mains is None:
-                continue
-            elif kind == 'power':
-                on = True
-            elif value is None or not math.isfinite(value):
-                continue
-            else:
-                on = value < limit + 5 if kind in active else value <= limit
-            if on and kind not in active:
-                level = 'error' if kind == 'battery_critical' else 'warning'
-                message = 'Running on battery' if kind == 'power' else 'Battery reached its alert limit'
-                data = {} if kind == 'power' else {'value': value, 'limit': limit}
-                await self.alerts.set(kind, 'machine', level, message, data)
-            elif not on and kind in active:
-                await self.alerts.clear(kind, 'machine')
 
     def _intentional(self, source, seen=None, stopped=()):
         with self.state.lock, self.state.db as db:
